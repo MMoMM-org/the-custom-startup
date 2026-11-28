@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Setup — plan, state, writer, apply"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 4
 ---
@@ -66,6 +66,6 @@ Delivers `plan` and `apply`: content-bound proposals, the only settings writer, 
   4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_security_baseline_cli.py -k apply`
   5. Success: what is written equals what was shown `[ref: PRD/Business Rule 9]` `[ref: PRD/F9 AC2, AC12]`; idempotent `[ref: PRD/F9 AC8]` `[ref: SDD/F9.2, F9.8, F9.12]`
 
-- [ ] **T4.5 Phase Validation** `[activity: validate]`
+- [x] **T4.5 Phase Validation** `[activity: validate]`
 
   - Run `.venv/bin/pytest -q tests/tcs-helper/test_security_baseline_*.py tests/test_json_dump_ensure_ascii.py tests/tcs-helper/test_prompt_lint_repo.py`. Review the writer and `apply` against ADR-2 and ADR-3 line by line (security reviewer). Confirm `audit` still writes nothing now that `state` exists.
