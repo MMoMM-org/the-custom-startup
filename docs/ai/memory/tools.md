@@ -93,3 +93,6 @@
 <!-- 2026-11-12 -->
 - **A neutral `macOS` check means no macOS runner was assigned, so nothing was tested on macOS** — summary says `steps run: 0`. → Re-run the "Tests (macOS)" workflow before trusting macOS; ubuntu green alone covers bash 5 only.
 - **`rg -c` prints nothing, not `0`, when nothing matches** — a wait loop `until [ "$(gh pr checks N | rg -c pending)" = 0 ]` never ends. → Test the match itself: `until ! gh pr checks N | rg -q pending`.
+
+<!-- 2026-11-28 -->
+- **On macOS, `claude` under a scratch HOME/CLAUDE_CONFIG_DIR cannot see the keychain login** — `claude -p` prints "Not logged in · Please run /login". → Export `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` before the run.

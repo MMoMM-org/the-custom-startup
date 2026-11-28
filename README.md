@@ -145,6 +145,7 @@ Skill and agent authoring tools, a layered **[Memory Bank](docs/about/concepts.m
 | `/memory-claude-md-optimize` | Audit, score, and migrate flat CLAUDE.md files into Memory Bank structure |
 | `/git-worktree` · `/finish-branch` | Git workflow management — isolated workspaces, branch completion |
 | `/context-bridge` | Snapshot session state before `/clear` or `/compact` so the SessionStart hook can auto-restore continuity in the next session |
+| `/security-baseline` | Audit Claude Code settings layers against a security baseline (read-only); `setup` proposes changes as diffs and writes only after an explicit yes |
 | `/claude-docs` · `/doc-product` | Fetch Claude Code docs on demand; plan, draft, and reader-test user-facing documentation |
 
 ### Git Helpers Plugin (`tcs-git-helpers`) — Git Workflow Discipline *(optional)*

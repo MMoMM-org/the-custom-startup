@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.6.0] - 2026-11-28
+
+### Added
+
+- **`/security-baseline` audits and sets up Claude Code security settings (#298).** Read-only
+  audit of the settings layers with HIGH, MED and LOW findings and a coverage block; profiles
+  macos-host, linux-native and container. `setup` proposes changes as diffs and writes only after
+  an explicit yes, through a content-bound single-use plan (15-minute expiry). It never touches
+  managed settings and never proposes an allow rule for itself. The tool cannot prove that a human
+  typed the yes.
+
 ## [4.5.0] - 2026-11-26
 
 ### Added

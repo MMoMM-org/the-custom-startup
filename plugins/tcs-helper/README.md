@@ -42,11 +42,34 @@ See [CHANGELOG.md](CHANGELOG.md) for version history. Hooks load natively from `
 | `/claude-docs` | Fetch and cache current Claude Code documentation |
 | `/doc-product` | Author and review user-facing docs (plan, write, extract, review modes) |
 
+### Security
+
+| Skill | Description |
+|-------|-------------|
+| `/security-baseline` | Audit the Claude Code settings layers on this machine against a security baseline; `setup` proposes changes as diffs and writes them only after an explicit yes |
+
 ### Session Continuity
 
 | Skill | Description |
 |-------|-------------|
 | `/context-bridge` | Snapshot session state before `/clear` or `/compact` so the SessionStart hook can auto-restore continuity in the next session |
+
+## Security baseline
+
+`/security-baseline` reads the Claude Code settings layers (user, project, local, managed) and
+reports HIGH, MED and LOW findings with a coverage block that says what it could not see.
+
+- **Modes:** `audit` (read-only) and `setup`. `setup` shows each change as a diff and
+  writes only after an explicit yes, through a content-bound, single-use plan: `plan`
+  creates it, `apply --plan <id>` applies it, and it expires after 15 minutes.
+- **Profiles:** `macos-host`, `linux-native` and `container`. The profile is detected, or set with
+  `--profile`.
+- **What it never does:** write without a shown diff and a yes; touch managed settings; touch the
+  project settings file unless you pick a change for it (move it there, or select a change that
+  is already in it); propose an allow rule for itself.
+- **Consent limit:** the plan binds approval to the content you were shown, but the tool cannot
+  prove that a human typed the yes. `--sandbox-confirmed` is a plain flag: check that `/sandbox`
+  shows the sandbox active before passing it.
 
 ## Themes
 
