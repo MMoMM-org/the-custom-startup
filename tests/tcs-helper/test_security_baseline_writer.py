@@ -339,18 +339,37 @@ class TestSymlinkPolicy:
         assert (result.refused, result.error) == (True, "symlink")
         assert inner.read_bytes() == ORIGINAL
 
-    def test_claude_dir_symlinked_inside_the_project_is_written(self, writer, world):
+    @pytest.mark.parametrize("scope", ["project", "local"])
+    def test_claude_dir_symlinked_inside_the_project_is_refused_too(self, writer, world, scope):
+        """SEC-003, ADR-3: a linked `.claude` is refused wherever it leads."""
         inner = world.project / "config" / "claude"
         inner.mkdir(parents=True)
         (world.project / ".claude").rmdir()
         (world.project / ".claude").symlink_to(inner)
-        plan = _plan(world, "project")
+        plan = _plan(world, scope)
+        name = pathlib.Path(plan.path).name
+
+        refusal = writer.refusal(
+            scope, plan.path, targets=world.targets, managed_roots=(str(world.managed),))
+        result = _write(writer, world, plan)
+
+        assert refusal == "symlink"
+        assert (result.refused, result.error, result.written) == (True, "symlink", False)
+        assert (inner / name).read_bytes() == ORIGINAL
+        assert _leftovers(inner) == [] and list(world.backups.iterdir()) == []
+
+    def test_a_linked_claude_dir_is_refused_for_a_file_still_to_be_created(self, writer, world):
+        inner = world.project / "config" / "claude"
+        inner.mkdir(parents=True)
+        (world.project / ".claude").rmdir()
+        (world.project / ".claude").symlink_to(inner, target_is_directory=True)
+        plan = types.SimpleNamespace(
+            scope="local", path=world.targets["local"].path, pre_sha256=None)
 
         result = _write(writer, world, plan)
 
-        assert result.written is True
-        assert result.real_path == str(inner / "settings.json")
-        assert json.loads((inner / "settings.json").read_bytes()) == EXPECTED
+        assert (result.refused, result.error) == (True, "symlink")
+        assert list(inner.iterdir()) == []
 
     def test_user_symlink_into_dotfiles_is_followed_and_kept(self, writer, world, monkeypatch):
         dotfiles = world.home / "dotfiles" / "claude"

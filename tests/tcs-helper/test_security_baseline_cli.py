@@ -2532,7 +2532,9 @@ def test_apply_writes_user_then_project_then_local_and_goes_on_after_a_refused_f
     refused = by_scope["project"]
     assert (refused["written"], refused["verified"], refused["refused"]) == (False, False, True)
     assert refused["error"] == "symlink"
-    assert refused["message"] == "the settings file is a symbolic link this tool does not follow"
+    assert refused["message"] == (
+        "the settings file or its .claude directory is a symbolic link this tool does not follow"
+    )
     assert refused["backup"] is None
     for scope in ("user", "local"):
         assert (by_scope[scope]["written"], by_scope[scope]["verified"]) == (True, True)

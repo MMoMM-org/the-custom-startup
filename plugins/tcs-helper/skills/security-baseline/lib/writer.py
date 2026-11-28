@@ -53,7 +53,8 @@ MESSAGES = {
     "not-a-target": "not a settings file this tool writes",
     "managed": "managed settings are never written",
     "outside-project": "the settings path resolves outside the project",
-    "symlink": "the settings file is a symbolic link this tool does not follow",
+    "symlink": "the settings file or its .claude directory is a symbolic link "
+               "this tool does not follow",
     "not-regular": "the target is not a regular file",
     "foreign-owner": "the target belongs to another user",
     "placeholder": "remove the placeholder (`claude doctor` lists them)",
@@ -347,8 +348,9 @@ def _user_place(target):
 
 
 def _repo_place(target):
-    """A project or local file: its `.claude` must resolve inside the root,
-    and the file itself is never followed."""
+    """A project or local file: neither its `.claude` nor the file itself is
+    ever followed (ADR-3). A `.claude` that is a link is refused wherever it
+    leads: `outside-project` when that is out of the root, else `symlink`."""
     root = os.path.realpath(target.root)
     if not os.path.isdir(root):
         raise _Stop("no-directory")
@@ -356,6 +358,8 @@ def _repo_place(target):
     directory = os.path.realpath(claude_dir)
     if not _within(directory, root):
         raise _Stop("outside-project")
+    if os.path.islink(claude_dir):
+        raise _Stop("symlink")
     real = os.path.join(directory, os.path.basename(target.path))
     if os.path.isdir(directory):
         return _Place(real, directory, root, None)
