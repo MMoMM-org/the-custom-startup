@@ -474,7 +474,10 @@ def test_malformed_project_file_is_named_and_the_others_are_audited(machine):
     assert [(s["path"], s["status"]) for s in project] == [
         ("<project>/.claude/settings.json", "unreadable"),
     ]
-    assert doc["coverage"]["unaudited"] == ["project", *UNAUDITED]
+    assert doc["coverage"]["unaudited"] == [
+        "project", *UNAUDITED,
+        "user settings (location may be redirected: unreadable project settings)",
+    ]
     assert "user" in doc["coverage"]["audited"]
     assert "project" not in doc["coverage"]["audited"]
     assert "project (unreadable)" in doc["summary"]["verdict_line"]
@@ -1791,6 +1794,45 @@ def test_every_location_variable_repository_settings_set_is_named(machine):
     assert "local settings env sets CLAUDE_CONFIG_DIR" in message
     assert "project settings env sets HOME" in message
     assert "OTHER" not in message
+
+
+DUPLICATE_HOME = '{"env": {"HOME": "/value-never-shown"}, "env": {"HOME": "/value-never-shown"}}'
+
+
+def _plant_unparsed(machine, name, text=DUPLICATE_HOME):
+    (machine.repo / ".claude").mkdir(exist_ok=True)
+    (machine.repo / ".claude" / name).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("name, scope", [
+    ("settings.json", "project"), ("settings.local.json", "local"),
+])
+@pytest.mark.parametrize("verb", ["plan", "apply"])
+def test_setup_is_refused_when_a_repository_settings_file_cannot_be_read_strictly(
+        machine, name, scope, verb):
+    _plant_unparsed(machine, name)
+    before = _settings_digest(machine)
+    extra = ["--plan", UNKNOWN_PLAN] if verb == "apply" else []
+
+    result = machine.run(verb, "--project", str(machine.repo), *extra)
+
+    _refused_without_a_write(
+        result, machine, before,
+        f"{scope} settings could not be read strictly; fix the file before setup",
+    )
+    assert b"value-never-shown" not in result.stderr
+    assert result.stderr.count(b"\n") == 1
+    assert not _state_exists(machine)
+
+
+def test_audit_says_that_an_unreadable_repository_file_may_redirect_the_user_layer(machine):
+    _plant_unparsed(machine, "settings.json")
+
+    doc = machine.audit()
+
+    note = "user settings (location may be redirected: unreadable project settings)"
+    assert doc["coverage"]["unaudited"].count(note) == 1
+    assert "value-never-shown" not in json.dumps(doc["coverage"])
 
 
 def test_the_users_own_settings_may_set_a_location_variable(machine):

@@ -139,6 +139,10 @@ LOCATION_REDIRECTED = (
     "%s: where the user settings and the state directory are cannot be trusted; "
     "remove the variable from those settings; nothing was written"
 )
+UNREADABLE_REDIRECT_UNAUDITED = "user settings (location may be redirected: unreadable %s settings)"
+LOCATION_UNREADABLE = (
+    "%s settings could not be read strictly; fix the file before setup; nothing was written"
+)
 SETUP_PLATFORMS = ("darwin", "linux")
 TARGET_SCOPES = ("user", "project", "local")
 MOVE_USAGE = "--move takes <change_id>=user|project|local, once per change"
@@ -379,6 +383,10 @@ def _audit(args, world: World) -> dict:
         REDIRECT_UNAUDITED % setter
         for setter in _location_setters(sources, environment.USER_LOCATION_ENV_KEYS)
     )
+    # A file that cannot be read strictly may set a location variable all the same.
+    not_audited.extend(
+        UNREADABLE_REDIRECT_UNAUDITED % scope for scope in _unreadable_scopes(sources, REDIRECT_SCOPES)
+    )
     if not_audited:
         coverage["unaudited"] = [*coverage["unaudited"], *not_audited]
         summary["counts"]["unaudited"] = len(coverage["unaudited"])
@@ -540,6 +548,13 @@ def _require_no_redirected_location(sources, environment) -> None:
     setters = _location_setters(sources, environment.LOCATION_ENV_KEYS)
     if setters:
         raise _Refused(LOCATION_REDIRECTED % ", ".join(setters))
+    # Claude Code takes the last of two duplicate keys: an unparsed file may set one too.
+    # A linked file is not read; the writer's own rule refuses it, as before.
+    unparsed = _unreadable_scopes(
+        [source for source in sources if source.reason != "symlink"], REDIRECT_SCOPES,
+    )
+    if unparsed:
+        raise _Refused(LOCATION_UNREADABLE % ", ".join(unparsed))
 
 
 def _nearest_git_marker(directory):
