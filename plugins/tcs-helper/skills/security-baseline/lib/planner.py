@@ -27,11 +27,22 @@ What is proposed (check catalogue, "setup proposes"):
   No allowlist.
 - Everything else, managed settings, and any allow rule: nothing.
 
+A key whose merge rule is `highest` (C2, and the C4 keys `enabled` and
+`failIfUnavailable`) is decided by the highest file that sets it, so the
+user-scope addition changes nothing while the local or the project file holds
+another value. The plan then also lists that file's own change, in the highest
+such file only: the baseline value written over the differing one, flagged
+`deliberate-difference`, never selected by default and not movable. The
+finding gets the `not_proposed` entry `{"reason": "overridden-by:<scope>",
+"pointer": ...}` beside its changes. Both stay listed after the user-scope
+addition was applied, for as long as the file differs. A managed value that
+overrides is never targeted: the finding gets the reason `managed-only`.
+
 Selection: an addition is selected by default, a removal is not (the one
 exception is the C6 `enableAllProjectMcpServers` removal in the user or local
 file, which is selected), and neither is a change that would overwrite a value
-the file already holds (`deliberate-difference`) nor any change whose own file
-is the project file.
+the file already holds (`deliberate-difference`), the change of a file that
+overrides a planned key, nor any change whose own file is the project file.
 `selection` (`{"select": [...], "deselect": [...]}`) overrides the default
 per change id; `moves` (`{id: scope}`) puts an addition into another file. An
 addition moved to a wider file than its own (local, then project, then user)
@@ -39,7 +50,11 @@ carries the flag `widens-scope`.
 
 A change id is `<scope>:<pointer>:<sha8 of the value>`, with the scope the
 change has by default. It stays the same when the change is moved, so the id
-the developer was shown is the id the next run takes.
+the developer was shown is the id the next run takes. The change of an
+overriding file has that file's scope in its id, so it and the user-scope
+addition of the same key are two changes. A file holds one change for a key:
+when the addition is moved into the overriding file, it takes the place of
+that file's change and is selected or deselected under either id.
 
 Values are added or removed, never narrowed or rewritten: when the place a
 change would go holds something of the wrong type, the change is not made.
@@ -74,6 +89,9 @@ REASON_PROBE = "probe"
 REASON_CONFIRMATION = "confirmation"
 REASON_MANAGED = "managed-only"
 REASON_NO_AUTO_FIX = "no-auto-fix"
+# The reason `overridden-by:<scope>` is built from this and the scope of the
+# overriding file (local or project), so it is no `REASON_` constant of its own.
+OVERRIDDEN_BY = "overridden-by"
 
 FLAG_DIFFERENCE = "deliberate-difference"
 FLAG_MOVED = "moved"
@@ -108,6 +126,7 @@ _MODE_KEY = "permissions.defaultMode"
 _BYPASS_MODE = "bypassPermissions"
 _CONTAINER = "container"
 _MANAGED_SCOPES = ("managed", "managed-dropin")
+_OVERRIDING_SCOPES = ("local", "project")  # the writable files above the user file
 _MCP_JSON = "mcp-json"
 _READ_WITH_CERTAINTY = ("ok", "absent")
 _FAIL_CLOSED_GAPS = (
@@ -215,6 +234,7 @@ class _Proposal:
     selected: bool = True
     movable: bool = True
     flags: tuple = ()
+    overrides: bool = False  # the change of a file that overrides a planned key
 
     @property
     def id(self) -> str:
@@ -367,9 +387,15 @@ def build(snapshot, findings, selection, moves, sandbox_confirmed, refusal=None)
     ]
     if misplaced:  # the other file holds something of the wrong type there
         raise SelectionError("not-movable", misplaced)
+    replaced = _replaced_by_a_move(proposals, moves)
+    select = select | {replaced[i] for i in select if i in replaced}
+    deselect = deselect | {replaced[i] for i in deselect if i in replaced}
     targets = []
     for scope in SCOPES:
-        placed = [p for p in proposals.values() if moves.get(p.id, p.origin) == scope]
+        placed = [
+            p for p in proposals.values()
+            if p.id not in replaced and moves.get(p.id, p.origin) == scope
+        ]
         if placed:
             targets.append(_target_plan(snapshot.targets[scope], placed, select, deselect, refusal))
     return tuple(targets), tuple(_distinct(reasons))
@@ -575,7 +601,7 @@ def _change(proposal, scope, data):
         held = _lookup(data, proposal.pointer)
         differs = held is not _ABSENT and not _same(held, proposal.value)
         kind = "set" if differs else "add"
-        if differs:
+        if differs and FLAG_DIFFERENCE not in flags:
             flags.append(FLAG_DIFFERENCE)
     if scope != proposal.origin:
         flags.append(FLAG_MOVED)
@@ -644,6 +670,25 @@ def _checked_selection(proposals, selection, moves):
     return frozenset(select), frozenset(deselect), dict(moves)
 
 
+def _replaced_by_a_move(proposals, moves):
+    """`{id: id}`: the change of an overriding file, and the change moved
+    into that file that makes the same edit and stands for both."""
+    replaced = {}
+    for held in proposals.values():
+        if not held.overrides:
+            continue
+        for moved in proposals.values():
+            if (
+                moved.id != held.id
+                and moves.get(moved.id, moved.origin) == held.origin
+                and moved.pointer == held.pointer
+                and not moved.remove
+                and _same(moved.value, held.value)
+            ):
+                replaced[held.id] = moved.id
+    return replaced
+
+
 # =============================================================================
 # What each check proposes
 # =============================================================================
@@ -662,14 +707,14 @@ def _credentials(item, snapshot, _confirmed, _effective):
     return (_Proposal("user", DENY, rule, False, item),), ()
 
 
-def _bypass(item, snapshot, _confirmed, _effective):
+def _bypass(item, snapshot, _confirmed, effective_of):
     """C2: the disable key, never in a container."""
     if item.evidence.get("key") != _DISABLE_KEY or snapshot.environment.profile == _CONTAINER:
         return (), ()
-    return _key(DISABLE_BYPASS, "disable", item, snapshot)
+    return _key(DISABLE_BYPASS, "disable", item, snapshot, effective_of)
 
 
-def _sandbox(item, snapshot, confirmed, _effective):
+def _sandbox(item, snapshot, confirmed, effective_of):
     """C4: `enabled` after a passed probe, the fail-closed keys only when
     the developer also confirmed that the sandbox is active."""
     gaps = item.evidence.get("gaps")
@@ -690,24 +735,48 @@ def _sandbox(item, snapshot, confirmed, _effective):
         reasons.append({"reason": REASON_CONFIRMATION})
     proposals = []
     for pointer, value, flags in wanted:
-        made, why = _key(pointer, value, item, snapshot, flags)
+        made, why = _key(pointer, value, item, snapshot, effective_of, flags)
         proposals.extend(made)
         reasons.extend(why)
     return tuple(proposals), tuple(reasons)
 
 
-def _read_outside(item, snapshot, _confirmed, _effective):
+def _read_outside(item, snapshot, _confirmed, effective_of):
     """C7: the key, when the Claude Code version is known to have it."""
-    return _key(BLOCK_READS, True, item, snapshot)
+    return _key(BLOCK_READS, True, item, snapshot, effective_of)
 
 
-def _key(pointer, value, item, snapshot, flags=()):
+def _key(pointer, value, item, snapshot, effective_of, flags=()):
     """A key of the user settings; not proposed when it needs a newer Claude
-    Code than the one detected, or when the version is unknown."""
-    rule = snapshot.keys.rules[".".join(_segments(pointer))]
+    Code than the one detected, or when the version is unknown.
+
+    When a higher file would still decide the key, the local or project file
+    gets its own change as well, never selected by default, and the finding
+    the reason `overridden-by:<scope>`; a managed file gets `managed-only`."""
+    key = ".".join(_segments(pointer))
+    rule = snapshot.keys.rules[key]
     if rule.min is not None and not _at_least(snapshot.environment.claude_version, rule.min):
         return (), ({"reason": REASON_VERSION, "min_version": rule.min},)
-    return (_Proposal("user", pointer, value, False, item, flags=tuple(flags)),), ()
+    proposals = [_Proposal("user", pointer, value, False, item, flags=tuple(flags))]
+    scope = _overriding_scope(rule, effective_of(key), value)
+    if scope in _MANAGED_SCOPES:
+        return tuple(proposals), ({"reason": REASON_MANAGED},)
+    if scope is None:
+        return tuple(proposals), ()
+    proposals.append(_Proposal(
+        scope, pointer, value, False, item, selected=False, movable=False,
+        flags=(*flags, FLAG_DIFFERENCE), overrides=True,
+    ))
+    return tuple(proposals), ({"reason": f"{OVERRIDDEN_BY}:{scope}", "pointer": pointer},)
+
+
+def _overriding_scope(rule, decided, value):
+    """The scope of the file above the user file whose value for a `highest`
+    key holds and is not `value`; None when the user file would decide."""
+    if rule.merge != "highest" or decided.winner is None or _same(decided.value, value):
+        return None
+    scope = decided.winner.scope
+    return scope if scope in (*_OVERRIDING_SCOPES, *_MANAGED_SCOPES) else None
 
 
 def _broad_allow(item, snapshot, _confirmed, _effective):

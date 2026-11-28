@@ -3120,7 +3120,8 @@ E2E_HIGH_CHECKS = {
 }
 # What the developer picks in addition to the default selection, as
 # (file, pointer): both network allow rules out, enable-all out and its one
-# server named instead, and the sandbox switch written over the local `false`.
+# server named instead, and the local file's own sandbox switch, which the
+# plan lists because its `false` overrides the user-scope addition (F9.6a).
 E2E_PICKED = {
     ("user", "/permissions/allow"),
     ("local", "/permissions/allow"),
@@ -3188,18 +3189,18 @@ def test_setup_closes_every_high_gap_it_can_and_a_second_plan_selects_nothing(tm
     assert _checks(_open_high(before)).count("C1") == CREDENTIAL_COUNT
     assert _checks(before["accepted"]) == (["C2"] if profile == "container" else [])
 
-    # 2. plan: the defaults, the sandbox switch moved over the local `false`,
-    #    and every choice the developer has to make picked
+    # 2. plan: the defaults, and every choice the developer has to make
+    #    picked, the overriding local `false` among them
     offered = _plan(machine, "--sandbox-confirmed")
-    move = ("--move", _change_at(offered, "/sandbox/enabled")["id"] + "=local")
-    moved = _plan(machine, "--sandbox-confirmed", *move)
     picked = {
         (target["scope"], change["pointer"]): change["id"]
-        for target in moved["targets"] for change in target["changes"] if not change["selected"]
+        for target in offered["targets"] for change in target["changes"] if not change["selected"]
     }
     assert set(picked) == E2E_PICKED
+    assert _change_at(offered, "/sandbox/enabled")["selected"] is True  # the user addition
+    assert "overridden-by:local" in [entry["reason"] for entry in offered["not_proposed"]]
     select = [word for change in sorted(picked.values()) for word in ("--select", change)]
-    plan = _plan(machine, "--sandbox-confirmed", *move, *select)
+    plan = _plan(machine, "--sandbox-confirmed", *select)
 
     assert plan["approvable"] is True
     assert all(change["selected"] for change in _plan_changes(plan))
@@ -3237,6 +3238,65 @@ def test_setup_closes_every_high_gap_it_can_and_a_second_plan_selects_nothing(tm
 
     assert [change["id"] for change in _plan_changes(again) if change["selected"]] == []
     assert again["approvable"] is True
+
+
+def _sandbox_gap(doc):
+    return [
+        item["severity"] for item in doc["findings"]
+        if item["check"] == "C4" and item["status"] != "PASS"
+    ]
+
+
+def test_a_local_value_that_overrides_the_sandbox_switch_is_listed_until_it_is_picked(tmp_path):
+    """F9.6a: the default apply cannot close C4 while the local file says
+    `false`; every plan says so, and picking the local change closes it."""
+    machine = Machine(tmp_path, "host")
+    machine.spec["probe"] = "pass"
+    machine.local({"sandbox": {"enabled": False}})
+    overridden = {"reason": "overridden-by:local", "pointer": "/sandbox/enabled"}
+
+    def overriding(doc):
+        (change,) = [
+            change for change in _plan_target(doc, "local")["changes"]
+            if change["pointer"] == "/sandbox/enabled"
+        ]
+        return change
+
+    # the default plan: the user addition selected, the local change listed
+    first = _plan(machine, "--sandbox-confirmed")
+    switch = overriding(first)
+
+    assert _change_at(first, "/sandbox/enabled")["selected"] is True
+    assert _change_at(first, "/sandbox/enabled")["id"].startswith("user:")
+    assert (switch["selected"], switch["default_selected"]) == (False, False)
+    assert switch["flags"] == ["deliberate-difference"] and switch["id"].startswith("local:")
+    assert [
+        {name: entry[name] for name in overridden} for entry in first["not_proposed"]
+        if entry["reason"].startswith("overridden-by:")
+    ] == [overridden]
+
+    # the default apply leaves the local file alone, so the gap stays
+    local_before = _local_file(machine).read_bytes()
+    _apply(machine, first["plan_id"])
+
+    assert _local_file(machine).read_bytes() == local_before
+    assert json.loads(_user_file(machine).read_text())["sandbox"]["enabled"] is True
+    assert _sandbox_gap(machine.audit()) == ["HIGH"]
+
+    # the next plan selects nothing and still names the overriding file
+    again = _plan(machine, "--sandbox-confirmed")
+
+    assert [change["id"] for change in _plan_changes(again) if change["selected"]] == []
+    assert overriding(again)["id"] == switch["id"]
+    assert overriding(again)["flags"] == ["deliberate-difference"]
+    assert overridden["reason"] in [entry["reason"] for entry in again["not_proposed"]]
+
+    # picking the local change closes the gap
+    picked = _plan(machine, "--sandbox-confirmed", "--select", switch["id"])
+    _apply(machine, picked["plan_id"])
+
+    assert json.loads(_local_file(machine).read_text()) == {"sandbox": {"enabled": True}}
+    assert _sandbox_gap(machine.audit()) == []
 
 
 def test_select_writes_the_project_file_with_only_the_picked_change_and_no_select_leaves_it(tmp_path):

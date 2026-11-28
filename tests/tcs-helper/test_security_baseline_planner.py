@@ -488,6 +488,217 @@ def test_a_value_set_to_differ_is_flagged_and_kept_unless_selected(world, gap, p
 
 
 # =============================================================================
+# A higher file that overrides a planned key (F9.6a)
+# =============================================================================
+
+
+def _sandbox_finding(world):
+    _snapshot, findings = world.observe()
+    return next(f.id for f in findings if f.check == "C4")
+
+
+def _overridden(plan):
+    return [
+        entry for entry in plan.not_proposed if entry["reason"].startswith("overridden-by:")
+    ]
+
+
+@pytest.mark.parametrize("scope", ["local", "project"])
+def test_a_file_that_overrides_a_planned_key_is_listed_flagged_and_not_selected(world, scope):
+    world.closed(**{"sandbox.enabled": None})
+    getattr(world, scope)({"sandbox": {"enabled": False}})
+
+    plan = world.plan()
+
+    planned, overriding = _by_pointer(plan, "/sandbox/enabled")
+    assert (_scope_of(plan, planned), planned.kind, planned.value) == ("user", "add", True)
+    assert planned.selected is True and planned.flags == ()
+    assert (_scope_of(plan, overriding), overriding.kind, overriding.value) == (scope, "set", True)
+    assert overriding.flags == ("deliberate-difference",)
+    assert overriding.default_selected is False and overriding.selected is False
+    assert overriding.id.startswith(scope + ":/sandbox/enabled:") and overriding.id != planned.id
+    assert not _target(plan, scope).writes  # F9.5: listed, not written
+    assert _overridden(plan) == [{
+        "finding_id": _sandbox_finding(world), "reason": "overridden-by:" + scope,
+        "pointer": "/sandbox/enabled",
+    }]
+
+
+def test_an_empty_user_file_under_an_overriding_local_file_gets_both_changes(world):
+    world.user({})
+    world.local({"sandbox": {"enabled": False}})
+
+    plan = world.plan()
+
+    planned, overriding = _by_pointer(plan, "/sandbox/enabled")
+    assert (_scope_of(plan, planned), planned.selected) == ("user", True)
+    assert (_scope_of(plan, overriding), overriding.selected) == ("local", False)
+    assert "deliberate-difference" in overriding.flags
+    assert [entry["reason"] for entry in _overridden(plan)] == ["overridden-by:local"]
+
+
+@pytest.mark.parametrize("local", [
+    None,
+    {"permissions": {"allow": ["Bash(ls)"]}},
+    {"sandbox": {"network": {"allowedDomains": ["example.org"]}}},
+], ids=["no-file", "other-key", "sibling-key"])
+def test_without_an_overriding_value_there_is_no_extra_change_and_no_reason(world, local):
+    world.closed(**{"sandbox.enabled": None})
+    if local is not None:
+        world.local(local)
+
+    plan = world.plan()
+
+    assert [_scope_of(plan, change) for change in _by_pointer(plan, "/sandbox/enabled")] == ["user"]
+    assert _overridden(plan) == []
+
+
+def test_only_the_highest_overriding_file_is_listed(world):
+    world.closed(**{"sandbox.enabled": None})
+    world.project({"sandbox": {"enabled": False}})
+    world.local({"sandbox": {"enabled": False}})
+
+    plan = world.plan()
+
+    scopes = [_scope_of(plan, change) for change in _by_pointer(plan, "/sandbox/enabled")]
+    assert scopes == ["user", "local"]
+    assert [entry["reason"] for entry in _overridden(plan)] == ["overridden-by:local"]
+
+
+def test_a_managed_value_that_overrides_is_reported_as_managed_only(world):
+    world.closed(**{"sandbox.enabled": None})
+    world.managed_settings({"sandbox": {"enabled": False}})
+    world.local({"sandbox": {"enabled": False}})
+
+    plan = world.plan()
+
+    assert [_scope_of(plan, change) for change in _by_pointer(plan, "/sandbox/enabled")] == ["user"]
+    assert _overridden(plan) == []
+    assert (_sandbox_finding(world), "managed-only") in _reasons(plan)
+
+
+def test_a_key_the_strict_value_wins_for_has_no_overriding_file(world):
+    world.closed(**{"permissions.blockReadsOutsideWorkingDirectories": None})
+    world.local({"permissions": {"blockReadsOutsideWorkingDirectories": False}})
+
+    plan = world.plan()
+
+    assert [_scope_of(plan, c) for c in _by_pointer(plan, BLOCK_READS_POINTER)] == ["user"]
+    assert _overridden(plan) == []
+
+
+def test_the_bypass_key_of_an_overriding_file_is_listed_too(world):
+    world.closed(**{"permissions.disableBypassPermissionsMode": None})
+    world.local({"permissions": {"disableBypassPermissionsMode": "off"}})
+
+    plan = world.plan()
+
+    planned, overriding = _by_pointer(plan, DISABLE_POINTER)
+    assert (_scope_of(plan, planned), planned.selected) == ("user", True)
+    assert (_scope_of(plan, overriding), overriding.selected) == ("local", False)
+    assert (overriding.kind, overriding.value) == ("set", "disable")
+    assert [entry["reason"] for entry in _overridden(plan)] == ["overridden-by:local"]
+
+
+def test_selecting_the_overriding_change_writes_that_file_and_closes_the_gap(world):
+    world.closed(**{"sandbox.enabled": None})
+    world.local({"sandbox": {"enabled": False}})
+    overriding = _by_pointer(world.plan(), "/sandbox/enabled")[1]
+
+    plan = world.plan(select=[overriding.id])
+
+    assert _target(plan, "local").expected == {"sandbox": {"enabled": True}}
+    assert _target(plan, "user").expected["sandbox"]["enabled"] is True
+    world.write_planned(plan)
+    _snapshot, findings = world.observe()
+    assert [f.status for f in findings if f.check == "C4"] == ["PASS"]
+    assert _changes(world.plan()) == []
+
+
+def test_a_plan_after_the_default_apply_still_lists_the_overriding_file(world):
+    """F9.8 holds, and the developer still sees why the gap stays open."""
+    world.closed(**{"sandbox.enabled": None})
+    world.local({"sandbox": {"enabled": False}})
+    first = world.plan()
+    world.write_planned(first)
+
+    second = world.plan()
+
+    (overriding,) = _changes(second)
+    assert _scope_of(second, overriding) == "local" and overriding.selected is False
+    assert overriding.flags == ("deliberate-difference",)
+    assert overriding.id == _by_pointer(first, "/sandbox/enabled")[1].id
+    assert all(not target.writes for target in second.targets)
+    sandbox = _sandbox_finding(world)
+    assert _reasons(second, {sandbox}) == {(sandbox, "overridden-by:local")}
+
+
+@pytest.mark.parametrize("result", ["fail", "inconclusive"])
+def test_no_sandbox_key_of_an_overriding_file_is_planned_unless_the_probe_passed(world, result):
+    world.probe = result
+    world.closed(**{"sandbox.enabled": None})
+    world.local({"sandbox": {"enabled": False}})
+
+    plan = world.plan()
+
+    assert _by_pointer(plan, "/sandbox/enabled") == []
+    assert _overridden(plan) == []
+
+
+def test_a_fail_closed_key_of_an_overriding_file_waits_for_the_confirmation(world):
+    world.closed(**{"sandbox.failIfUnavailable": None})
+    world.local({"sandbox": {"failIfUnavailable": False}})
+
+    unconfirmed, confirmed = world.plan(), world.plan(confirmed=True)
+
+    assert _by_pointer(unconfirmed, "/sandbox/failIfUnavailable") == []
+    assert _overridden(unconfirmed) == []
+    planned, overriding = _by_pointer(confirmed, "/sandbox/failIfUnavailable")
+    assert _scope_of(confirmed, overriding) == "local" and overriding.selected is False
+    assert overriding.flags == ("requires-sandbox-confirmed", "deliberate-difference")
+    picked = world.plan(confirmed=True, select=[overriding.id])
+    assert world.lib.planner.holds_sandbox_keys(
+        [target for target in picked.targets if target.scope == "local"],
+    ) is True
+
+
+def test_the_overriding_change_cannot_be_moved(world):
+    world.closed(**{"sandbox.enabled": None})
+    world.local({"sandbox": {"enabled": False}})
+    overriding = _by_pointer(world.plan(), "/sandbox/enabled")[1]
+
+    with pytest.raises(world.lib.planner.SelectionError) as raised:
+        world.plan(moves={overriding.id: "project"})
+
+    assert raised.value.reason == "not-movable" and raised.value.ids == (overriding.id,)
+
+
+def test_a_change_moved_onto_the_overriding_file_takes_the_place_of_its_change(world):
+    """One change per key and file: the moved change stands for both ids."""
+    world.closed(**{"sandbox.enabled": None})
+    world.local({"sandbox": {"enabled": False}})
+    planned, overriding = _by_pointer(world.plan(), "/sandbox/enabled")
+    moves = {planned.id: "local"}
+
+    moved = _one(world.plan(moves=moves), "/sandbox/enabled")
+    picked = _one(world.plan(moves=moves, select=[overriding.id]), "/sandbox/enabled")
+
+    assert moved.id == planned.id and moved.selected is False
+    assert picked.id == planned.id and picked.selected is True
+
+
+def test_the_plan_id_changes_with_the_overriding_value(world):
+    world.closed(**{"permissions.disableBypassPermissionsMode": None})
+    without = world.plan().plan_id
+    world.local({"permissions": {"disableBypassPermissionsMode": "off"}})
+    first = world.plan().plan_id
+
+    world.local({"permissions": {"disableBypassPermissionsMode": "never"}})
+
+    assert len({without, first, world.plan().plan_id}) == 3
+
+
+# =============================================================================
 # Moves (E3), the project file (F9.5)
 # =============================================================================
 
@@ -561,7 +772,8 @@ def test_a_change_cannot_be_moved_onto_a_value_of_the_wrong_type(world):
 def test_a_change_moved_onto_a_different_value_is_flagged_and_not_selected(world):
     world.closed(**{"sandbox.enabled": None})
     world.local({"sandbox": {"enabled": False}})
-    change = _one(world.plan(), "/sandbox/enabled")
+    change = _by_pointer(world.plan(), "/sandbox/enabled")[0]
+    assert change.id.startswith("user:")
 
     moved = _one(world.plan(moves={change.id: "local"}), "/sandbox/enabled")
 
