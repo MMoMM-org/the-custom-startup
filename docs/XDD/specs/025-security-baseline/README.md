@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-11-27 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | frontier |
 | **Last Updated** | 2026-11-28 |
@@ -63,6 +63,7 @@
 | 2026-11-28 | T5.1 unblocked: one more fix round | User: re-dispatch at fable with the two-item fix list (newline-spanning grader regex, RED test cases), then re-review and commit |
 | 2026-11-28 | Phase 5 drift resolved | User: Linux KPI qualified (C1 `.env*`/`.envrc` stay PARTIAL HIGH on Linux, F3.3, reported never accepted); local/project override of a planned highest-merge key listed in the default plan (F9.6a, planner fix); repo-checkout CLI fallback removed (CON-5, ADR-9); plan/audit unsandboxed, terminal fallback and sandbox-question order written into the SDD; Directory Map and traceability updated; T5.3 open until the macOS host run |
 | 2026-11-28 | Phase 5 gate passed | Suite 5051 passed / 0 failed (baseline 0); manual check: container 8/0/5 (`--no-claude`), macOS host 12/0/1 after the token fix 1a9fee20; skill walk stopped at the consent question, nothing written on "no"; T5.1–T5.4 complete |
+| 2026-11-28 | Implementation complete | Branch feat/298-security-baseline (not yet merged, no PR): new /tcs-helper:security-baseline skill (audit/plan/apply CLI, SKILL.md, workflow.md, 2 evals authored, run pending), tcs-helper 4.6.0 CHANGELOG, manual container check (container + macOS host pass), suite 5051 passed / 0 failed |
 
 ## Context
 
