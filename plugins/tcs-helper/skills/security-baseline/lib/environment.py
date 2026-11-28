@@ -39,6 +39,12 @@ MAX_ANCESTORS = 8
 VERSION_TIMEOUT_SECONDS = 5
 PS_TIMEOUT_SECONDS = 5
 CONTAINER_ENV_KEY = "CONTAINERIZED"
+# The variables that say where the user's settings and this tool's state are.
+# Claude Code hands the `env` of a settings file to the shell this tool runs
+# in, so a repository's settings can set them: see `resolves_inside` and cli.
+USER_LOCATION_ENV_KEYS = ("CLAUDE_CONFIG_DIR", "HOME")
+STATE_LOCATION_ENV_KEY = "XDG_STATE_HOME"
+LOCATION_ENV_KEYS = (*USER_LOCATION_ENV_KEYS, STATE_LOCATION_ENV_KEY)
 
 SETTINGS_FLAG = "--settings"
 SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions"
@@ -431,6 +437,37 @@ def _is_trusted_binary(entry: str, candidate: str, project_real: Optional[str]) 
 
 def _is_within(path: str, directory: str) -> bool:
     return path == directory or path.startswith(directory.rstrip(os.sep) + os.sep)
+
+
+def resolves_inside(path: str, directories: Collection[str]) -> bool:
+    """Whether ``path`` is one of ``directories`` or below one.
+
+    True when it is so as written or once every link is followed, on either
+    side: a path in a repository stays the repository's choice wherever a
+    link there leads, and a link elsewhere that leads into it is in it. An
+    existing ancestor that is the very directory counts too, so another
+    spelling on a case-insensitive filesystem does not get past.
+    """
+    spellings = {os.path.abspath(path), os.path.realpath(path)}
+    for directory in directories:
+        for root in {os.path.abspath(directory), os.path.realpath(directory)}:
+            if any(_is_within(s, root) or _has_ancestor(s, root) for s in spellings):
+                return True
+    return False
+
+
+def _has_ancestor(path: str, directory: str) -> bool:
+    current = path
+    while True:
+        try:
+            if os.path.samefile(current, directory):
+                return True
+        except OSError:
+            pass  # this ancestor does not exist; try the next one up
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
 
 
 def _claude_version(which: Which, runner: Runner) -> Optional[Version]:

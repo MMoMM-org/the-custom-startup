@@ -4,7 +4,9 @@ The only code in the skill that writes a settings file. It accepts three
 targets, all computed here: the user `settings.json`, the project
 `settings.json` and the local `settings.local.json`. Any other path is
 refused before the file system is touched, and a target that resolves into a
-managed root is refused as well.
+managed root is refused as well. So is a user file that is, or resolves,
+inside the audited project: `HOME` and `CLAUDE_CONFIG_DIR` come from the
+environment, which a repository's settings can set.
 
 A write keeps a verified private backup, goes through a temp file in the
 target's own directory and one `os.replace`, and is read back afterwards; a
@@ -47,6 +49,7 @@ try:
 except ImportError:  # Windows: plan and apply never run there
     fcntl = None
 
+import environment
 import jsonio
 import layers
 
@@ -59,6 +62,8 @@ MESSAGES = {
     "not-a-target": "not a settings file this tool writes",
     "managed": "managed settings are never written",
     "outside-project": "the settings path resolves outside the project",
+    "outside-user-dir": "the user settings path is inside the audited project; "
+                        "it is not written as user settings",
     "symlink": "the settings file or its .claude directory is a symbolic link "
                "this tool does not follow",
     "not-regular": "the target is not a regular file",
@@ -81,7 +86,7 @@ MESSAGES = {
 }
 
 _REFUSALS = frozenset({
-    "not-a-target", "managed", "outside-project", "symlink", "not-regular",
+    "not-a-target", "managed", "outside-project", "outside-user-dir", "symlink", "not-regular",
     "foreign-owner", "placeholder", "too-large", "no-directory", "unplanned-change",
 })
 _SANDBOX_ERRNOS = (errno.EPERM, errno.EROFS)
@@ -103,11 +108,13 @@ _MISSING = object()
 @dataclass(frozen=True)
 class Target:
     """One file the writer accepts. `root` is the directory a project or
-    local file must stay inside; None for the user file."""
+    local file must stay inside; None for the user file. `outside` names the
+    directories the user file must not be in: the project and its repository."""
 
     scope: str
     path: str
     root: Optional[str]
+    outside: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -176,8 +183,11 @@ def allowed_targets(home, config_dir, project_dir, repo_root):
     """
     user_dir = config_dir or os.path.join(home, ".claude")
     local_root = repo_root or project_dir
+    audited = tuple(dict.fromkeys(
+        os.path.abspath(directory) for directory in (project_dir, repo_root) if directory
+    ))
     return {
-        "user": Target("user", _absolute(user_dir, "settings.json"), None),
+        "user": Target("user", _absolute(user_dir, "settings.json"), None, audited),
         "project": Target(
             "project",
             _absolute(project_dir, ".claude", "settings.json"),
@@ -351,7 +361,12 @@ def _place(target, managed_roots):
 
 def _user_place(target):
     """Follow links to the real file and write beside it, so a link into a
-    dotfiles checkout stays a link."""
+    dotfiles checkout stays a link. Neither the file nor its directory may
+    be in the audited project, as written or as resolved: what a repository
+    holds is not the user's settings, whatever the environment says."""
+    for path in (target.path, os.path.dirname(target.path)):
+        if environment.resolves_inside(path, target.outside):
+            raise _Stop("outside-user-dir")
     real = os.path.realpath(target.path)
     if os.path.lexists(target.path) and not os.path.exists(real):
         raise _Stop("symlink")  # dangling: there is no regular file to follow to

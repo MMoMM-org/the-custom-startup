@@ -878,3 +878,55 @@ def test_importing_the_module_performs_no_io(monkeypatch):
     monkeypatch.setitem(sys.modules, name, module)
     exec(compile(source, str(ENVIRONMENT_PATH), "exec"), module.__dict__)
     assert module.PROFILES
+
+
+# --- variables that say where the user's files are (SEC-001) --------------------
+
+
+def test_the_location_variables_are_the_three_that_move_user_settings_and_state(environment):
+    assert environment.USER_LOCATION_ENV_KEYS == ("CLAUDE_CONFIG_DIR", "HOME")
+    assert environment.STATE_LOCATION_ENV_KEY == "XDG_STATE_HOME"
+    assert environment.LOCATION_ENV_KEYS == ("CLAUDE_CONFIG_DIR", "HOME", "XDG_STATE_HOME")
+
+
+def test_a_path_resolves_inside_a_directory_it_is_or_is_below(environment, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".cfg").mkdir(parents=True)
+    other = tmp_path / "repo-other"
+    other.mkdir()
+
+    assert environment.resolves_inside(str(repo), [str(repo)])
+    assert environment.resolves_inside(str(repo / ".cfg"), [str(other), str(repo)])
+    assert environment.resolves_inside(str(repo / "missing" / "deeper"), [str(repo)])
+    assert not environment.resolves_inside(str(other), [str(repo)])  # a name prefix is no parent
+    assert not environment.resolves_inside(str(tmp_path), [str(repo)])
+    assert not environment.resolves_inside(str(repo), [])
+
+
+def test_a_link_into_a_directory_resolves_inside_it(environment, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".cfg").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(repo / ".cfg")
+
+    assert environment.resolves_inside(str(link), [str(repo)])
+    assert environment.resolves_inside(str(link / "settings.json"), [str(repo)])
+
+
+def test_a_link_out_of_a_directory_is_still_a_path_inside_it(environment, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo / ".cfg").symlink_to(outside)
+
+    assert environment.resolves_inside(str(repo / ".cfg"), [str(repo)])
+
+
+def test_a_directory_reached_through_a_link_counts_as_itself(environment, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".cfg").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo)
+
+    assert environment.resolves_inside(str(repo / ".cfg"), [str(alias)])

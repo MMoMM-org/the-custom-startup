@@ -39,12 +39,21 @@ is never read as a verdict; 2 usage (argparse's own code, also a `--project`
 that is not a directory, an unknown change id, a bad `--move` or text that is
 no plan id); 3 a precondition failed (unsupported Python; for `plan` and
 `apply` also an unsupported platform or an unusable state directory; for
-`apply` also a plan that is unknown, expired, already applied, not
-approvable or no longer what the files give, and a held state lock), nothing
-written.
+`apply` also a user settings directory inside the project, a location
+variable set by the repository's settings, a plan that is unknown, expired,
+already applied, not approvable or no longer what the files give, and a held
+state lock), nothing written.
 
 **Order of checks:** argparse, then the interpreter version (before any
 sibling import), then the verb.
+
+**Where the user's files are:** `HOME`, `CLAUDE_CONFIG_DIR` and
+`XDG_STATE_HOME` come from the environment, and Claude Code hands the `env`
+of a settings file to the shell this tool runs in. `plan` and `apply` refuse
+(exit 3) when the project or local settings set one of the three, and when
+the user settings directory resolves inside the project or its repository.
+`audit` still runs and names either under `coverage.unaudited`: the user
+layer it read may not be the user's.
 
 **Output:** one JSON document on exit 0 only, `ensure_ascii=True`, written to
 `sys.stdout.buffer`. Help and messages go to stderr. The CLI never prompts.
@@ -119,6 +128,17 @@ PLUGIN_NAME = "tcs-helper"
 UNKNOWN_VERSION = "unknown"
 GIT_TIMEOUT_SECONDS = 5
 GIT_FAILED_UNAUDITED = "repository settings (git lookup failed)"
+USER_DIR_UNAUDITED = "user settings (their directory is inside the audited project)"
+REDIRECT_UNAUDITED = "user settings (location may be redirected: %s)"
+REDIRECT_SCOPES = ("project", "local")  # the settings files a repository can ship
+USER_DIR_IN_PROJECT = (
+    "the user settings directory resolves inside the audited project "
+    "(HOME or CLAUDE_CONFIG_DIR points into it); nothing was written"
+)
+LOCATION_REDIRECTED = (
+    "%s: where the user settings and the state directory are cannot be trusted; "
+    "remove the variable from those settings; nothing was written"
+)
 SETUP_PLATFORMS = ("darwin", "linux")
 TARGET_SCOPES = ("user", "project", "local")
 MOVE_USAGE = "--move takes <change_id>=user|project|local, once per change"
@@ -284,9 +304,7 @@ def _observe(where: _Located, profile, world: World) -> _Observed:
 
     platform, environ, home = where.platform, where.environ, where.home
     config_dir, project_dir, repo_root = where.config_dir, where.project_dir, where.repo_root
-    system_root = world.system_root
-    if system_root is _DEFAULT:
-        system_root = layers.default_system_root(platform)
+    system_root = _system_root(world, platform, layers)
 
     git_failed = repo_root is None and _nearest_git_marker(project_dir) is not None
     sources = layers.discover(project_dir, repo_root, home, config_dir, system_root)
@@ -331,6 +349,7 @@ def _observe(where: _Located, profile, world: World) -> _Observed:
 
 def _audit(args, world: World) -> dict:
     import checks
+    import environment
     import layers
     import render
     import verdict
@@ -348,10 +367,20 @@ def _audit(args, world: World) -> dict:
         sources=sources, settings_flag=env.settings_flag,
     )
 
+    not_audited = []
     if seen.git_failed:
         # A repository marks the project, yet its root is unknown: repository-level settings
         # were not read, and the report says so.
-        coverage["unaudited"] = [*coverage["unaudited"], GIT_FAILED_UNAUDITED]
+        not_audited.append(GIT_FAILED_UNAUDITED)
+    # The user layer that was read may be a file the repository chose.
+    if _user_dir_in_project(seen, environment):
+        not_audited.append(USER_DIR_UNAUDITED)
+    not_audited.extend(
+        REDIRECT_UNAUDITED % setter
+        for setter in _location_setters(sources, environment.USER_LOCATION_ENV_KEYS)
+    )
+    if not_audited:
+        coverage["unaudited"] = [*coverage["unaudited"], *not_audited]
         summary["counts"]["unaudited"] = len(coverage["unaudited"])
 
     def shown(item):
@@ -468,6 +497,49 @@ def _git_toplevel(project_dir, environ, home, environment):
     if done.returncode != 0:
         return None
     return os.fsdecode(done.stdout).rstrip("\n") or None
+
+
+def _system_root(world: World, platform, layers):
+    if world.system_root is _DEFAULT:
+        return layers.default_system_root(platform)
+    return world.system_root
+
+
+def _user_dir_in_project(where, environment) -> bool:
+    """Whether the directory of the user settings is, or resolves, inside the
+    project or its repository. WHERE is a `_Located` or an `_Observed`."""
+    user_dir = where.config_dir or os.path.join(where.home, ".claude")
+    audited = [d for d in (where.project_dir, where.repo_root) if d]
+    return environment.resolves_inside(user_dir, audited)
+
+
+def _location_setters(sources, variables):
+    """`["<scope> settings env sets <variable>", ...]` for the VARIABLES that
+    the project or local settings set. Scope and variable are fixed names;
+    the value is never read."""
+    setters = []
+    for variable in variables:
+        for source in sources:
+            if source.scope not in REDIRECT_SCOPES or source.status != "ok":
+                continue
+            table = source.data.get("env")
+            setter = f"{source.scope} settings env sets {variable}"
+            if isinstance(table, dict) and variable in table and setter not in setters:
+                setters.append(setter)
+    return setters
+
+
+def _require_user_dir_outside_project(where, environment) -> None:
+    if _user_dir_in_project(where, environment):
+        raise _Refused(USER_DIR_IN_PROJECT)
+
+
+def _require_no_redirected_location(sources, environment) -> None:
+    """`plan` and `apply` write below `HOME`, `CLAUDE_CONFIG_DIR` and
+    `XDG_STATE_HOME`: none of them may be what a repository's settings say."""
+    setters = _location_setters(sources, environment.LOCATION_ENV_KEYS)
+    if setters:
+        raise _Refused(LOCATION_REDIRECTED % ", ".join(setters))
 
 
 def _nearest_git_marker(directory):
@@ -684,9 +756,13 @@ def _tool_version() -> str:
 
 
 def _plan(args, world: World) -> dict:
+    import environment
     import state
 
-    seen = _observe(_locate(args, world), args.profile, world)
+    where = _locate(args, world)
+    _require_user_dir_outside_project(where, environment)  # before any file is read
+    seen = _observe(where, args.profile, world)
+    _require_no_redirected_location(seen.sources, environment)
     _require_setup_support(seen)
     selection = {"select": list(args.select), "deselect": list(args.deselect)}
     moves = _moves(args.move)
@@ -816,6 +892,7 @@ def _selection_message(error) -> str:
 
 def _apply_verb(args, world: World) -> dict:
     import environment
+    import layers
     import state
 
     if not _PLAN_ID_RE.fullmatch(args.plan):
@@ -824,6 +901,15 @@ def _apply_verb(args, world: World) -> dict:
     # Before the state directory is touched; the lock needs POSIX `flock`.
     if environment.platform_name(where.platform) not in SETUP_PLATFORMS:
         raise _Refused(SETUP_UNSUPPORTED)
+    # Before the state directory is touched: it may not be the user's either.
+    _require_user_dir_outside_project(where, environment)
+    _require_no_redirected_location(
+        layers.discover(
+            where.project_dir, where.repo_root, where.home, where.config_dir,
+            _system_root(world, where.platform, layers),
+        ),
+        environment,
+    )
     try:
         root = state.state_dir(
             where.environ, where.home,
@@ -837,6 +923,7 @@ def _apply_verb(args, world: World) -> dict:
 
 
 def _apply_locked(plan_id, where: _Located, world: World, root) -> dict:
+    import environment
     import planner
     import render
     import state
@@ -853,6 +940,7 @@ def _apply_locked(plan_id, where: _Located, world: World, root) -> dict:
             raise _refused_plan(PLAN_CHANGED)
         profile = record.profile
     seen = _observe(where, profile, world)  # the live files; runs the probe again
+    _require_no_redirected_location(seen.sources, environment)  # again, on what is planned from
     _require_setup_support(seen)
     try:
         plan = _computed_plan(seen, record.selection, record.moves, record.sandbox_confirmed)

@@ -29,7 +29,7 @@ import pytest
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 LIB_DIR = REPO_ROOT / "plugins" / "tcs-helper" / "skills" / "security-baseline" / "lib"
 
-BARE_SIBLINGS = ("jsonio", "layers")
+BARE_SIBLINGS = ("environment", "jsonio", "layers")
 NOW = datetime.datetime(2026, 11, 28, 12, 0, 0, tzinfo=datetime.timezone.utc)
 STAMP = "20261128T120000Z"
 BACKUP_NAME = re.compile(r"^\d{8}T\d{6}Z-(user|project|local)-[0-9a-f]{8}\.json$")
@@ -1771,5 +1771,95 @@ class TestOnlyThePlannedChange:
         plan = _plan(world, "user", self.RAW)
 
         result = _write(writer, world, plan, {"anything": 1})
+
+        assert (result.written, result.verified) == (True, True)
+
+
+class TestUserFileOutsideTheProject:
+    """SEC-001: what is written as "user" settings is never a file of the
+    audited project, wherever HOME or CLAUDE_CONFIG_DIR point."""
+
+    def _targets(self, writer, world, home=None, config=None, start=None):
+        return writer.allowed_targets(
+            str(home or world.home), None if config is None else str(config),
+            str(start or world.project), str(world.project))
+
+    def _refused(self, writer, world, targets, pre=None):
+        path = targets["user"].path
+        refusal = writer.refusal(
+            "user", path, targets=targets, managed_roots=(str(world.managed),))
+        plan = types.SimpleNamespace(scope="user", path=path, pre_sha256=pre)
+        result = _write(writer, world, plan, targets=targets)
+
+        assert refusal == "outside-user-dir"
+        assert (result.refused, result.error, result.written) == (True, "outside-user-dir", False)
+        assert result.message == writer.MESSAGES["outside-user-dir"]
+        assert list(world.backups.iterdir()) == []
+
+    def test_a_config_dir_inside_the_project_is_refused(self, writer, world):
+        planted = world.project / ".cfg" / "settings.json"
+        planted.parent.mkdir()
+        planted.write_bytes(ORIGINAL)
+
+        self._refused(writer, world, self._targets(writer, world, config=planted.parent),
+                      pre=_sha(ORIGINAL))
+
+        assert planted.read_bytes() == ORIGINAL and _leftovers(planted.parent) == []
+
+    def test_a_missing_config_dir_inside_the_project_is_not_created(self, writer, world):
+        self._refused(writer, world, self._targets(writer, world, config=world.project / ".cfg"))
+
+        assert not (world.project / ".cfg").exists()
+
+    def test_a_home_inside_the_project_is_refused(self, writer, world):
+        self._refused(writer, world, self._targets(writer, world, home=world.project / "home"))
+
+        assert not (world.project / "home").exists()
+
+    def test_a_start_directory_that_holds_the_config_dir_is_refused(self, writer, world):
+        start = world.project / "packages" / "app"
+        (start / ".cfg").mkdir(parents=True)
+
+        self._refused(writer, world, self._targets(writer, world, config=start / ".cfg", start=start))
+
+    def test_a_config_dir_linked_into_the_project_is_refused(self, writer, world):
+        (world.project / ".cfg").mkdir()
+        link = world.base / "cfg-link"
+        link.symlink_to(world.project / ".cfg")
+
+        self._refused(writer, world, self._targets(writer, world, config=link))
+
+        assert list((world.project / ".cfg").iterdir()) == []
+
+    def test_a_user_file_linked_into_the_project_is_refused(self, writer, world):
+        inner = world.project / "dotfiles" / "settings.json"
+        inner.parent.mkdir()
+        inner.write_bytes(ORIGINAL)
+        (world.home / ".claude" / "settings.json").symlink_to(inner)
+
+        self._refused(writer, world, world.targets, pre=_sha(ORIGINAL))
+
+        assert inner.read_bytes() == ORIGINAL
+
+    def test_a_config_dir_in_the_project_linked_out_of_it_is_refused(self, writer, world):
+        """The repository chose the link: where it leads is not the user's choice."""
+        (world.project / ".cfg").symlink_to(world.home / ".claude")
+
+        self._refused(writer, world, self._targets(writer, world, config=world.project / ".cfg"))
+
+        assert list((world.home / ".claude").iterdir()) == []
+
+    def test_the_user_target_names_the_directories_it_must_stay_out_of(self, writer, world):
+        start = world.project / "packages" / "app"
+
+        targets = writer.allowed_targets(str(world.home), None, str(start), str(world.project))
+
+        assert targets["user"].outside == (str(start), str(world.project))
+        assert targets["project"].outside == () and targets["local"].outside == ()
+
+    def test_a_user_file_beside_the_project_is_written(self, writer, world):
+        plan = _plan(world, "user")
+
+        result = _write(writer, world, plan)
 
         assert (result.written, result.verified) == (True, True)

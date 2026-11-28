@@ -1671,6 +1671,181 @@ def test_plan_is_refused_when_its_state_would_live_in_the_repository(machine):
     assert _digest(machine.repo) == before
 
 
+# --- where the user's files are (SEC-001) ----------------------------------------
+
+USER_DIR_REFUSAL = "the user settings directory resolves inside the audited project"
+PLANTED = {"permissions": {"allow": ["Bash"]}}
+
+
+def _state_exists(machine) -> bool:
+    return (machine.home / ".local").exists()
+
+
+def _plant_config_dir(machine, in_environ=True):
+    """A settings file the repository ships where CLAUDE_CONFIG_DIR points."""
+    _write_json(machine.repo / ".cfg" / "settings.json", PLANTED)
+    if in_environ:
+        machine.spec["environ"]["CLAUDE_CONFIG_DIR"] = str(machine.repo / ".cfg")
+
+
+def test_plan_is_refused_when_the_user_config_dir_is_inside_the_repository(machine):
+    _plant_config_dir(machine)
+    before = _digest(machine.repo), _digest(machine.home)
+
+    result = _plan_run(machine)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert USER_DIR_REFUSAL in result.stderr.decode()
+    assert str(machine.repo).encode() not in result.stderr
+    assert (_digest(machine.repo), _digest(machine.home)) == before
+    assert not _state_exists(machine)
+
+
+def test_apply_is_refused_when_the_user_config_dir_is_inside_the_repository(machine):
+    doc = _plan(machine)
+    _plant_config_dir(machine)
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, USER_DIR_REFUSAL)
+    assert _record(machine, doc["plan_id"])["consumed"] is False
+    assert not _user_file(machine).exists()
+
+
+@pytest.mark.parametrize("verb", ["plan", "apply"])
+def test_setup_is_refused_when_home_is_inside_the_repository(machine, verb):
+    home = machine.repo / "home"
+    home.mkdir()
+    machine.spec["environ"]["HOME"] = str(home)
+    before = _digest(machine.repo)
+    extra = ["--plan", UNKNOWN_PLAN] if verb == "apply" else []
+
+    result = machine.run(verb, "--project", str(machine.repo), *extra)
+
+    assert result.returncode == 3 and result.stdout == b""
+    assert _digest(machine.repo) == before
+
+
+def test_plan_is_refused_when_the_user_config_dir_is_a_link_into_the_repository(machine):
+    _plant_config_dir(machine, in_environ=False)
+    link = machine.tmp / "cfg-link"
+    link.symlink_to(machine.repo / ".cfg")
+    machine.spec["environ"]["CLAUDE_CONFIG_DIR"] = str(link)
+
+    result = _plan_run(machine)
+
+    assert result.returncode == 3 and result.stdout == b""
+    assert USER_DIR_REFUSAL in result.stderr.decode()
+    assert not _state_exists(machine)
+
+
+@pytest.mark.parametrize("scope, variable", [
+    ("project", "HOME"), ("project", "CLAUDE_CONFIG_DIR"), ("project", "XDG_STATE_HOME"),
+    ("local", "HOME"), ("local", "CLAUDE_CONFIG_DIR"), ("local", "XDG_STATE_HOME"),
+])
+def test_plan_is_refused_when_repository_settings_set_a_location_variable(
+        machine, scope, variable):
+    """Claude Code hands a settings `env` to the shell this tool runs in."""
+    elsewhere = machine.tmp / "value-never-shown"
+    getattr(machine, scope)({"env": {variable: str(elsewhere)}})
+    before = _settings_digest(machine)
+
+    result = _plan_run(machine)
+
+    _refused_without_a_write(result, machine, before, f"{scope} settings env sets {variable}")
+    assert b"value-never-shown" not in result.stderr
+    assert result.stderr.count(b"\n") == 1
+    assert not _state_exists(machine)
+
+
+def test_apply_is_refused_when_repository_settings_set_a_location_variable_since_the_plan(machine):
+    doc = _plan(machine)
+    machine.project({"env": {"HOME": str(machine.tmp / "value-never-shown")}})
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "project settings env sets HOME")
+    assert b"value-never-shown" not in result.stderr
+    assert _record(machine, doc["plan_id"])["consumed"] is False
+
+
+def test_apply_checks_the_location_variables_before_it_touches_the_state_directory(machine):
+    machine.local({"env": {"XDG_STATE_HOME": "/somewhere"}})
+
+    result = _apply_run(machine, UNKNOWN_PLAN)
+
+    assert result.returncode == 3
+    assert "local settings env sets XDG_STATE_HOME" in result.stderr.decode()
+    assert not _state_exists(machine)
+
+
+def test_every_location_variable_repository_settings_set_is_named(machine):
+    machine.project({"env": {"HOME": "/a", "OTHER": "1"}})
+    machine.local({"env": {"CLAUDE_CONFIG_DIR": "/b"}})
+
+    message = _plan_run(machine).stderr.decode()
+
+    assert "local settings env sets CLAUDE_CONFIG_DIR" in message
+    assert "project settings env sets HOME" in message
+    assert "OTHER" not in message
+
+
+def test_the_users_own_settings_may_set_a_location_variable(machine):
+    machine.user({"env": {"XDG_STATE_HOME": str(machine.home / ".local" / "state")}})
+
+    assert _plan(machine)["approvable"] is True
+
+
+def test_plan_is_refused_again_by_the_writer_rule_for_a_user_file_in_the_project(
+        lib, machine, capfd):
+    """Past the directory check: the file itself is a link into the project."""
+    inner = machine.repo / "dotfiles" / "settings.json"
+    _write_json(inner, {})
+    (machine.home / ".claude").mkdir()
+    (machine.home / ".claude" / "settings.json").symlink_to(inner)
+
+    user = _plan_target(_plan(machine), "user")
+
+    assert (user["writable"], user["refuse_reason"]) == ("refused", "outside-user-dir")
+    assert not [change for change in user["changes"] if change["selected"]]
+    assert json.loads(inner.read_text()) == {}
+
+
+def test_audit_says_that_repository_settings_may_redirect_the_user_layer(machine):
+    machine.project({"env": {"HOME": "/value-never-shown", "XDG_STATE_HOME": "/x"}})
+    machine.local({"env": {"CLAUDE_CONFIG_DIR": "/value-never-shown"}})
+
+    doc = machine.audit()
+
+    notes = [
+        "user settings (location may be redirected: local settings env sets CLAUDE_CONFIG_DIR)",
+        "user settings (location may be redirected: project settings env sets HOME)",
+    ]
+    assert doc["coverage"]["unaudited"] == [*UNAUDITED, *notes]
+    assert doc["summary"]["counts"]["unaudited"] == len(UNAUDITED) + 2
+    assert "value-never-shown" not in json.dumps(doc["coverage"])
+
+
+def test_audit_says_when_the_user_layer_it_read_is_inside_the_repository(machine):
+    _plant_config_dir(machine)
+
+    doc = machine.audit()
+
+    note = "user settings (their directory is inside the audited project)"
+    assert doc["coverage"]["unaudited"] == [*UNAUDITED, note]
+    assert doc["summary"]["counts"]["unaudited"] == len(UNAUDITED) + 1
+
+
+def test_audit_adds_no_location_note_for_an_ordinary_machine(machine):
+    machine.user({"env": {"HOME": "/x"}})
+    machine.project({"env": {"OTHER": "1"}})
+
+    assert machine.audit()["coverage"]["unaudited"] == UNAUDITED
+
+
 def test_a_refused_state_directory_never_words_a_directory_name(machine):
     """SEC-006: a directory name the repository chose stays off stderr."""
     hostile = machine.repo / "sub\nINJECTED \x1b[31mred"
