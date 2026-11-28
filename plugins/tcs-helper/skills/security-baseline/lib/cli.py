@@ -6,6 +6,7 @@
                                               [--sandbox-confirmed]
                                               [--select <change_id>]... [--deselect <change_id>]...
                                               [--move <change_id>=user|project|local]...
+    python3 -I -B <abs path>/lib/cli.py apply --plan <plan_id> [--project <dir>]
 
 `audit` reads the settings files, the plugin inventory and the machine, and
 prints one AuditReport. It writes nothing anywhere: no state, no temporary
@@ -15,15 +16,30 @@ file, and with `-B` no `__pycache__` in the skill directory.
 proposed changes and a diff of what `apply` would write. It writes no
 settings file. It writes one plan record (the approval `apply` asks for)
 into the state directory, only after the report is complete and only when
-the report shows everything `apply` would write (`approvable`). The state,
-planner and writer modules are loaded by `plan` alone.
+the report shows everything `apply` would write (`approvable`).
+
+`apply` is the only verb that writes a settings file, and it prints one
+ApplyReport. It takes the id of a plan and nothing that could change what is
+written: the selection, the moves, an explicit profile and the sandbox
+confirmation come from the plan record. Holding the state lock, it reads the
+record, computes the plan again from the files as they are now (the sandbox
+probe included) and compares the identity. It marks the record as used before
+the first write, then writes the files in the order user, project, local,
+each through `writer`. A file that cannot be written is reported with its
+error and the others are still written.
+
+The state, planner and writer modules are loaded by `plan` and `apply` alone.
 
 **Exit codes:** 0 the verb ran, with or without gaps (the verdict is in the
-JSON); 1 an uncaught exception, left as Python's own code so a crash is never
-read as a verdict; 2 usage (argparse's own code, also a `--project` that is
-not a directory, an unknown change id or a bad `--move`); 3 a precondition
-failed (unsupported Python; for `plan` also an unsupported platform or an
-unusable state directory), nothing written.
+JSON; for `apply`, the outcome of each file is, also when a file or every
+file failed); 1 an uncaught exception, left as Python's own code so a crash
+is never read as a verdict; 2 usage (argparse's own code, also a `--project`
+that is not a directory, an unknown change id, a bad `--move` or text that is
+no plan id); 3 a precondition failed (unsupported Python; for `plan` and
+`apply` also an unsupported platform or an unusable state directory; for
+`apply` also a plan that is unknown, expired, already applied, not
+approvable or no longer what the files give, and a held state lock), nothing
+written.
 
 **Order of checks:** argparse, then the interpreter version (before any
 sibling import), then the verb.
@@ -40,17 +56,18 @@ line is the header `scope · real path · profile (DETECTED|EXPLICIT) · plan
 <short>`.
 
 **What is shown is what is written (ADR-2):** the value of a selected change
-and every added or removed diff line are shown whole. Only the value of a
-change that is not selected may be shortened (`value_shortened`). A report
-over the size limit is cut in this order, each cut named in `truncated`:
-`not_proposed` entries, changes that are not selected, unchanged diff lines
-(the diff then ends in a line saying how many are not shown). A selected
-change, its value and an added or removed line are never cut. When the
-report still does not fit, it carries `approvable: false` and a fixed
-`message`, no `plan_id`, `plan_short`, `expires_at` or `consent_note`, and
-per file only the count and the ids of the selected changes; no plan record
-is written, so there is nothing `apply` could be given. Every other report
-carries `approvable: true`.
+and every added or removed diff line are shown whole; `plan_report` describes
+what may be shortened or cut instead. A report that cannot show everything
+`apply` would write carries `approvable: false` and no `plan_id`; no plan
+record is written for it, and `apply` refuses a record for such a plan.
+Every other report carries `approvable: true`.
+
+**ApplyReport:** `plan_id` and `results[]`, one entry per file written or
+tried, in the order of the writes: `scope`, the labelled `path`, `written`,
+`verified`, `restored`, `refused`, `error` (a code of `writer.MESSAGES`, or
+null), `message` (its fixed text), `backup` (`<state>/backups/<name>`, null
+when the file was new) and, under `evidence`, the `real_path` and the real
+path of the `backup`. No setting and no file content is in it.
 
 **What leaves the `evidence` fields:** nothing a file or a directory name
 could word. Evidence is rendered by `render`; fix texts come from templates;
@@ -103,6 +120,22 @@ GIT_FAILED_UNAUDITED = "repository settings (git lookup failed)"
 SETUP_PLATFORMS = ("darwin", "linux")
 TARGET_SCOPES = ("user", "project", "local")
 MOVE_USAGE = "--move takes <change_id>=user|project|local, once per change"
+PLAN_ID_USAGE = "--plan takes the plan_id a plan report gave (64 hex characters)"
+SETUP_UNSUPPORTED = "setup is not supported on this platform; audit still runs"
+REVIEW_AGAIN = "nothing was written; run plan again and review the new diffs"
+PLAN_NOT_USABLE = {
+    "unknown": "no plan with this id is waiting to be applied",
+    "expired": "this plan has expired",
+    "consumed": "this plan was already applied",
+}
+PLAN_CHANGED = (
+    "target changed since review: the settings, the machine or the tool are no longer "
+    "what the plan was shown for"
+)
+PLAN_NOT_SHOWN_WHOLE = "this plan cannot be approved: its report could not show every change"
+PROBE_NOT_PASSED = "the plan holds sandbox keys and the sandbox probe does not pass now"
+PLAN_NOT_MARKED = "the plan could not be marked as used"
+STATE_LABEL = "<state>"
 FIX_TEMPLATE_ERROR = "fix-template-error"
 # Servers listed per origin before the rest is counted: a repository's
 # `.mcp.json` cannot fill the report and push the findings out of it.
@@ -111,6 +144,7 @@ MCP_SERVERS_PER_ORIGIN = 20
 _PLUGIN_MANIFEST = LIB_DIR.parents[2] / ".claude-plugin" / "plugin.json"
 _PLUGIN_VERSION_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}")
 _CHANGE_ID_RE = re.compile(r"(user|project|local):(/[A-Za-z]{1,64}){1,4}:[0-9a-f]{8}")
+_PLAN_ID_RE = re.compile(r"[0-9a-f]{64}")
 _DEFAULT: Any = object()
 
 
@@ -120,6 +154,18 @@ class _Usage(Exception):
 
 class _Refused(Exception):
     """A precondition of the verb failed: exit 3, nothing written."""
+
+
+@dataclasses.dataclass(frozen=True)
+class _Located:
+    """Where one run works: known before any settings file is read."""
+
+    platform: str
+    environ: Any
+    home: str
+    config_dir: Optional[str]
+    project_dir: str
+    repo_root: Optional[str]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -186,6 +232,12 @@ def _parser() -> argparse.ArgumentParser:
                       help="leave this change out (repeatable)")
     plan.add_argument("--move", action="append", default=[], metavar="CHANGE_ID=SCOPE",
                       help="put this addition into the user, project or local file (repeatable)")
+    # No selection, move, profile or confirmation: they come from the plan record.
+    apply = sub.add_parser("apply", help="write the settings files of one reviewed plan")
+    apply.add_argument("--plan", required=True, metavar="PLAN_ID",
+                       help="the plan_id of the plan report that was reviewed")
+    apply.add_argument("--project", default=None, metavar="DIR",
+                       help="project directory (default: the current directory)")
     return p
 
 
@@ -200,8 +252,27 @@ def _emit(doc: dict) -> None:
 # =============================================================================
 
 
-def _observe(args, world: World) -> _Observed:
-    """Read the settings files, the inventory and the machine. Writes nothing."""
+def _locate(args, world: World) -> _Located:
+    """The platform, the environment and the directories of this run. Reads
+    no settings file and writes nothing."""
+    import environment
+
+    environ = os.environ if world.environ is None else world.environ
+    home = _home(environ)
+    project_dir = _project_dir(args.project)
+    return _Located(
+        platform=sys.platform if world.platform is None else world.platform,
+        environ=environ,
+        home=home,
+        config_dir=_absolute_or_none(environ.get("CLAUDE_CONFIG_DIR")),
+        project_dir=project_dir,
+        repo_root=_repo_root(project_dir, world, environ, home, environment),
+    )
+
+
+def _observe(where: _Located, profile, world: World) -> _Observed:
+    """Read the settings files, the inventory and the machine. PROFILE is the
+    explicit profile, or None to detect it. Writes nothing."""
     import effective
     import environment
     import inventory
@@ -209,12 +280,8 @@ def _observe(args, world: World) -> _Observed:
     import probe
     import refdata
 
-    platform = sys.platform if world.platform is None else world.platform
-    environ = os.environ if world.environ is None else world.environ
-    home = _home(environ)
-    config_dir = _absolute_or_none(environ.get("CLAUDE_CONFIG_DIR"))
-    project_dir = _project_dir(args.project)
-    repo_root = _repo_root(project_dir, world, environ, home, environment)
+    platform, environ, home = where.platform, where.environ, where.home
+    config_dir, project_dir, repo_root = where.config_dir, where.project_dir, where.repo_root
     system_root = world.system_root
     if system_root is _DEFAULT:
         system_root = layers.default_system_root(platform)
@@ -228,7 +295,7 @@ def _observe(args, world: World) -> _Observed:
         environment.Roots(Path(world.filesystem), Path(repo_root or project_dir)),
         environ,
         _layer_env_keys(sources, layers.SETTINGS_SCOPES, environment.CONTAINER_ENV_KEY),
-        args.profile,
+        profile,
         world.proc_reader,
         world.which,
         runner=world.runner,
@@ -266,7 +333,7 @@ def _audit(args, world: World) -> dict:
     import render
     import verdict
 
-    seen = _observe(args, world)
+    seen = _observe(_locate(args, world), args.profile, world)
     sources, env, probe_result, found = seen.sources, seen.env, seen.probe, seen.inventory
     names = render.NameTable()
     roots = _roots(seen.project_dir, seen.repo_root, seen.config_dir, seen.home, seen.system_root)
@@ -615,13 +682,10 @@ def _tool_version() -> str:
 
 
 def _plan(args, world: World) -> dict:
-    import plan_report
-    import render
     import state
 
-    seen = _observe(args, world)
-    if seen.env.platform not in SETUP_PLATFORMS or seen.env.profile not in PROFILES:
-        raise _Refused("setup is not supported on this platform; audit still runs")
+    seen = _observe(_locate(args, world), args.profile, world)
+    _require_setup_support(seen)
     selection = {"select": list(args.select), "deselect": list(args.deselect)}
     moves = _moves(args.move)
     plan = _computed_plan(seen, selection, moves, args.sandbox_confirmed)
@@ -635,18 +699,7 @@ def _plan(args, world: World) -> dict:
             profile=seen.env.profile, profile_source=seen.env.profile_source,
             sandbox_confirmed=bool(args.sandbox_confirmed),
         )
-        roots = _roots(
-            seen.project_dir, seen.repo_root, seen.config_dir, seen.home, seen.system_root,
-        )
-        names = render.NameTable()
-        doc = plan_report.build(
-            plan, record.expires_at,
-            schema_version=SCHEMA_VERSION,
-            tool_version=_tool_version(),
-            profile=seen.env.profile,
-            profile_source=seen.env.profile_source,
-            show_path=lambda path: _shown_path(path, roots, names),
-        )
+        doc = _plan_report(seen, plan, record.expires_at)
         # Last, so no approval exists for a report that failed; and none for a
         # report that does not show everything `apply` would write.
         if doc["approvable"]:
@@ -654,6 +707,41 @@ def _plan(args, world: World) -> dict:
     except state.StateError as e:
         raise _Refused(str(e)) from None
     return doc
+
+
+def _require_setup_support(seen: _Observed) -> None:
+    if seen.env.platform not in SETUP_PLATFORMS or seen.env.profile not in PROFILES:
+        raise _Refused(SETUP_UNSUPPORTED)
+
+
+def _plan_report(seen: _Observed, plan, expires_at) -> dict:
+    """The PlanReport of PLAN: what `plan` prints, and what `apply` builds
+    again to know that the plan could be shown whole."""
+    import plan_report
+    import render
+
+    roots = _roots(seen.project_dir, seen.repo_root, seen.config_dir, seen.home, seen.system_root)
+    names = render.NameTable()
+    return plan_report.build(
+        plan, expires_at,
+        schema_version=SCHEMA_VERSION,
+        tool_version=_tool_version(),
+        profile=seen.env.profile,
+        profile_source=seen.env.profile_source,
+        show_path=lambda path: _shown_path(path, roots, names),
+    )
+
+
+def _write_targets(seen: _Observed):
+    """`(allowed, managed_roots)`: the three files the writer accepts and
+    the directories it refuses, the same for the plan and for the write."""
+    import writer
+
+    allowed = writer.allowed_targets(seen.home, seen.config_dir, seen.project_dir, seen.repo_root)
+    managed_roots = None
+    if seen.system_root:
+        managed_roots = (*writer.MANAGED_ROOTS, seen.system_root)
+    return allowed, managed_roots
 
 
 def _computed_plan(seen: _Observed, selection, moves, sandbox_confirmed):
@@ -664,10 +752,7 @@ def _computed_plan(seen: _Observed, selection, moves, sandbox_confirmed):
     import planner
     import writer
 
-    allowed = writer.allowed_targets(seen.home, seen.config_dir, seen.project_dir, seen.repo_root)
-    managed_roots = None
-    if seen.system_root:
-        managed_roots = (*writer.MANAGED_ROOTS, seen.system_root)
+    allowed, managed_roots = _write_targets(seen)
     snapshot = planner.Snapshot(
         sources=tuple(seen.sources),
         environment=seen.env,
@@ -723,6 +808,134 @@ def _selection_message(error) -> str:
 
 
 # =============================================================================
+# apply
+# =============================================================================
+
+
+def _apply(args, world: World) -> dict:
+    import state
+
+    if not _PLAN_ID_RE.fullmatch(args.plan):
+        raise _Usage(PLAN_ID_USAGE)  # the text given is never echoed
+    where = _locate(args, world)
+    # Before the state directory is touched; the lock needs POSIX `flock`.
+    if _setup_platform(where.platform) not in SETUP_PLATFORMS:
+        raise _Refused(SETUP_UNSUPPORTED)
+    try:
+        root = state.state_dir(
+            where.environ, where.home,
+            forbidden=[d for d in (where.repo_root, where.project_dir) if d],
+        )
+        # One apply at a time, from reading the approval to the last write.
+        with state.lock(root):
+            return _apply_locked(args.plan, where, world, root)
+    except state.StateError as e:
+        raise _Refused(str(e)) from None
+
+
+def _setup_platform(platform) -> str:
+    """`sys.platform` as `environment` names it, for the test made before
+    anything is read."""
+    name = platform.lower() if isinstance(platform, str) else ""
+    return "linux" if name.startswith("linux") else name
+
+
+def _apply_locked(plan_id, where: _Located, world: World, root) -> dict:
+    import planner
+    import render
+    import state
+    import writer
+
+    loaded = state.load_plan(root, plan_id, state.utc_now())
+    if loaded.status != state.STATUS_OK:
+        raise _refused_plan(PLAN_NOT_USABLE.get(loaded.status, PLAN_NOT_USABLE["unknown"]))
+    record = loaded.record
+
+    profile = None
+    if record.profile_source == "explicit":
+        if record.profile not in PROFILES:
+            raise _refused_plan(PLAN_CHANGED)
+        profile = record.profile
+    seen = _observe(where, profile, world)  # the live files; runs the probe again
+    _require_setup_support(seen)
+    try:
+        plan = _computed_plan(seen, record.selection, record.moves, record.sandbox_confirmed)
+    except _Usage:  # the stored selection names a change the files no longer give
+        raise _refused_plan(PLAN_CHANGED) from None
+    if plan.plan_id != plan_id:
+        raise _refused_plan(PLAN_CHANGED)
+    if not _plan_report(seen, plan, record.expires_at)["approvable"]:
+        raise _refused_plan(PLAN_NOT_SHOWN_WHOLE)
+    # The probe result is part of the identity; this holds without it too.
+    if planner.holds_sandbox_keys(plan.targets) and seen.probe.result != "pass":
+        raise _refused_plan(PROBE_NOT_PASSED)
+
+    # Used before the first write: a run that dies half-way cannot be repeated.
+    try:
+        marked = state.consume(root, plan_id)
+    except OSError:
+        raise _refused_plan(PLAN_NOT_MARKED) from None
+    if not marked:
+        raise _refused_plan(PLAN_NOT_USABLE["unknown"])
+
+    allowed, managed_roots = _write_targets(seen)
+    results = [
+        writer.write_target(
+            target, target.expected, target.format,
+            targets=allowed, backup_dir=str(state.backups_dir(root)), managed_roots=managed_roots,
+        )
+        for target in sorted(plan.targets, key=lambda target: TARGET_SCOPES.index(target.scope))
+        if target.writes
+    ]
+
+    roots = _roots(seen.project_dir, seen.repo_root, seen.config_dir, seen.home, seen.system_root)
+    names = render.NameTable()
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "tool_version": _tool_version(),
+        "untrusted_notice": render.UNTRUSTED_NOTICE,
+        "plan_id": plan_id,
+        "results": [_write_result(result, roots, names, render) for result in results],
+    }
+    misplaced = render.untrusted_outside_evidence(doc)
+    if misplaced:
+        raise RuntimeError("file content outside evidence at: " + ", ".join(misplaced))
+    return doc
+
+
+def _refused_plan(reason) -> _Refused:
+    return _Refused(f"{reason}; {REVIEW_AGAIN}")
+
+
+def _write_result(result, roots, names, render) -> dict:
+    """One `writer.Result` as the report shows it: codes and fixed texts,
+    paths labelled, real paths under `evidence`."""
+    backup = None
+    if result.backup is not None:
+        backup = f"{STATE_LABEL}/backups/{names.render(os.path.basename(result.backup))}"
+    return {
+        "scope": result.scope,
+        "path": _shown_path(result.path, roots, names),
+        "written": result.written,
+        "backup": backup,
+        "verified": result.verified,
+        "restored": result.restored,
+        "refused": result.refused,
+        "error": result.error,
+        "message": result.message,
+        "evidence": {
+            "real_path": _whole(result.real_path, render),
+            "backup": _whole(result.backup, render),
+        },
+    }
+
+
+def _whole(path, render):
+    """A real path, escaped but not shortened: it names the file to look at."""
+    return None if path is None else render.escape_untrusted(path)
+
+
+# =============================================================================
 # main
 # =============================================================================
 
@@ -744,7 +957,7 @@ def main(argv=None, world: Optional[World] = None) -> int:
     if str(LIB_DIR) not in sys.path:
         sys.path.insert(0, str(LIB_DIR))
 
-    verb = {"audit": _audit, "plan": _plan}[args.verb]
+    verb = {"audit": _audit, "plan": _plan, "apply": _apply}[args.verb]
     try:
         doc = verb(args, World() if world is None else world)
     except _Usage as e:

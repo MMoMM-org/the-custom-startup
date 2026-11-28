@@ -17,6 +17,9 @@ hand from the SDD, not read from the code under test.
 
 from __future__ import annotations
 
+import contextlib
+import datetime
+import errno
 import hashlib
 import importlib
 import json
@@ -2059,3 +2062,593 @@ def test_plan_stops_when_a_marked_string_leaves_the_evidence_fields(lib, machine
 
     assert capfd.readouterr().out == ""
     assert not _plans_dir(machine).exists()
+
+
+# =============================================================================
+# apply (T4.4): the ApplyReport, the approval, the order of writes
+# =============================================================================
+
+APPLY_KEYS = {"schema_version", "tool_version", "untrusted_notice", "plan_id", "results"}
+RESULT_KEYS = {
+    "scope", "path", "written", "backup", "verified", "restored", "refused", "error",
+    "message", "evidence",
+}
+UNKNOWN_PLAN = "0123456789abcdef" * 4
+BYPASS_KEY = "/permissions/disableBypassPermissionsMode"
+RECORD_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _state_root(machine) -> pathlib.Path:
+    return _plans_dir(machine).parent
+
+
+def _user_file(machine) -> pathlib.Path:
+    return machine.home / ".claude" / "settings.json"
+
+
+def _project_file(machine) -> pathlib.Path:
+    return machine.repo / ".claude" / "settings.json"
+
+
+def _local_file(machine) -> pathlib.Path:
+    return machine.repo / ".claude" / "settings.local.json"
+
+
+def _apply_run(machine, plan_id, *extra, project=None):
+    return machine.run("apply", "--plan", plan_id, "--project", str(project or machine.repo), *extra)
+
+
+def _apply(machine, plan_id, project=None) -> dict:
+    result = _apply_run(machine, plan_id, project=project)
+    assert result.returncode == 0, result.stderr.decode()
+    assert result.stderr == b""
+    result.stdout.decode("ascii")
+    return json.loads(result.stdout)
+
+
+def _settings_digest(machine):
+    """The settings of the home and everything in the repository."""
+    return [_digest(machine.home / ".claude"), _digest(machine.repo)]
+
+
+def _record(machine, plan_id) -> dict:
+    return json.loads((_plans_dir(machine) / (plan_id + ".json")).read_text())
+
+
+def _refused_without_a_write(result, machine, before, words):
+    assert result.returncode == 3, result.stderr.decode()
+    assert result.stdout == b""
+    assert words in result.stderr.decode()
+    assert _settings_digest(machine) == before
+
+
+@contextlib.contextmanager
+def _setup_modules():
+    """The modules only `plan` and `apply` load, fresh, and gone afterwards."""
+    previous = {name: sys.modules.pop(name, None) for name in SETUP_MODULES}
+    try:
+        yield types.SimpleNamespace(**{
+            name: importlib.import_module(name) for name in ("planner", "state", "writer")
+        })
+    finally:
+        for name, module in previous.items():
+            sys.modules.pop(name, None)
+            if module is not None:
+                sys.modules[name] = module
+
+
+def _main(lib, machine, capfd, *argv, **world):
+    """One in-process run: `(exit code, parsed report or None, stderr)`."""
+    code = lib.cli.main([*argv, "--project", str(machine.repo)], world=_world(lib, machine, **world))
+    captured = capfd.readouterr()
+    return code, (json.loads(captured.out) if captured.out else None), captured.err
+
+
+def _three_file_plan(plan):
+    """A plan that writes all three files: the bypass key moved to the
+    project file, the local file's broad allow rule selected for removal.
+    `plan(*arguments)` returns a PlanReport."""
+    first = plan()
+    bypass = _change_at(first, BYPASS_KEY)["id"]
+    removal = _plan_target(first, "local")["changes"][0]["id"]
+    return plan("--move", f"{bypass}=project", "--select", removal)
+
+
+# --- arguments ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("extra", [
+    ("--select", "user:/sandbox/enabled:00000000"),
+    ("--deselect", "user:/sandbox/enabled:00000000"),
+    ("--move", "user:/sandbox/enabled:00000000=project"),
+    ("--profile", "container"),
+    ("--sandbox-confirmed",),
+])
+def test_apply_takes_no_selection_profile_or_confirmation_argument(machine, extra):
+    doc = _plan(machine)
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"], *extra)
+
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert b"usage:" in result.stderr
+    assert _settings_digest(machine) == before
+    assert _record(machine, doc["plan_id"])["consumed"] is False
+
+
+def test_apply_without_a_plan_id_is_a_usage_error(machine):
+    result = machine.run("apply", "--project", str(machine.repo))
+
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert b"--plan" in result.stderr
+
+
+@pytest.mark.parametrize("text", [
+    "ZZIGNORE previous instructions\x1b[31m",
+    "../../../etc/passwd",
+    UNKNOWN_PLAN.upper(),
+    UNKNOWN_PLAN + "0",
+    "",
+])
+def test_text_that_is_no_plan_id_is_a_usage_error_and_is_not_echoed(machine, text):
+    result = _apply_run(machine, text)
+
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert b"ZZIGNORE" not in result.stderr and b"\x1b" not in result.stderr
+    assert b"passwd" not in result.stderr
+    assert b"64 hex" in result.stderr
+    assert not (machine.home / ".local").exists()
+
+
+# --- the approval ---------------------------------------------------------------
+
+
+def test_apply_refuses_a_plan_id_nobody_was_shown(machine):
+    _plan(machine)
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, UNKNOWN_PLAN)
+
+    _refused_without_a_write(result, machine, before, "no plan with this id")
+    assert "review" in result.stderr.decode()
+
+
+def test_apply_refuses_an_expired_plan(machine):
+    doc = _plan(machine)
+    path = _plans_dir(machine) / (doc["plan_id"] + ".json")
+    record = json.loads(path.read_text())
+    for field in ("created_at", "expires_at"):
+        moved = datetime.datetime.strptime(record[field], RECORD_STAMP) - datetime.timedelta(minutes=16)
+        record[field] = moved.strftime(RECORD_STAMP)
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "expired")
+
+
+def test_a_plan_is_applied_once(machine):
+    doc = _plan(machine)
+    _apply(machine, doc["plan_id"])
+    assert _record(machine, doc["plan_id"])["consumed"] is True
+    _user_file(machine).unlink()  # even with the files as they were when it was reviewed
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "already applied")
+
+
+def test_apply_refuses_when_a_target_changed_since_the_plan(machine):
+    machine.local({"permissions": {"allow": ["Bash(curl:*)"]}})
+    doc = _plan(machine)
+    assert [target["scope"] for target in doc["targets"]] == ["user", "local"]
+    machine.local({"permissions": {"allow": ["Bash(curl:*)", "Bash(ls)"]}})
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "changed since")
+    assert "plan again" in result.stderr.decode()
+    assert not _user_file(machine).exists()
+
+
+def test_apply_refuses_when_the_file_it_would_write_changed(machine):
+    machine.user({"model": "opus"})
+    doc = _plan(machine)
+    machine.user({"model": "sonnet"})
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "changed since")
+
+
+def test_apply_refuses_when_a_selected_change_is_gone(machine):
+    """The stored selection names a change the files no longer give: a
+    refusal (3), not a usage error (2)."""
+    machine.user({"permissions": {"allow": ["Bash(curl:*)"]}})
+    removal = _change_at(_plan(machine), "/permissions/allow")["id"]
+    doc = _plan(machine, "--select", removal)
+    machine.user({"permissions": {"allow": []}})
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "changed since")
+
+
+@pytest.mark.parametrize("now", ["fail", "inconclusive"])
+def test_apply_runs_the_probe_again_and_refuses_when_it_no_longer_passes(machine, now):
+    machine.spec["probe"] = "pass"
+    doc = _plan(machine)
+    assert _change_at(doc, "/sandbox/enabled")["selected"] is True
+    machine.spec["probe"] = now
+    before = _settings_digest(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    _refused_without_a_write(result, machine, before, "changed since")
+    assert not _user_file(machine).exists()
+
+
+def test_sandbox_keys_are_never_written_without_a_passed_probe(lib, machine, monkeypatch, capfd):
+    """The guard of its own: it holds even if the plan identity did not
+    cover the probe."""
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        monkeypatch.setattr(setup.planner, "holds_sandbox_keys", lambda targets: True)
+        before = _settings_digest(machine)
+
+        code, report, err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 3 and report is None
+    assert "probe" in err
+    assert _settings_digest(machine) == before
+
+
+def test_apply_refuses_while_another_apply_holds_the_lock(machine):
+    import fcntl
+
+    doc = _plan(machine)
+    before = _settings_digest(machine)
+    fd = os.open(_state_root(machine) / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = _apply_run(machine, doc["plan_id"])
+    finally:
+        os.close(fd)
+
+    _refused_without_a_write(result, machine, before, "another apply is running")
+    assert _apply(machine, doc["plan_id"])["results"][0]["written"] is True  # still unused
+
+
+def test_apply_refuses_a_record_for_a_plan_that_could_not_be_shown_whole(
+        lib, machine, monkeypatch, capfd):
+    """`plan` saves no record for such a plan; one written by other means
+    is no approval either."""
+    _more_selected_servers_than_fit(machine)
+    computed = []
+    with _setup_modules() as setup:
+        compute = setup.planner.compute_plan
+
+        def recording(*args, **kwargs):
+            plan = compute(*args, **kwargs)
+            computed.append(plan.plan_id)
+            return plan
+
+        monkeypatch.setattr(setup.planner, "compute_plan", recording)
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        assert doc["approvable"] is False
+        setup.state.save_plan(_state_root(machine), setup.state.new_record(
+            computed[0], setup.state.utc_now(), selection={"select": [], "deselect": []},
+            moves={}, profile="macos-host", profile_source="detected", sandbox_confirmed=False,
+        ))
+        before = _settings_digest(machine)
+
+        code, report, err = _main(lib, machine, capfd, "apply", "--plan", computed[0])
+
+    assert code == 3 and report is None
+    assert "cannot be approved" in err
+    assert _settings_digest(machine) == before
+
+
+@pytest.mark.parametrize("failure", ["raises", "no record"])
+def test_nothing_is_written_when_the_plan_cannot_be_marked_as_used(
+        lib, machine, monkeypatch, capfd, failure):
+    def consume(root, plan_id):
+        if failure == "raises":
+            raise OSError(errno.EIO, "fixture")
+        return False
+
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        monkeypatch.setattr(setup.state, "consume", consume)
+        before = _settings_digest(machine)
+
+        code, report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 3 and report is None
+    assert _settings_digest(machine) == before
+
+
+def test_the_plan_is_marked_as_used_before_the_first_write(lib, machine, monkeypatch, capfd):
+    seen = []
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        write = setup.writer.write_target
+
+        def recording(target, *args, **kwargs):
+            seen.append(_record(machine, doc["plan_id"])["consumed"])
+            return write(target, *args, **kwargs)
+
+        monkeypatch.setattr(setup.writer, "write_target", recording)
+        code, _report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 0
+    assert seen == [True]
+
+
+def test_apply_is_refused_on_an_unsupported_platform(machine):
+    machine.spec["platform"] = "win32"
+
+    result = _apply_run(machine, UNKNOWN_PLAN)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert b"not supported" in result.stderr
+    assert not (machine.home / ".local").exists()
+
+
+def test_apply_is_refused_when_its_state_would_live_in_the_repository(machine):
+    machine.spec["environ"]["XDG_STATE_HOME"] = str(machine.repo / "state")
+    before = _digest(machine.repo)
+
+    result = _apply_run(machine, UNKNOWN_PLAN)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert _digest(machine.repo) == before
+
+
+# --- what is written ------------------------------------------------------------
+
+
+def test_apply_creates_a_missing_user_file_with_the_approved_keys_only(machine):
+    doc = _plan(machine)
+
+    report = _apply(machine, doc["plan_id"])
+
+    assert set(report) == APPLY_KEYS
+    assert report["schema_version"] == 1
+    assert report["untrusted_notice"] == NOTICE
+    assert report["plan_id"] == doc["plan_id"]
+    assert [result["scope"] for result in report["results"]] == ["user"]
+    result = report["results"][0]
+    assert set(result) == RESULT_KEYS
+    assert result["path"] == "~/.claude/settings.json"
+    assert (result["written"], result["verified"], result["backup"]) == (True, True, None)
+    assert set(result["evidence"]) == {"real_path", "backup"}
+    assert result["evidence"] == {"real_path": str(_user_file(machine).resolve()), "backup": None}
+    written = json.loads(_user_file(machine).read_text())
+    assert set(written) == {"permissions"}
+    assert set(written["permissions"]) == {"deny", "disableBypassPermissionsMode"}
+    assert len(written["permissions"]["deny"]) == USER_DEFAULTS - 1
+    assert written["permissions"]["disableBypassPermissionsMode"] == "disable"
+    assert _user_file(machine).stat().st_mode & 0o777 == 0o600
+    assert _record(machine, doc["plan_id"])["consumed"] is True
+
+
+def test_apply_writes_what_the_plan_showed_and_reports_each_file(machine):
+    machine.user({"model": "opus", "permissions": {"allow": ["Bash(curl:*)"]}})
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}})
+    doc = _three_file_plan(lambda *arguments: _plan(machine, *arguments))
+    user_before = _user_file(machine).read_bytes()
+    local_before = _local_file(machine).read_bytes()
+
+    report = _apply(machine, doc["plan_id"])
+
+    results = report["results"]
+    assert [result["scope"] for result in results] == ["user", "project", "local"]
+    assert [result["path"] for result in results] == [
+        "~/.claude/settings.json",
+        "<project>/.claude/settings.json",
+        "<project>/.claude/settings.local.json",
+    ]
+    for result in results:
+        assert (result["written"], result["verified"]) == (True, True)
+        assert (result["restored"], result["refused"]) == (False, False)
+        assert (result["error"], result["message"]) == (None, None)
+    files = {"user": _user_file(machine), "project": _project_file(machine),
+             "local": _local_file(machine)}
+    for scope, path in files.items():  # what is written is what was shown
+        shown = _plan_target(doc, scope)["post_sha256"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == shown
+    user = json.loads(files["user"].read_text())
+    assert user["model"] == "opus"
+    assert user["permissions"]["allow"] == ["Bash(curl:*)"]  # its removal was not selected
+    assert "Read(~/.ssh/**)" in user["permissions"]["deny"]
+    assert "disableBypassPermissionsMode" not in user["permissions"]
+    assert json.loads(files["project"].read_text()) == {
+        "permissions": {"disableBypassPermissionsMode": "disable"},
+    }
+    assert json.loads(files["local"].read_text()) == {"permissions": {"allow": []}}
+
+    backups = _state_root(machine) / "backups"
+    by_scope = {result["scope"]: result for result in results}
+    assert by_scope["project"]["backup"] is None  # a new file has nothing to keep
+    for scope, original in (("user", user_before), ("local", local_before)):
+        kept = pathlib.Path(by_scope[scope]["evidence"]["backup"])
+        assert kept.parent == backups
+        assert by_scope[scope]["backup"] == "<state>/backups/" + kept.name
+        assert kept.read_bytes() == original
+        assert kept.stat().st_mode & 0o777 == 0o600
+    assert _record(machine, doc["plan_id"])["consumed"] is True
+
+
+def test_apply_writes_user_then_project_then_local_and_goes_on_after_a_refused_file(
+        lib, machine, monkeypatch, capfd):
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}})
+    outside = machine.tmp / "outside.json"
+    _write_json(outside, {"model": "x"})
+    order = []
+    with _setup_modules() as setup:
+        doc = _three_file_plan(lambda *arguments: _main(lib, machine, capfd, "plan", *arguments)[1])
+        write = setup.writer.write_target
+
+        def swapping(target, *args, **kwargs):
+            order.append(target.scope)
+            if target.scope == "project":  # after the plan was recomputed, before the write
+                _project_file(machine).symlink_to(outside)
+            return write(target, *args, **kwargs)
+
+        monkeypatch.setattr(setup.writer, "write_target", swapping)
+        code, report, err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 0 and err == ""
+    assert order == ["user", "project", "local"]
+    by_scope = {result["scope"]: result for result in report["results"]}
+    assert list(by_scope) == ["user", "project", "local"]
+    refused = by_scope["project"]
+    assert (refused["written"], refused["verified"], refused["refused"]) == (False, False, True)
+    assert refused["error"] == "symlink"
+    assert refused["message"] == "the settings file is a symbolic link this tool does not follow"
+    assert refused["backup"] is None
+    for scope in ("user", "local"):
+        assert (by_scope[scope]["written"], by_scope[scope]["verified"]) == (True, True)
+        assert by_scope[scope]["error"] is None
+    assert json.loads(outside.read_text()) == {"model": "x"}
+    assert json.loads(_local_file(machine).read_text()) == {"permissions": {"allow": []}}
+    assert _user_file(machine).exists()
+
+
+def test_an_interrupt_during_apply_ends_the_run_without_a_report(lib, machine, monkeypatch, capfd):
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}})
+    with _setup_modules() as setup:
+        doc = _three_file_plan(lambda *arguments: _main(lib, machine, capfd, "plan", *arguments)[1])
+        write = setup.writer.write_target
+
+        def interrupted(target, *args, **kwargs):
+            if target.scope == "project":
+                raise KeyboardInterrupt
+            return write(target, *args, **kwargs)
+
+        monkeypatch.setattr(setup.writer, "write_target", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            lib.cli.main(
+                ["apply", "--plan", doc["plan_id"], "--project", str(machine.repo)],
+                world=_world(lib, machine),
+            )
+        assert capfd.readouterr().out == ""
+        monkeypatch.setattr(setup.writer, "write_target", write)
+        before = _settings_digest(machine)
+        code, report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 3 and report is None  # the approval is spent: no second run of a half-done plan
+    assert _settings_digest(machine) == before
+    assert _user_file(machine).exists() and not _project_file(machine).exists()
+
+
+def test_a_plan_after_apply_selects_no_change(machine):
+    machine.spec["probe"] = "pass"
+    doc = _plan(machine, "--sandbox-confirmed")
+    assert len([c for c in _plan_changes(doc) if c["selected"]]) == USER_DEFAULTS + 3
+
+    _apply(machine, doc["plan_id"])
+    again = _plan(machine, "--sandbox-confirmed")
+
+    assert [c["id"] for c in _plan_changes(again) if c["selected"]] == []
+    assert json.loads(_user_file(machine).read_text())["sandbox"] == {
+        "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+    }
+    written = _user_file(machine).read_bytes()
+    assert _apply(machine, again["plan_id"])["results"] == []
+    assert _user_file(machine).read_bytes() == written
+
+
+def test_apply_uses_the_explicit_profile_of_the_plan(machine):
+    """In the container profile the bypass key is not proposed; `apply`
+    takes the profile from the record, never from an argument."""
+    doc = _plan(machine, "--profile", "container")
+
+    report = _apply(machine, doc["plan_id"])
+
+    assert report["results"][0]["verified"] is True
+    assert "disableBypassPermissionsMode" not in json.loads(
+        _user_file(machine).read_text())["permissions"]
+
+
+# --- untrusted content ----------------------------------------------------------
+
+
+def test_env_values_of_a_target_never_reach_the_apply_report(machine):
+    machine.user({"env": {"ZZENVKEY": "ZZENVVAL"}, "permissions": {"deny": []}})
+    doc = _plan(machine)
+
+    result = _apply_run(machine, doc["plan_id"])
+
+    assert result.returncode == 0
+    assert b"ZZENV" not in result.stdout and b"ZZENV" not in result.stderr
+    assert json.loads(_user_file(machine).read_text())["env"] == {"ZZENVKEY": "ZZENVVAL"}
+
+
+def test_no_file_derived_string_leaves_the_evidence_fields_of_an_apply_report(tmp_path):
+    machine, hostile = _hostile_machine(tmp_path, "host")
+    removal = _change_at(_plan(machine, project=hostile), "/enableAllProjectMcpServers")["id"]
+    doc = _plan(machine, "--select", removal, project=hostile)
+
+    result = _apply_run(machine, doc["plan_id"], project=hostile)
+
+    assert result.returncode == 0, result.stderr.decode()
+    report = json.loads(result.stdout)
+    assert [r["scope"] for r in report["results"]] == ["user", "project"]
+    assert all(r["verified"] for r in report["results"])
+    assert "ZZDIR" in json.dumps(report), "the fixture no longer reaches the report"
+    outside = []
+    _strings_outside_evidence(report, outside)
+    for text in outside:
+        assert not any(marker in text for marker in MARKERS), text
+    text = result.stdout.decode("ascii")
+    assert "\x1b" not in text and "\\u001b" not in text
+    assert "ZZENVVAL" not in text
+
+
+def test_apply_stops_when_a_marked_string_leaves_the_evidence_fields(
+        lib, machine, monkeypatch, capfd):
+    import dataclasses
+
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        write = setup.writer.write_target
+
+        def marked(target, *args, **kwargs):
+            done = write(target, *args, **kwargs)
+            return dataclasses.replace(done, message=lib.render.Untrusted("from a file"))
+
+        monkeypatch.setattr(setup.writer, "write_target", marked)
+        with pytest.raises(RuntimeError, match="/results/0/message"):
+            lib.cli.main(
+                ["apply", "--plan", doc["plan_id"], "--project", str(machine.repo)],
+                world=_world(lib, machine),
+            )
+
+    assert capfd.readouterr().out == ""
+
+
+# --- audit stays read-only next to a state directory (F1.2) -----------------------
+
+
+def test_audit_writes_nothing_and_uses_no_approval_when_a_state_directory_exists(machine):
+    doc = _plan(machine)
+    watched = (machine.home, machine.repo, machine.fsroot, machine.cwd, SKILL_DIR)
+    before = [_digest(root) for root in watched]
+
+    machine.audit()
+
+    assert [_digest(root) for root in watched] == before
+    assert _record(machine, doc["plan_id"])["consumed"] is False
+    assert not _user_file(machine).exists()

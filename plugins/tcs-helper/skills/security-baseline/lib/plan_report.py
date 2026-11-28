@@ -2,8 +2,24 @@
 
 Shapes the report the planner's `Plan` is shown as: what is shown whole, what
 may be shortened, and the cut that keeps the report inside
-`render.REPORT_LIMIT_BYTES` without ever cutting what `apply` would write. The
-cut's order and the unapprovable form are described in `cli.py`.
+`render.REPORT_LIMIT_BYTES` without ever cutting what `apply` would write.
+
+**Shown whole:** the value of a selected change and every added or removed
+diff line. Only the value of a change that is not selected may be shortened
+(`value_shortened`).
+
+**The cut:** a report over the size limit is cut in this order, each cut
+named in `truncated`: `not_proposed` entries, changes that are not selected,
+unchanged diff lines (the diff then ends in a line saying how many are not
+shown). A selected change, its value and an added or removed line are never
+cut.
+
+**The unapprovable form:** when the report still does not fit, it carries
+`approvable: false` and a fixed `message`, no `plan_id`, `plan_short`,
+`expires_at` or `consent_note`, and per file only the count and the ids of
+the selected changes. The CLI writes no plan record for it, so there is
+nothing `apply` could be given. Every other report carries `approvable:
+true`.
 """
 
 from __future__ import annotations
@@ -110,7 +126,7 @@ def _report_size(doc) -> int:
 
 def capped_plan(doc, limit) -> dict:
     """DOC, cut if needed to LIMIT bytes of compact JSON, with every cut
-    named in `truncated`. See the module docstring for the order. Targets,
+    named in `truncated`, in the order the module docstring gives. Targets,
     their hashes, selected changes with their values, and every diff line
     but an unchanged one are never cut; a report that then still does not
     fit comes back as `_unapprovable_plan`."""
