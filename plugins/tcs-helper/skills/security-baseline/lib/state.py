@@ -369,7 +369,8 @@ def sweep(root, now: datetime.datetime) -> int:
     A file under a record name that cannot be read as a record, and a
     leftover temp file, are removed once their modification time is older
     than the approval window -- never sooner, because a record another
-    process is writing right now looks the same. Other files are left alone.
+    process is writing right now looks the same. Other files are left alone,
+    and so is an entry whose age cannot be read.
     """
     _require_aware(now)
     plans = _existing_plans_dir(root)
@@ -450,8 +451,8 @@ def _has_lapsed(record: PlanRecord, now: datetime.datetime) -> bool:
 def _is_older_than_window(path: Path, now: datetime.datetime) -> bool:
     try:
         modified = os.lstat(path).st_mtime
-    except FileNotFoundError:
-        return False
+    except OSError:
+        return False  # gone, or cannot be judged: never delete what is not known to be old
     return modified + PLAN_TTL_SECONDS <= now.timestamp()
 
 

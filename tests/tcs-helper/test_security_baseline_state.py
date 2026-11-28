@@ -1151,3 +1151,52 @@ def test_sweep_and_load_name_the_errno_when_the_state_directory_cannot_be_tighte
     _assert_errno_only(swept, "EROFS", root, tmp_path)
     _assert_errno_only(loaded, "EROFS", root, tmp_path)
     assert "cannot tighten the state directory" in str(swept.value)
+
+
+def test_sweep_leaves_an_entry_it_cannot_inspect_and_goes_on(state, root, record, monkeypatch):
+    state.ensure(root)
+    opaque = state.plans_dir(root) / (PLAN_A + ".json")
+    opaque.write_text("{")
+    _aged(opaque, T0)
+    other = state.plans_dir(root) / (PLAN_B + ".json")
+    other.write_text("{")
+    _aged(other, T0)
+    real_lstat = os.lstat
+    calls = {"opaque": 0}
+
+    def deny_second_look_at_opaque(path, *args, **kwargs):
+        if str(path).endswith(PLAN_A + ".json"):
+            calls["opaque"] += 1
+            if calls["opaque"] > 1:  # the first look is the removable check
+                raise PermissionError(13, "denied")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", deny_second_look_at_opaque)
+
+    assert state.sweep(root, _minutes(60)) == 1
+    assert opaque.exists()
+    assert not other.exists()
+    assert calls["opaque"] > 1
+
+
+def test_load_plan_survives_an_entry_the_sweep_cannot_inspect(state, root, record, monkeypatch):
+    state.save_plan(root, record(PLAN_A, at=T0))
+    opaque = state.plans_dir(root) / (PLAN_B + ".json")
+    opaque.write_text("{")
+    _aged(opaque, T0)
+    real_lstat = os.lstat
+    seen = {"n": 0}
+
+    def deny_second_look_at_opaque(path, *args, **kwargs):
+        if str(path).endswith(PLAN_B + ".json"):
+            seen["n"] += 1
+            if seen["n"] > 1:
+                raise PermissionError(13, "denied")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", deny_second_look_at_opaque)
+
+    loaded = state.load_plan(root, PLAN_A, _minutes(1))
+
+    assert loaded.status == "ok"
+    assert opaque.exists()
