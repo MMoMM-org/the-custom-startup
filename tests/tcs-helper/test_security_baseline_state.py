@@ -1054,3 +1054,84 @@ def test_a_refusal_never_words_a_directory_name(state, tmp_path, record, refuse)
     assert "\n" not in message and "\x1b" not in message
     assert "INJECTED" not in message
     assert str(tmp_path) not in message
+
+
+# =============================================================================
+# An OS failure on an existing state directory is a StateError (errno only)
+# =============================================================================
+
+
+def _failing(real, code, *, when):
+    """Wrap an ``os`` function so that it raises ``OSError(code)`` for the
+    calls `when` accepts and behaves normally otherwise."""
+    import errno as _errno
+
+    def wrapper(*args, **kwargs):
+        if when(*args):
+            raise OSError(code, os.strerror(code), str(args[0]) if args else "")
+        return real(*args, **kwargs)
+
+    wrapper.errno_name = _errno.errorcode[code]
+    return wrapper
+
+
+def _assert_errno_only(refused, name, root, tmp_path):
+    message = str(refused.value)
+    assert name in message
+    assert str(tmp_path) not in message
+    assert os.strerror(getattr(__import__("errno"), name)) not in message
+    assert "plans" not in message
+
+
+@pytest.mark.parametrize("code", [30, 1, 13])  # EROFS, EPERM, EACCES
+def test_save_on_an_existing_state_directory_names_the_errno_when_the_record_cannot_be_created(
+        state, root, record, tmp_path, monkeypatch, code):
+    state.ensure(root)
+    monkeypatch.setattr(
+        os, "open", _failing(os.open, code, when=lambda p, *a: str(p).endswith(PLAN_A + ".json")),
+    )
+
+    with pytest.raises(state.StateError) as refused:
+        state.save_plan(root, record())
+
+    _assert_errno_only(refused, {30: "EROFS", 1: "EPERM", 13: "EACCES"}[code], root, tmp_path)
+
+
+def test_save_names_the_errno_when_the_record_cannot_be_written(
+        state, root, record, tmp_path, monkeypatch):
+    state.ensure(root)
+    monkeypatch.setattr(os, "write", _failing(os.write, 28, when=lambda fd, *a: True))  # ENOSPC
+
+    with pytest.raises(state.StateError) as refused:
+        state.save_plan(root, record())
+
+    _assert_errno_only(refused, "ENOSPC", root, tmp_path)
+    assert list(state.plans_dir(root).iterdir()) == []  # no partial record left
+
+
+def test_save_names_the_errno_when_an_earlier_record_cannot_be_replaced(
+        state, root, record, tmp_path, monkeypatch):
+    state.save_plan(root, record())
+    real_unlink = os.unlink
+    monkeypatch.setattr(
+        os, "unlink", _failing(real_unlink, 30, when=lambda p, *a: str(p).endswith(PLAN_A + ".json")),
+    )
+
+    with pytest.raises(state.StateError) as refused:
+        state.save_plan(root, record())
+
+    _assert_errno_only(refused, "EROFS", root, tmp_path)
+
+
+def test_sweep_and_load_name_the_errno_when_the_plans_directory_cannot_be_listed(
+        state, root, record, tmp_path, monkeypatch):
+    state.save_plan(root, record())
+    monkeypatch.setattr(os, "listdir", _failing(os.listdir, 13, when=lambda p, *a: True))
+
+    with pytest.raises(state.StateError) as swept:
+        state.sweep(root, _minutes(1))
+    with pytest.raises(state.StateError) as loaded:
+        state.load_plan(root, PLAN_A, _minutes(1))
+
+    _assert_errno_only(swept, "EACCES", root, tmp_path)
+    _assert_errno_only(loaded, "EACCES", root, tmp_path)

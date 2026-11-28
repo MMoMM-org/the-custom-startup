@@ -2332,6 +2332,29 @@ def test_plan_stops_when_a_marked_string_leaves_the_evidence_fields(lib, machine
     assert not _plans_dir(machine).exists()
 
 
+def test_plan_exits_three_with_the_errno_name_when_the_record_cannot_be_written(
+        lib, machine, monkeypatch, capfd):
+    plans = _plans_dir(machine)
+    plans.mkdir(parents=True, mode=0o700)  # the state directory already exists
+    real_open = os.open
+
+    def read_only(path, *args, **kwargs):
+        if str(path).startswith(str(plans)):
+            raise OSError(errno.EROFS, "Read-only file system", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", read_only)
+
+    code, doc, err = _main(lib, machine, capfd, "plan")
+
+    assert code == 3
+    assert doc is None
+    assert "EROFS" in err
+    assert "Traceback" not in err
+    assert str(machine.home) not in err and "Read-only" not in err
+    assert os.listdir(plans) == []
+
+
 # =============================================================================
 # apply (T4.4): the ApplyReport, the approval, the order of writes
 # =============================================================================

@@ -267,13 +267,23 @@ def save_plan(root, record: PlanRecord) -> Path:
     try:
         _write_exclusive(path, data)
     except FileExistsError:
+        _replace_record(path, data)
+    except OSError as exc:
+        raise _unsafe("record-unwritable", "cannot write the plan record", exc) from None
+    sweep(root, created)
+    return path
+
+
+def _replace_record(path: Path, data: bytes) -> None:
+    """Drop the earlier record for the same plan and write the new one."""
+    try:
         _remove_own_regular_file(path)
         try:
             _write_exclusive(path, data)
         except FileExistsError:
             raise _record_unsafe(path) from None
-    sweep(root, created)
-    return path
+    except OSError as exc:
+        raise _unsafe("record-unwritable", "cannot write the plan record", exc) from None
 
 
 def load_plan(root, plan_id, now: datetime.datetime) -> Loaded:
@@ -363,7 +373,11 @@ def sweep(root, now: datetime.datetime) -> int:
     if plans is None:
         return 0
     removed = 0
-    for name in sorted(os.listdir(plans)):
+    try:
+        names = sorted(os.listdir(plans))
+    except OSError as exc:
+        raise _unsafe("state-dir-unsafe", "cannot list the plan records", exc) from None
+    for name in names:
         if not _PLAN_FILE_RE.fullmatch(name):
             continue
         path = plans / name
