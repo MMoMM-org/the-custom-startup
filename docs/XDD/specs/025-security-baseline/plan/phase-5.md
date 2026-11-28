@@ -58,7 +58,7 @@ Delivers the user-facing skill, its documentation, the manual container check, a
   5. Success: Claude Code still starts after setup, YOLO still works, git-helpers rules intact `[ref: PRD/Success Metrics "Quality"]`
   6. Results:
      - Container (Linux, bash 5.2, Claude Code 2.1.332, 2026-11-28, f9ca5641): 11 passed, 0 failed, 2 skipped (bwrap not installed; no git-helpers keys in the copied settings); real settings unchanged.
-     - macOS host: pending (developer runs `bash plugins/tcs-helper/tests/manual/security-baseline-container-check.sh`).
+     - macOS host (Darwin, bash 3.2.57, Python 3.14.3, Claude Code 2.1.332, 2026-11-28, 54bdc6be): 10 passed, 2 failed, 1 skipped (not Linux). Probe pass; audit, plan (12 selected), apply verified, re-audit, `claude --version` and the git-helpers rules all passed; real settings unchanged. Both `claude -p` checks failed with "Not logged in": the keychain login is not visible under the scratch HOME. Script fixed in 1a9fee20 (token from `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`); rerun pending.
 
 - [ ] **T5.4 End-to-end validation** `[activity: validate]`
 
