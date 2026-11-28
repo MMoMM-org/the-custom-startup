@@ -3105,3 +3105,129 @@ def test_the_write_order_does_not_depend_on_the_order_the_planner_returns(
     assert code == 0
     assert order == ["user", "project", "local"]
     assert [result["scope"] for result in report["results"]] == order
+
+
+# =============================================================================
+# End to end per profile (T5.4): audit, plan, apply, audit, plan
+# =============================================================================
+
+# The HIGH checks the fixture opens, typed from the SDD check catalogue. The
+# container profile accepts the missing bypass key (C2), so it is not a gap there.
+E2E_HIGH_CHECKS = {
+    "host": {"C1", "C2", "C3", "C4", "C5", "C6"},
+    "linux-native": {"C1", "C2", "C3", "C4", "C5", "C6"},
+    "container": {"C1", "C3", "C4", "C5", "C6"},
+}
+# What the developer picks in addition to the default selection, as
+# (file, pointer): both network allow rules out, enable-all out and its one
+# server named instead, and the sandbox switch written over the local `false`.
+E2E_PICKED = {
+    ("user", "/permissions/allow"),
+    ("local", "/permissions/allow"),
+    ("project", "/enableAllProjectMcpServers"),
+    ("user", "/enabledMcpjsonServers"),
+    ("local", "/sandbox/enabled"),
+}
+# HIGH findings no settings write can close, so they stay after setup:
+# on Linux `**/.env*` and `**/.envrc` have no sandbox spelling (bwrap takes a
+# wildcard only after the first directory name), and SDD F3.3 requires PARTIAL
+# for a `linux_enforceable: false` path. C1 proposes Read deny rules only.
+E2E_HIGH_LEFT = {
+    "host": [],
+    "linux-native": [("C1", "env"), ("C1", "envrc")],
+    "container": [("C1", "env"), ("C1", "envrc")],
+}
+
+
+def _e2e_machine(tmp_path, profile) -> Machine:
+    """A machine with the usual gaps in all three settings files, a sandbox
+    that can run and a Claude Code new enough for every version-gated key."""
+    machine = Machine(tmp_path, profile)
+    machine.spec["probe"] = "pass"
+    machine.spec["claude"] = "/fixture/bin/claude"
+    machine.user({"model": "opus", "permissions": {"allow": ["Bash(curl:*)", "Bash(git status)"]}})
+    machine.project({
+        "enableAllProjectMcpServers": True,
+        "permissions": {"allow": ["Bash(npm test)"]},
+    })
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}, "sandbox": {"enabled": False}})
+    machine.mcp_json({"mcpServers": {"github": {"command": "x"}}})
+    return machine
+
+
+def _open_high(doc):
+    """HIGH gaps: PARTIAL and UNKNOWN count in full, accepted ones are in
+    their own block and do not count."""
+    return [
+        item for item in doc["findings"]
+        if item["severity"] == "HIGH" and item["status"] != "PASS"
+    ]
+
+
+@pytest.mark.parametrize("profile", sorted(PROFILES))
+def test_setup_closes_every_high_gap_it_can_and_a_second_plan_selects_nothing(tmp_path, profile):
+    machine = _e2e_machine(tmp_path, profile)
+    watched = (machine.home, machine.repo, machine.fsroot, machine.cwd, SKILL_DIR)
+    untouched = [_digest(root) for root in watched]
+    settings = _settings_digest(machine)
+
+    # 1. audit: the gaps are there, and nothing was written
+    before = machine.audit()
+
+    assert [_digest(root) for root in watched] == untouched
+    assert not _state_root(machine).exists() and not machine.managed.exists()
+    assert before["environment"]["profile"] == PROFILES[profile][2]
+    assert before["environment"]["claude_version"] == "2.1.300"
+    assert set(_checks(_open_high(before))) == E2E_HIGH_CHECKS[profile]
+    assert _checks(_open_high(before)).count("C1") == 10
+    assert _checks(before["accepted"]) == (["C2"] if profile == "container" else [])
+
+    # 2. plan: the defaults, the sandbox switch moved over the local `false`,
+    #    and every choice the developer has to make picked
+    offered = _plan(machine, "--sandbox-confirmed")
+    move = ("--move", _change_at(offered, "/sandbox/enabled")["id"] + "=local")
+    moved = _plan(machine, "--sandbox-confirmed", *move)
+    picked = {
+        (target["scope"], change["pointer"]): change["id"]
+        for target in moved["targets"] for change in target["changes"] if not change["selected"]
+    }
+    assert set(picked) == E2E_PICKED
+    select = [word for change in sorted(picked.values()) for word in ("--select", change)]
+    plan = _plan(machine, "--sandbox-confirmed", *move, *select)
+
+    assert plan["approvable"] is True
+    assert all(change["selected"] for change in _plan_changes(plan))
+    assert _settings_digest(machine) == settings  # plan wrote its records, no settings
+
+    # 3. apply: every file written and read back
+    report = _apply(machine, plan["plan_id"])
+
+    assert [result["scope"] for result in report["results"]] == ["user", "project", "local"]
+    for result in report["results"]:
+        assert (result["written"], result["verified"]) == (True, True), result
+        assert (result["restored"], result["refused"], result["error"]) == (False, False, None)
+
+    # 4. audit again: no HIGH gap is left that a settings write can close,
+    #    and this audit wrote nothing either
+    applied = [_digest(root) for root in watched]
+    after = machine.audit()
+
+    assert [_digest(root) for root in watched] == applied
+    left = _open_high(after)
+    assert sorted((item["check"], item["evidence"].get("credential", "")) for item in left) == (
+        E2E_HIGH_LEFT[profile]
+    )
+    for item in left:
+        assert item["status"] == "PARTIAL"
+        assert item["evidence"]["sandbox_reason"] == "not-linux-enforceable"
+        assert item["evidence"]["states"] == {
+            "permissions": "EFFECTIVE", "sandbox": "PRESENT-INERT",
+        }
+    assert after["summary"]["counts"]["HIGH"] == len(E2E_HIGH_LEFT[profile])
+    assert _checks(after["accepted"]) == _checks(before["accepted"])
+
+    # 5. a second plan selects nothing
+    again = _plan(machine, "--sandbox-confirmed")
+
+    assert [change["id"] for change in _plan_changes(again) if change["selected"]] == []
+    assert again["approvable"] is True
