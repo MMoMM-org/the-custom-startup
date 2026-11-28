@@ -7,6 +7,7 @@ empty one, and a rewrite must not reformat what it did not change.
 import importlib.util
 import json
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -465,3 +466,13 @@ def test_parse_applies_the_size_cap_to_raw_bytes():
     assert len(ok) == MIB
     assert jsonio.parse(ok)[0] == "ok"
     assert jsonio.parse(ok + b" ") == ("too-large", None, None, "too-large")
+
+
+def test_a_new_file_has_one_default_layout_defined_once():
+    assert jsonio.DEFAULT_FORMAT == jsonio.Format(2, "\n", True)
+    definitions = [
+        path.name
+        for path in JSONIO_PATH.parent.glob("*.py")
+        if re.search(r"^DEFAULT_FORMAT\s*=", path.read_text(encoding="utf-8"), re.MULTILINE)
+    ]
+    assert definitions == ["jsonio.py"]

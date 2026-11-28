@@ -204,7 +204,7 @@ class World:
                 path = paths[target.scope]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(self.lib.jsonio.dumps(
-                    target.expected, target.format or self.lib.planner.DEFAULT_FORMAT,
+                    target.expected, target.format or self.lib.jsonio.DEFAULT_FORMAT,
                 ))
 
 
@@ -335,7 +335,7 @@ def test_a_missing_user_file_is_created_with_only_the_planned_keys(world):
     assert set(target.expected["permissions"]) == {
         "deny", "disableBypassPermissionsMode", "blockReadsOutsideWorkingDirectories",
     }
-    new_bytes = world.lib.jsonio.dumps(target.expected, world.lib.planner.DEFAULT_FORMAT)
+    new_bytes = world.lib.jsonio.dumps(target.expected, world.lib.jsonio.DEFAULT_FORMAT)
     assert new_bytes.startswith(b'{\n  "permissions"') and new_bytes.endswith(b"}\n")
     assert target.post_sha256 == _sha(new_bytes)
 

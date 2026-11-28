@@ -59,7 +59,6 @@ import render
 
 SCHEMA = 1
 SCOPES = ("user", "project", "local")  # the order targets are listed and written in
-DEFAULT_FORMAT = jsonio.Format(2, "\n", True)  # a new file; the writer uses the same
 
 REASON_VERSION = "version"
 REASON_PROBE = "probe"
@@ -163,7 +162,7 @@ class Change:
 @dataclass(frozen=True)
 class TargetPlan:
     """One file and what would happen to it. `expected` is the object
-    `apply` writes, laid out as `format` (None: `DEFAULT_FORMAT`); it is
+    `apply` writes, laid out as `format` (None: `jsonio.DEFAULT_FORMAT`); it is
     None when nothing is written. `pre_sha256` is None for a missing file."""
 
     scope: str
@@ -486,7 +485,7 @@ def render_diff(target, environment, plan_short) -> str:
                 "layout: the file is rewritten in a regular layout; "
                 "the diff shows the changes of content only"
             )
-        fmt = target.format or DEFAULT_FORMAT
+        fmt = target.format or jsonio.DEFAULT_FORMAT
         old = [] if target.current is None else _shown_lines(target.current, fmt)
         new = _shown_lines(target.expected, fmt)
         label = target.scope
@@ -540,7 +539,7 @@ def _target_plan(file, proposals, select, deselect, refusal):
         candidate = apply_changes(data or {}, changes)
         if data is None or candidate != data:
             expected = candidate
-            new_bytes = jsonio.dumps(expected, file.format or DEFAULT_FORMAT)
+            new_bytes = jsonio.dumps(expected, file.format or jsonio.DEFAULT_FORMAT)
             post = hashlib.sha256(new_bytes).hexdigest()
     return TargetPlan(
         scope=file.scope,

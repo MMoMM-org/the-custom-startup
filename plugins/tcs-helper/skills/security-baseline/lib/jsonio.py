@@ -52,6 +52,11 @@ class Format(NamedTuple):
     trailing_newline: bool
 
 
+# The layout of a settings file that does not exist yet; planner and writer
+# both lay a new file out this way.
+DEFAULT_FORMAT = Format(2, "\n", True)
+
+
 class _DuplicateKey(ValueError):
     pass
 

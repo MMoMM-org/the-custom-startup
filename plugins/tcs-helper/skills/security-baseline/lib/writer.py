@@ -46,7 +46,6 @@ import layers
 
 SCOPES = ("user", "project", "local")
 MANAGED_ROOTS = tuple(layers.SYSTEM_ROOTS.values())
-DEFAULT_FORMAT = jsonio.Format(2, "\n", True)
 KEEP_NEWEST = 10
 KEEP_DAYS = 30
 
@@ -513,7 +512,7 @@ def _serialise(expected_obj, fmt):
     if not isinstance(expected_obj, dict):
         raise _Stop("invalid-content")
     try:
-        return jsonio.dumps(expected_obj, fmt or DEFAULT_FORMAT)
+        return jsonio.dumps(expected_obj, fmt or jsonio.DEFAULT_FORMAT)
     except (TypeError, ValueError, RecursionError):
         raise _Stop("invalid-content") from None
 
