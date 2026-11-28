@@ -340,7 +340,9 @@ def build(snapshot, findings, selection, moves, sandbox_confirmed, refusal=None)
             if not _applies(proposal, snapshot.targets[proposal.origin]):
                 continue
             handled.add(item.id)
-            proposals.setdefault(proposal.id, proposal)
+            held = proposals.setdefault(proposal.id, proposal)
+            if not _same_change(held, proposal):
+                raise RuntimeError(f"two different changes have the same id: {proposal.id}")
         for reason in why:
             reasons.append({"finding_id": item.id, **reason})
             handled.add(item.id)
@@ -470,7 +472,7 @@ def render_diff(target, environment, plan_short) -> str:
     """
     source = "EXPLICIT" if environment.profile_source == "explicit" else "DETECTED"
     lines = [
-        f"{target.scope} · {_escaped(target.real_path)} · "
+        f"{target.scope} · {render.escape_untrusted(target.real_path)} · "
         f"{environment.profile} ({source}) · plan {plan_short}"
     ]
     if target.writable != "ok":
@@ -490,7 +492,8 @@ def render_diff(target, environment, plan_short) -> str:
         new = _shown_lines(target.expected, fmt)
         label = target.scope
         lines.extend(
-            _escaped(line) if line.startswith(("+", "-")) else render.render_untrusted(line)
+            render.escape_untrusted(line) if line.startswith(("+", "-"))
+            else render.render_untrusted(line)
             for line in difflib.unified_diff(
                 old, new, "a/" + label, "b/" + label, lineterm="", n=_CONTEXT_LINES,
             )
@@ -500,13 +503,6 @@ def render_diff(target, environment, plan_short) -> str:
 
 def _shown_lines(data, fmt):
     return jsonio.dumps(render.redact("", data), fmt).decode("utf-8").splitlines()
-
-
-def _escaped(text):
-    """`text` escaped like any untrusted string, but whole: a path names a
-    file, and a changed line says what is written, only when all of it is
-    there."""
-    return render.escape_untrusted(text)
 
 
 # =============================================================================
@@ -537,7 +533,7 @@ def _target_plan(file, proposals, select, deselect, refusal):
     expected, post = None, pre
     if writable and any(change.selected for change in changes):
         candidate = apply_changes(data or {}, changes)
-        if data is None or candidate != data:
+        if data is None or not _same(candidate, data):
             expected = candidate
             new_bytes = jsonio.dumps(expected, file.format or jsonio.DEFAULT_FORMAT)
             post = hashlib.sha256(new_bytes).hexdigest()
@@ -826,9 +822,22 @@ def _lookup(data, pointer):
     return node
 
 
+def _same_change(left, right):
+    return (
+        (left.origin, left.pointer, left.remove) == (right.origin, right.pointer, right.remove)
+        and _same(left.value, right.value)
+    )
+
+
 def _same(left, right):
-    """Equal as JSON: `True` is not `1`."""
-    return type(left) is type(right) and left == right
+    """Equal as JSON, at any depth: `True` is not `1`."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same(v, right[k]) for k, v in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def _distinct(entries):

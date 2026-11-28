@@ -1274,3 +1274,113 @@ def test_an_unchanged_line_next_to_a_change_is_still_shortened(world):
     assert len(context) == 1 and context[0].endswith("chars")
     assert "z" * 200 not in "\n".join(lines)
 
+
+
+# =============================================================================
+# Equality as JSON: `True` is not `1`
+# =============================================================================
+
+
+@pytest.mark.parametrize("name,wrong,value", [
+    ("enabled", 1, True),
+    ("failIfUnavailable", 1, True),
+    ("allowUnsandboxedCommands", 0, False),
+])
+def test_a_number_in_place_of_a_boolean_is_replaced_by_the_selected_boolean(
+    world, name, wrong, value,
+):
+    pointer = f"/sandbox/{name}"
+    world.closed(**{f"sandbox.{name}": None})
+    change = _one(world.plan(confirmed=True), pointer)
+    _snapshot, findings = world.observe()  # read before the local file holds the number
+    world.local({"sandbox": {name: wrong}})
+    moves = {change.id: "local"}
+
+    moved = world.plan(confirmed=True, findings=findings, moves=moves)
+    plan = world.plan(confirmed=True, findings=findings, moves=moves, select=[change.id])
+
+    assert _one(moved, pointer).selected is False  # a different value is never overwritten unasked
+    target = _target(plan, "local")
+    assert target.writes and target.expected == {"sandbox": {name: value}}
+    assert target.expected["sandbox"][name] is value
+    assert target.post_sha256 != target.pre_sha256
+    assert any(line.startswith("+") and f'"{name}"' in line for line in target.diff.split("\n"))
+
+
+@pytest.mark.parametrize("left,right,same", [
+    (True, 1, False),
+    (1, True, False),
+    (False, 0, False),
+    (0, False, False),
+    ([1], [True], False),
+    ({"a": [{"b": 0}]}, {"a": [{"b": False}]}, False),
+    (True, True, True),
+    ({"a": [1, "x"]}, {"a": [1, "x"]}, True),
+    ([1, 2], [2, 1], False),
+], ids=str)
+def test_json_equality_tells_a_boolean_from_a_number_at_any_depth(lib, left, right, same):
+    assert lib.planner._same(left, right) is same
+
+
+def test_an_addition_moved_into_a_file_that_holds_it_is_not_added_twice(world):
+    world.closed(**{"permissions.deny": []})
+    _snapshot, findings = world.observe()  # read before the local file holds the rule
+    world.local({"permissions": {"deny": [SSH_RULE]}})
+    change = _one(world.plan(findings=findings), "/permissions/deny", SSH_RULE)
+
+    plan = world.plan(findings=findings, moves={change.id: "local"})
+
+    local = _target(plan, "local")
+    assert local.expected is None and not local.writes
+    assert local.post_sha256 == local.pre_sha256
+
+
+def test_a_list_entry_is_added_once_and_only_where_it_is_missing(world):
+    world.closed(**{"permissions.deny": []})
+    change = _one(world.plan(), "/permissions/deny", SSH_RULE)
+    twice = dataclasses.replace(change, value=SSH_RULE)
+
+    out = world.lib.planner.apply_changes(
+        {"permissions": {"deny": ["Read(~/.aws/**)"]}}, [change, twice],
+    )
+
+    assert out["permissions"]["deny"] == ["Read(~/.aws/**)", SSH_RULE]
+
+
+def test_one_finding_reported_twice_leaves_one_not_proposed_entry(world):
+    world.version = "2.1.256"
+    world.closed(**{"permissions.blockReadsOutsideWorkingDirectories": None})
+    _snapshot, findings = world.observe()
+    gated = next(f for f in findings if f.check == "C7")
+
+    plan = world.plan(findings=[*findings, gated])
+
+    assert [e for e in plan.not_proposed if e["finding_id"] == gated.id] == [
+        {"finding_id": gated.id, "reason": "version", "min_version": "2.1.257"},
+    ]
+
+
+def test_several_rules_removed_from_one_list_in_one_plan_leave_exactly_the_rest(world):
+    world.closed(**{"permissions.allow": [
+        "Bash(curl:*)", "Bash(ls)", "Bash(curl:*)", "Skill(no-such-skill)", "Bash(python3 *)",
+    ]})
+    first = world.plan()
+    curl = _one(first, "/permissions/allow", "Bash(curl:*)")
+    stale = _one(first, "/permissions/allow", "Skill(no-such-skill)")
+
+    plan = world.plan(select=[curl.id, stale.id])
+
+    assert _target(plan, "user").expected["permissions"]["allow"] == ["Bash(ls)", "Bash(python3 *)"]
+
+
+# =============================================================================
+# One id, one change
+# =============================================================================
+
+
+def test_two_different_changes_under_one_id_are_an_internal_error(world, monkeypatch):
+    world.closed(**{"permissions.deny": []})
+    monkeypatch.setattr(world.lib.planner, "change_id", lambda scope, pointer, value: "user:/x:0")
+
+    with pytest.raises(RuntimeError, match="same id"):
+        world.plan()
