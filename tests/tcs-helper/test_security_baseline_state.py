@@ -1135,3 +1135,19 @@ def test_sweep_and_load_name_the_errno_when_the_plans_directory_cannot_be_listed
 
     _assert_errno_only(swept, "EACCES", root, tmp_path)
     _assert_errno_only(loaded, "EACCES", root, tmp_path)
+
+
+def test_sweep_and_load_name_the_errno_when_the_state_directory_cannot_be_tightened(
+        state, root, record, tmp_path, monkeypatch):
+    state.save_plan(root, record())
+    os.chmod(root, 0o755)
+    monkeypatch.setattr(os, "chmod", _failing(os.chmod, 30, when=lambda p, *a: True))  # EROFS
+
+    with pytest.raises(state.StateError) as swept:
+        state.sweep(root, _minutes(1))
+    with pytest.raises(state.StateError) as loaded:
+        state.load_plan(root, PLAN_A, _minutes(1))
+
+    _assert_errno_only(swept, "EROFS", root, tmp_path)
+    _assert_errno_only(loaded, "EROFS", root, tmp_path)
+    assert "cannot tighten the state directory" in str(swept.value)

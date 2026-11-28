@@ -958,7 +958,7 @@ sequenceDiagram
 | Plan cannot be shown whole | K2 | `plan`: `approvable: false`, no record saved; `apply`: exit 3 |
 | Planned object differs from the live file outside the selected pointers | K14 | target refused `unplanned-change`; nothing written to it |
 | User target inside the project or repository | K14 | target refused `outside-user-dir` |
-| `plan` inside the sandbox cannot write StateDir | K13 | exit 3 (`cannot prepare the state directory (<errno name>)`) when StateDir must be created or tightened; when it already exists, the failed record write is not caught (exit 1, traceback). Either way no record is saved; the skill reruns `plan` outside the sandbox |
+| `plan` inside the sandbox cannot write StateDir | K13 | exit 3 with the errno name only, no path: `cannot prepare the state directory (<errno name>)` when StateDir must be created or tightened, `cannot write the plan record (<errno name>)` when it exists but the record cannot be written (reason `record-unwritable`). No record is saved; the skill reruns `plan` outside the sandbox |
 | Bash cannot leave the sandbox (`allowUnsandboxedCommands: false` written) | K1 | the skill gives the exact `plan`/`apply` commands for the developer's own terminal with `echo $?` |
 | Write denied by the sandbox (EPERM/EROFS) | K14 | target error "run apply outside the sandbox"; temp file removed; original intact |
 | `os.replace` fails (EXDEV/EBUSY bind mount) | K14 | target error; no in-place fallback |

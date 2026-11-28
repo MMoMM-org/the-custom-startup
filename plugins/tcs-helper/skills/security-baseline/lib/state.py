@@ -199,7 +199,10 @@ def _check_dir(directory: Path) -> bool:
     if info.st_uid != os.geteuid():
         raise StateError("state-dir-unsafe", f"the {_role(directory)} is owned by another user")
     if stat.S_IMODE(info.st_mode) != _DIR_MODE:
-        os.chmod(directory, _DIR_MODE)
+        try:
+            os.chmod(directory, _DIR_MODE)
+        except OSError as exc:
+            raise _unsafe("state-dir-unsafe", "cannot tighten the state directory", exc) from None
     return True
 
 
