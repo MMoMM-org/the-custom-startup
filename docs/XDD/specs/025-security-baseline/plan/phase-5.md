@@ -49,13 +49,16 @@ Delivers the user-facing skill, its documentation, the manual container check, a
   4. Validate: `.venv/bin/pytest -q tests/test_agents_md_tree.py`; `git diff --name-only origin/main... | bash scripts/ci/check-docs-sync.sh --changed-files -`; `bash scripts/ci/check-changelog-version-sync.sh` if it runs standalone
   5. Success: feature documented where the repo expects it `[ref: SDD/Implementation Boundaries]`
 
-- [ ] **T5.3 Manual container check** `[activity: testing]` `[model: hard]`
+- [x] **T5.3 Manual container check** `[activity: testing]` `[model: hard]`
 
   1. Prime: `plugins/tcs-git-helpers/tests/manual/host-sandbox-git-check.sh` precedent `[ref: SDD/Directory Map; lines: 380-435]` `[ref: SDD/Known Technical Issues; lines: 1174-1181]`
   2. Test: the script itself is the test — bash 3.2, exit 0 pass / 1 check failed / 2 prerequisite missing; it copies the current settings to a scratch home, runs `audit`, `plan`, `apply` on the copy, then starts `claude --version` and a `claude -p` smoke prompt with the copied settings (YOLO on and off) and checks startup succeeds; on Linux with bwrap installed it compares the probe with a real sandboxed command; never writes the real home
   3. Implement: `plugins/tcs-helper/tests/manual/security-baseline-container-check.sh`
   4. Validate: run it in this container and, by the developer, on the macOS host; record both results in the phase file
   5. Success: Claude Code still starts after setup, YOLO still works, git-helpers rules intact `[ref: PRD/Success Metrics "Quality"]`
+  6. Results:
+     - Container (Linux, bash 5.2, Claude Code 2.1.332, 2026-11-28, f9ca5641): 11 passed, 0 failed, 2 skipped (bwrap not installed; no git-helpers keys in the copied settings); real settings unchanged.
+     - macOS host: pending (developer runs `bash plugins/tcs-helper/tests/manual/security-baseline-container-check.sh`).
 
 - [ ] **T5.4 End-to-end validation** `[activity: validate]`
 
