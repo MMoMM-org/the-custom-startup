@@ -549,10 +549,8 @@ def _require_no_redirected_location(sources, environment) -> None:
     if setters:
         raise _Refused(LOCATION_REDIRECTED % ", ".join(setters))
     # Claude Code takes the last of two duplicate keys: an unparsed file may set one too.
-    # A linked file is not read; the writer's own rule refuses it, as before.
-    unparsed = _unreadable_scopes(
-        [source for source in sources if source.reason != "symlink"], REDIRECT_SCOPES,
-    )
+    # A linked file is not read here, yet Claude Code follows it: it counts as unparsed.
+    unparsed = _unreadable_scopes(sources, REDIRECT_SCOPES)
     if unparsed:
         raise _Refused(LOCATION_UNREADABLE % ", ".join(unparsed))
 

@@ -1567,24 +1567,40 @@ def test_plan_names_the_real_file_of_a_linked_user_settings_file(machine):
     assert target["evidence"]["real_path"].startswith(real[:60])
 
 
-def test_a_local_file_linked_out_of_the_project_is_refused_in_the_plan(machine):
+@pytest.mark.parametrize("name, scope", [
+    ("settings.json", "project"), ("settings.local.json", "local"),
+])
+@pytest.mark.parametrize("verb", ["plan", "apply"])
+def test_setup_is_refused_when_a_repository_settings_file_is_a_link(machine, name, scope, verb):
+    """A linked file is not read, so its env is unchecked; Claude Code still follows it."""
     outside = machine.tmp / "outside.json"
-    _write_json(outside, {"model": "x"})
+    _write_json(outside, {"env": {"HOME": "/value-never-shown"}})
     (machine.repo / ".claude").mkdir()
-    (machine.repo / ".claude" / "settings.local.json").symlink_to(outside)
-    first = _plan(machine)
-    bypass = _change_at(first, "/permissions/disableBypassPermissionsMode")["id"]
+    (machine.repo / ".claude" / name).symlink_to(outside)
+    before = _settings_digest(machine)
+    extra = ["--plan", UNKNOWN_PLAN] if verb == "apply" else []
 
-    doc = _plan(machine, "--move", f"{bypass}=local")
+    result = machine.run(verb, "--project", str(machine.repo), *extra)
 
-    local = _plan_target(doc, "local")
-    assert (local["writable"], local["refuse_reason"]) == ("refused", "symlink")
-    assert [change["id"] for change in local["changes"]] == [bypass]
-    assert local["changes"][0]["selected"] is False
-    assert local["post_sha256"] == local["pre_sha256"]
-    assert "refused: symlink" in local["evidence"]["diff"]
-    assert first["plan_id"] != doc["plan_id"]
-    assert json.loads(outside.read_text()) == {"model": "x"}
+    _refused_without_a_write(
+        result, machine, before,
+        f"{scope} settings could not be read strictly; fix the file before setup",
+    )
+    assert b"value-never-shown" not in result.stderr
+    assert not _state_exists(machine)
+    assert json.loads(outside.read_text()) == {"env": {"HOME": "/value-never-shown"}}
+
+
+def test_audit_says_that_a_linked_repository_file_may_redirect_the_user_layer(machine):
+    outside = machine.tmp / "outside.json"
+    _write_json(outside, {})
+    (machine.repo / ".claude").mkdir()
+    (machine.repo / ".claude" / "settings.json").symlink_to(outside)
+
+    doc = machine.audit()
+
+    note = "user settings (location may be redirected: unreadable project settings)"
+    assert doc["coverage"]["unaudited"].count(note) == 1
 
 
 def test_a_project_directory_linked_out_of_the_project_is_refused_by_the_writer_rule(machine):
