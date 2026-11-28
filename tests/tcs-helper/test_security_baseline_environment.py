@@ -690,10 +690,11 @@ def test_run_subprocess_gives_the_child_only_the_minimal_environment(
     monkeypatch.setenv("PATH", "/leak-probe/bin" + os.pathsep + os.environ.get("PATH", ""))
     tools = tmp_path / "tools"
     tools.mkdir()
-    # A link to env itself: no shell runs in between, so the dump is exact.
-    (tools / "dump").symlink_to("/usr/bin/env")
+    # A link to env itself: no shell runs in between, so the dump is exact. It keeps
+    # the name env: a multi-call coreutils (uutils) picks the command by that name.
+    (tools / "env").symlink_to("/usr/bin/env")
 
-    code, output = environment.run_subprocess((str(tools / "dump"),), 5)
+    code, output = environment.run_subprocess((str(tools / "env"),), 5)
 
     assert code == 0
     assert "leak-probe" not in output
