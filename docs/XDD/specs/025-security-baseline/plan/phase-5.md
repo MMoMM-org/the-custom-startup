@@ -1,6 +1,6 @@
 ---
 title: "Phase 5: Skill, docs and end-to-end validation"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 5
 ---
@@ -61,10 +61,11 @@ Delivers the user-facing skill, its documentation, the manual container check, a
      - macOS host (Darwin, bash 3.2.57, Python 3.14.3, Claude Code 2.1.332, 2026-11-28, 54bdc6be): 10 passed, 2 failed, 1 skipped (not Linux). Probe pass; audit, plan (12 selected), apply verified, re-audit, `claude --version` and the git-helpers rules all passed; real settings unchanged. Both `claude -p` checks failed with "Not logged in": the keychain login is not visible under the scratch HOME. Script fixed in 1a9fee20 (token from `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`).
      - macOS host rerun (1a9fee20, `CLAUDE_CODE_OAUTH_TOKEN` exported): 12 passed, 0 failed, 1 skipped (not Linux); `claude -p` answers with YOLO on and off; real settings unchanged.
 
-- [ ] **T5.4 End-to-end validation** `[activity: validate]`
+- [x] **T5.4 End-to-end validation** `[activity: validate]`
 
   - Run `./scripts/dev/test.sh pytest` (whole suite, failure set compared against a `main` baseline, not counts).
   - E2E fixture tests per profile in `test_security_baseline_cli.py`: audit → plan → apply → audit shows zero HIGH (PARTIAL counted at full severity) apart from ACCEPTED and, on Linux profiles, the C1 `env`/`envrc` PARTIAL findings (F3.3); a second plan selects nothing; `_digest()` proves audit wrote nothing.
   - Run `audit` read-only in this container and confirm the six 2026-11-27 gaps are reported; the developer decides whether to run `setup` for real.
   - Walk the skill once by hand (`/tcs-helper:security-baseline audit`, then `setup` up to the consent question, answering no) after copying it into the plugin cache and marketplace for testing; confirm nothing is written on "no".
   - Confirm every SDD criterion F1.1–F12.2, R10, E1–E4 has a passing test (traceability table in `plan/README.md`).
+  - Results (2026-11-28): suite 5051 passed, 0 failed at 54bdc6be (baseline 0 failures); real audit read-only, settings unchanged, all six 2026-11-27 gaps reported; traceability 73/73 plus the PRD Quality KPI and F9.6a. Skill walk on the cached copy (identical to the repo): `audit` rendered in full (55 HIGH, 5 MED, 12 LOW, probe fail: no bwrap/socat); `setup` planned `08bc1fb7` (user target selected, local removals listed deselected, no `confirmation` question since the probe failed, `self_allow_warning` true) and stopped at the consent question; on "no" all four settings digests were unchanged.

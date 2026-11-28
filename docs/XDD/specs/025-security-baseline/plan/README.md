@@ -149,7 +149,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 - [x] [Phase 2: Reading the machine — environment, probe, layers, inventory](phase-2.md)
 - [x] [Phase 3: Evaluation and the audit verb](phase-3.md)
 - [x] [Phase 4: Setup — plan, state, writer, apply](phase-4.md)
-- [ ] [Phase 5: Skill, docs and end-to-end validation](phase-5.md)
+- [x] [Phase 5: Skill, docs and end-to-end validation](phase-5.md)
 
 Dependency order: 1 → 2 → 3 → 4 → 5. Within phases 1–3 most tasks are parallel (marked).
 
