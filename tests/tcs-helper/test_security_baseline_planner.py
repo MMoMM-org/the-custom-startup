@@ -82,6 +82,7 @@ class World:
         self.bypass = "no"
         self.version = "2.1.300"
         self.probe = "pass"
+        self.start = None  # a start directory below the repository root
 
     # --- files ---------------------------------------------------------------
 
@@ -147,7 +148,8 @@ class World:
     def observe(self):
         lib = self.lib
         sources = lib.layers.discover(
-            str(self.repo), str(self.repo), str(self.home), None, str(self.managed),
+            str(self.start or self.repo), str(self.repo), str(self.home), None,
+            str(self.managed),
         )
         env = lib.environment.Environment(
             platform=self.platform,
@@ -655,7 +657,7 @@ def test_a_fail_closed_key_of_an_overriding_file_waits_for_the_confirmation(worl
     assert _overridden(unconfirmed) == []
     planned, overriding = _by_pointer(confirmed, "/sandbox/failIfUnavailable")
     assert _scope_of(confirmed, overriding) == "local" and overriding.selected is False
-    assert overriding.flags == ("requires-sandbox-confirmed", "deliberate-difference")
+    assert set(overriding.flags) == {"requires-sandbox-confirmed", "deliberate-difference"}
     picked = world.plan(confirmed=True, select=[overriding.id])
     assert world.lib.planner.holds_sandbox_keys(
         [target for target in picked.targets if target.scope == "local"],
@@ -817,6 +819,39 @@ def test_selecting_and_deselecting_the_same_change_is_refused(world):
 
     with pytest.raises(world.lib.planner.SelectionError) as raised:
         world.plan(select=[change.id], deselect=[change.id])
+
+    assert raised.value.reason == "conflict"
+
+
+def test_only_the_legacy_start_directory_file_can_override_and_is_listed(world):
+    """The repo-root local file is absent and outranks the legacy one, so the
+    local change is an `add` (the key is absent there), not a `set`."""
+    world.start = world.repo / "sub"
+    _write_json(world.start / ".claude" / "settings.local.json", {"sandbox": {"enabled": False}})
+    world.closed(**{"sandbox.enabled": None})
+    assert not world.local_path.exists()
+
+    plan = world.plan()
+
+    planned, overriding = _by_pointer(plan, "/sandbox/enabled")
+    assert _scope_of(plan, planned) == "user" and planned.selected is True
+    assert (_scope_of(plan, overriding), overriding.kind, overriding.value) == ("local", "add", True)
+    assert overriding.selected is False and overriding.flags == ("deliberate-difference",)
+    assert [entry["reason"] for entry in _overridden(plan)] == ["overridden-by:local"]
+    picked = world.plan(select=[overriding.id])
+    assert _target(picked, "local").expected == {"sandbox": {"enabled": True}}
+    world.write_planned(picked)
+    _snapshot, findings = world.observe()
+    assert [f.status for f in findings if f.check == "C4"] == ["PASS"]
+
+
+def test_selecting_a_held_change_and_deselecting_the_move_that_replaced_it_is_refused(world):
+    world.closed(**{"sandbox.enabled": None})
+    world.local({"sandbox": {"enabled": False}})
+    planned, overriding = _by_pointer(world.plan(), "/sandbox/enabled")
+
+    with pytest.raises(world.lib.planner.SelectionError) as raised:
+        world.plan(select=[overriding.id], deselect=[planned.id], moves={planned.id: "local"})
 
     assert raised.value.reason == "conflict"
 

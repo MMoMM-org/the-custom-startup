@@ -390,6 +390,8 @@ def build(snapshot, findings, selection, moves, sandbox_confirmed, refusal=None)
     replaced = _replaced_by_a_move(proposals, moves)
     select = select | {replaced[i] for i in select if i in replaced}
     deselect = deselect | {replaced[i] for i in deselect if i in replaced}
+    if select & deselect:  # a move made one id stand for two that were chosen apart
+        raise SelectionError("conflict", sorted(select & deselect))
     targets = []
     for scope in SCOPES:
         placed = [
@@ -673,7 +675,7 @@ def _checked_selection(proposals, selection, moves):
 def _replaced_by_a_move(proposals, moves):
     """`{id: id}`: the change of an overriding file, and the change moved
     into that file that makes the same edit and stands for both."""
-    replaced = {}
+    taken_over_by = {}
     for held in proposals.values():
         if not held.overrides:
             continue
@@ -685,8 +687,8 @@ def _replaced_by_a_move(proposals, moves):
                 and not moved.remove
                 and _same(moved.value, held.value)
             ):
-                replaced[held.id] = moved.id
-    return replaced
+                taken_over_by[held.id] = moved.id
+    return taken_over_by
 
 
 # =============================================================================
