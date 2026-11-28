@@ -39,10 +39,10 @@ Delivers `plan` and `apply`: content-bound proposals, the only settings writer, 
   1. Prime: StateDir layout, PlanRecord `[ref: SDD/Data Storage Changes; lines: 453-465]` `[ref: SDD/ADR-2; lines: 953-964]`
   2. Test: StateDir under `XDG_STATE_HOME` or `~/.local/state`, created 0700; record written 0600 with `O_EXCL|O_NOFOLLOW`; pre-existing symlink at the record path refused; load returns `unknown`, `expired` (clock injectable, 15 min), `consumed`; consume is idempotent and a second apply sees `consumed`; expired records removed on the next run; lock acquired and released, held across a callback; StateDir never inside the repository even when `HOME` is the repo root
   3. Implement: `lib/state.py` — `state_dir()`, `save_plan(record)`, `load_plan(plan_id, now)`, `consume(plan_id)`, `lock()`
-  4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_security_baseline_writer.py -k state`
+  4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_security_baseline_state.py`
   5. Success: single-use, expiring approvals `[ref: PRD/F9 AC12]` `[ref: SDD/F9.12]`
 
-- [ ] **T4.2 Planner and the `plan` verb (`planner.py`)** `[activity: domain-modeling]`
+- [x] **T4.2 Planner and the `plan` verb (`planner.py`)** `[activity: domain-modeling]`
 
   1. Prime: plan identity walkthrough; check catalogue "setup proposes" column; Rules 2–7, 10 `[ref: SDD/Implementation Examples; lines: 713-735]` `[ref: SDD/Complex Logic; lines: 828-865]` `[ref: PRD/Business Rules]`
   2. Test: CR (clone-risk) and C2x/C6x/C8/C9 findings produce no change; one TargetPlan per target with a CLI-rendered unified diff and header (scope, real path, profile DETECTED/EXPLICIT, plan_short); additions default selected at user scope (C1, C2, C4, C7); removals (C3, C10) in the rule's own file, each its own change id, default deselected, never narrowed; deliberate differences flagged and deselected; `--move id=project` regenerates both diffs and a new plan_id; project file never targeted unless moved; two findings on the same key → one change; C6 replacement proposes `enabledMcpjsonServers` with exactly the approved names and removes enable-all; no allowlist proposed; container never gets `disableBypassPermissionsMode`; probe ≠ pass → no sandbox keys; pass → `enabled` only; pass + `--sandbox-confirmed` → fail-closed keys; `enableWeakerNestedSandbox` never; version-gated key above detected or unknown version → `not_proposed` naming the version; no allow rule for the skill's own apply ever proposed and `self_allow_warning` set when a broad python/Bash allow exists; consent note present, bypass variant when bypass active or unknown; plan_id stable for identical inputs and different for any changed field; a plan after a completed apply selects zero changes
@@ -58,7 +58,7 @@ Delivers `plan` and `apply`: content-bound proposals, the only settings writer, 
   4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_security_baseline_writer.py`; run on macOS CI for `F_FULLFSYNC`
   5. Success: `[ref: PRD/F9 AC7, AC9, AC11, AC13]` `[ref: PRD/Edge Cases]` `[ref: SDD/F9.7, F9.9, F9.11, F9.13, E1, E4]`
 
-- [ ] **T4.4 The `apply` verb** `[activity: backend-api]`
+- [x] **T4.4 The `apply` verb** `[activity: backend-api]`
 
   1. Prime: apply contract, setup sequence diagram, plan-identity walkthrough `[ref: SDD/Internal API Changes; lines: 467-494]` `[ref: SDD/Primary Flow: setup; lines: 772-807]` `[ref: SDD/Implementation Examples; lines: 713-757]`
   2. Test: `apply` rejects any selection argument (exit 2); unknown, expired or consumed plan → 3, nothing written; target changed since plan (append to local file) → 3; probe re-run when the plan holds sandbox keys and a now-failing probe → 3; success writes targets in order user → project → local, returns per-target results with backup path and `verified: true`, consumes the record; partial failure (one target refused) → exit 0 with that target's error and others written; a second `plan` then selects zero changes; JSON contains no `env` values

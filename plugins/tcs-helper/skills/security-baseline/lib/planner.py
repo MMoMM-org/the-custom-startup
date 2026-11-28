@@ -20,15 +20,18 @@ What is proposed (check catalogue, "setup proposes"):
 - C3, C10: removal of the whole rule, in the file it is in, not selected.
 - C6: `enableAllProjectMcpServers` removed where it is true, and the servers
   it approves today named in `enabledMcpjsonServers` of the narrowest file
-  that enabled them all (local, else user; never the project file, and the
-  user file by default only when the user file enabled all, or deselected
-  when the project file alone did). The names come from the repository's
-  `.mcp.json`, so they never reach a wider file by default. No allowlist.
+  that enabled them all (local, else user; never the project file). When
+  only the project file enabled all, the names start at user scope,
+  deselected and flagged `widens-scope`. The names come from the
+  repository's `.mcp.json`, so they never reach a wider file by default.
+  No allowlist.
 - Everything else, managed settings, and any allow rule: nothing.
 
-Selection: an addition is selected by default, a removal is not, and neither
-is a change that would overwrite a value the file already holds
-(`deliberate-difference`) nor any change whose own file is the project file.
+Selection: an addition is selected by default, a removal is not (the one
+exception is the C6 `enableAllProjectMcpServers` removal in the user or local
+file, which is selected), and neither is a change that would overwrite a value
+the file already holds (`deliberate-difference`) nor any change whose own file
+is the project file.
 `selection` (`{"select": [...], "deselect": [...]}`) overrides the default
 per change id; `moves` (`{id: scope}`) puts an addition into another file. An
 addition moved to a wider file than its own (local, then project, then user)

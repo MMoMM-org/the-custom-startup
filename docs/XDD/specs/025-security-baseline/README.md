@@ -56,6 +56,7 @@
 | 2026-11-28 | Phase 3 drift resolved | User: D1 (F1.3 overridden files) fixed in code; ADR-8 cap amended (never drop the last finding of a check/severity, collapse then drop, over_limit, protected coverage/environment); all other deviations written into the SDD (Effective fields, version-gated ignore, catalogue details, AuditReport extras, ADR-4 shadowed-allow exception); C10 "one-off exact rules" dropped |
 | 2026-11-28 | Phase 3 gate: passed at b807e5f9 | pytest 4397 passed, 0 failed; bats only the 4 known perf/scale timing tests failed (noise per perf rule); real container audit reports all six 2026-11-27 gaps (C4 sandbox, C1 credentials, C2 accepted for container, C3 incl. python3/curl/git/gh api, C6 no allowlist, C5 curl route) and writes nothing |
 | 2026-11-28 | Deviation: T4.1 tests in `test_security_baseline_state.py` instead of `test_security_baseline_writer.py -k state` | T4.1 and T4.3 run in parallel; one test file per module avoids shared-file commits |
+| 2026-11-28 | Phase 4 drift resolved | User: all drift written into the SDD (data storage, apply exit codes, PlanReport/ApplyReport shapes, ADR-3 hardening and location guard, ADR-6 probe re-run, F9.3/F9.4/F9.5/F9.13, error rows, accepted risks SEC-004/005/007/008); D-7 ($HOME as repo or start dir → setup refused) kept as a documented limit |
 
 ## Context
 
