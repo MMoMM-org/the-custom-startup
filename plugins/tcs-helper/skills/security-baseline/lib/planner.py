@@ -737,7 +737,7 @@ def _removal(item, snapshot, rule):
 
 def _mcp(item, snapshot, _confirmed, effective_of):
     """C6: `enableAllProjectMcpServers` out of every file that sets it, and
-    the servers it approves today named instead. The missing allowlist gets
+    the servers it approves today named instead, as user-scope additions. The missing allowlist gets
     nothing."""
     if item.evidence.get("key") != checks_mcp.ENABLE_ALL or item.status != "FAIL":
         return (), ()
@@ -753,13 +753,17 @@ def _mcp(item, snapshot, _confirmed, effective_of):
     ]
     if not holders:
         return (), ()
-    home = item.scope if _own_target(item, snapshot) is not None else holders[0]
+    # The names are additions, so they start at user scope like every other
+    # addition (movable by --move); only the removals stay in their own file.
+    # While only the project file enables all, that removal is deselected and
+    # the names would change nothing, so they start deselected too.
+    names_selected = any(scope != "project" for scope in holders)
     proposals = [
         _Proposal(scope, ENABLE_ALL, True, True, item, selected=scope != "project", movable=False)
         for scope in holders
     ]
     proposals += [
-        _Proposal(home, ENABLED_SERVERS, name, False, item, selected=home != "project")
+        _Proposal("user", ENABLED_SERVERS, name, False, item, selected=names_selected)
         for name in checks_mcp.approved_project_servers(snapshot.sources, effective_of)
         if isinstance(name, str)
     ]

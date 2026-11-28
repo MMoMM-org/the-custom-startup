@@ -636,10 +636,10 @@ def test_enable_all_is_replaced_by_exactly_the_approved_names(world):
     added = _by_pointer(plan, "/enabledMcpjsonServers")
     assert [change.value for change in added] == ["one", "two"]
     assert all(change.kind == "add" and change.selected for change in added)
-    assert {_scope_of(plan, change) for change in [removal, *added]} == {"local"}
-    assert _target(plan, "local").expected == {
-        "disabledMcpjsonServers": ["rejected"], "enabledMcpjsonServers": ["one", "two"],
-    }
+    assert _scope_of(plan, removal) == "local"
+    assert {_scope_of(plan, change) for change in added} == {"user"}
+    assert _target(plan, "local").expected == {"disabledMcpjsonServers": ["rejected"]}
+    assert _target(plan, "user").expected["enabledMcpjsonServers"] == ["one", "two"]
 
 
 def test_enable_all_in_the_project_file_is_listed_but_not_selected(world):
@@ -651,6 +651,49 @@ def test_enable_all_in_the_project_file_is_listed_but_not_selected(world):
 
     assert _changes(plan) and all(not change.selected for change in _changes(plan))
     assert not _target(plan, "project").writes
+
+
+def test_server_names_originate_at_user_scope_whatever_file_sets_enable_all(world):
+    world.closed()
+    world.project({"enableAllProjectMcpServers": True})
+    world.local({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+
+    plan = world.plan()
+
+    added = _by_pointer(plan, "/enabledMcpjsonServers")
+    assert [change.value for change in added] == ["one"]
+    assert {_scope_of(plan, change) for change in added} == {"user"}
+    assert added[0].selected is True  # the local removal is selected
+    assert not _target(plan, "project").writes
+
+
+def test_names_stay_deselected_while_only_the_project_file_enables_all(world):
+    """Without the project removal the user-scope names change nothing."""
+    world.closed()
+    world.project({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+
+    plan = world.plan()
+    added = _one(plan, "/enabledMcpjsonServers")
+    picked = world.plan(select=[added.id])
+
+    assert _scope_of(plan, added) == "user" and added.selected is False
+    assert not _target(picked, "project").writes
+    assert _target(picked, "user").expected["enabledMcpjsonServers"] == ["one"]
+
+
+def test_no_default_or_select_only_addition_lands_in_the_project_file(world):
+    world.user({"permissions": {"allow": ["Bash(python3:*)", "Skill(gone)"]}})
+    world.project({"enableAllProjectMcpServers": True, "permissions": {"allow": ["Bash(ls)"]}})
+    world.local({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+    everything = [change.id for change in _changes(world.plan(confirmed=True))]
+
+    for plan in (world.plan(confirmed=True), world.plan(select=everything, confirmed=True)):
+        adds = [c for c in _changes(plan) if c.kind != "remove"]
+        assert adds
+        assert all(_scope_of(plan, c) != "project" for c in adds)
 
 
 def test_no_server_allowlist_is_ever_proposed(world):
@@ -1211,7 +1254,7 @@ def test_an_added_line_is_escaped_although_it_is_not_cut(world):
     world.local({"enableAllProjectMcpServers": True})
     world.mcp_json({"mcpServers": {name: {"command": "x"}}})
 
-    diff = _target(world.plan(), "local").diff
+    diff = _target(world.plan(), "user").diff
 
     added = [line for line in diff.splitlines() if line.startswith("+") and "n" * 120 in line]
     assert len(added) == 1

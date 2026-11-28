@@ -1733,8 +1733,11 @@ def test_an_oversized_plan_hides_unselected_changes_and_says_so(machine):
     assert [r.name for r in _plans_dir(machine).iterdir()] == [doc["plan_id"] + ".json"]
 
 
+USER_DEFAULTS = 11  # the other selected additions a bare machine gets in the user file
+
+
 def _more_selected_servers_than_fit(machine, count=2000):
-    """`count` selected additions to the local file: more than a report holds."""
+    """`count` selected additions to the user file: more than a report holds."""
     machine.local({"enableAllProjectMcpServers": True})
     machine.mcp_json({"mcpServers": {f"server-{n:04d}": {"command": "x"} for n in range(count)}})
 
@@ -1765,14 +1768,14 @@ def test_a_plan_whose_selected_changes_do_not_fit_is_not_approvable_and_saves_no
     assert set(doc) == PLAN_KEYS | {"message", "truncated"}
     for key in ("plan_id", "plan_short", "expires_at", "consent_note"):
         assert doc[key] is None, key  # nothing to approve, nothing to approve it with
-    local = _plan_target(doc, "local")
+    local = _plan_target(doc, "user")
     assert set(local) == {
         "scope", "path", "writable", "refuse_reason", "selected_count", "selected_ids",
     }
-    assert local["selected_count"] == 2001  # 2000 names and the removal of enable-all
-    hidden = doc["truncated"]["selected_ids_hidden"]["local"]
-    assert 0 < len(local["selected_ids"]) == 2001 - hidden
-    assert all(i.startswith("local:/") for i in local["selected_ids"])
+    assert local["selected_count"] == 2000 + USER_DEFAULTS  # the names and the other defaults
+    hidden = doc["truncated"]["selected_ids_hidden"]["user"]
+    assert 0 < len(local["selected_ids"]) == 2000 + USER_DEFAULTS - hidden
+    assert all(i.startswith("user:/") for i in local["selected_ids"])
     assert "server-0000" not in result.stdout.decode("ascii")  # no part of a diff is shown
     assert _saved_records(machine) == []
 
@@ -1781,13 +1784,13 @@ def test_narrowing_the_selection_makes_the_plan_approvable_again(machine):
     _more_selected_servers_than_fit(machine, count=600)
     refused = _plan(machine)
     assert refused["approvable"] is False
-    ids = _plan_target(refused, "local")["selected_ids"]
-    assert len(ids) == 601  # every id is named, so each can be deselected
+    ids = _plan_target(refused, "user")["selected_ids"]
+    assert len(ids) == 600 + USER_DEFAULTS  # every id is named, so each can be deselected
 
     narrowed = _plan(machine, *[arg for i in ids[20:] for arg in ("--deselect", i)])
 
     assert narrowed["approvable"] is True and narrowed["plan_id"]
-    local = _plan_target(narrowed, "local")
+    local = _plan_target(narrowed, "user")
     assert sum(1 for c in local["changes"] if c["selected"]) == 20
     assert _saved_records(machine) == [narrowed["plan_id"] + ".json"]
 
@@ -1839,7 +1842,7 @@ def test_a_long_selected_value_is_whole_in_the_diff_and_in_its_change(machine):
     assert added["selected"] is True
     assert added["evidence"]["value"] == name
     assert added["value_shortened"] is False
-    assert f'+    "{name}"' in _plan_target(doc, "local")["evidence"]["diff"].splitlines()
+    assert f'+    "{name}"' in _plan_target(doc, "user")["evidence"]["diff"].splitlines()
     user = _plan_target(doc, "user")["evidence"]["diff"].splitlines()
     assert f'-      "{long_deny}"' in user and f'+      "{long_deny}",' in user
 
