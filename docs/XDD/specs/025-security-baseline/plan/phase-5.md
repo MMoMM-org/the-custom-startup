@@ -1,6 +1,6 @@
 ---
 title: "Phase 5: Skill, docs and end-to-end validation"
-status: pending
+status: in_progress
 version: "1.0"
 phase: 5
 ---
@@ -33,7 +33,7 @@ phase: 5
 
 Delivers the user-facing skill, its documentation, the manual container check, and an end-to-end proof that the PRD's success metrics hold.
 
-- [ ] **T5.1 Skill narration (`SKILL.md`, `reference/workflow.md`)** `[activity: documentation]` `[parallel: true]`
+- [x] **T5.1 Skill narration (`SKILL.md`, `reference/workflow.md`)** `[activity: documentation]` `[parallel: true]`
 
   1. Prime: patterns-setup and observability-setup SKILL.md; UX section; setup sequence diagram `[ref: SDD/User Interface & UX; lines: 901-925]` `[ref: SDD/Primary Flow: setup; lines: 772-807]`
   2. Test (`tests/tcs-helper/test_security_baseline_skill.py`, pinned whole lines in order): frontmatter shape (`name`, short `description` with "Use when…" and triggers, `user-invocable: true`, `argument-hint`, `allowed-tools`); CLI lookup order exactly as the SDD; every call is `python3 -I -B "<cli>" …`; exit-code table maps 0/1/2/3; Never list includes: write without a diff shown and an explicit yes after it, paraphrase the diff or verdict, suggest an allow rule for the skill's own apply, pass `--sandbox-confirmed` without the developer's confirmation, run `apply` inside the sandbox; consent note relayed; body ≤ 17,000 bytes; no unescaped `$<digit>`; no `!` in composed commands; description ≤ 400 characters (patterns-setup precedent, `tests/test_patterns_setup_skill.py`), listing size measured before and after
@@ -41,7 +41,7 @@ Delivers the user-facing skill, its documentation, the manual container check, a
   4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_security_baseline_skill.py tests/test_skill_body_size.py tests/test_skill_dollar_substitution.py tests/test_shell_portability_lints.py tests/tcs-helper/test_prompt_lint_repo.py` (E2: placeholders like `<cli>` never alone on a line; E3: no dead links); run `tcs-helper:skill-author` audit before committing (memory rule)
   5. Success: `[ref: PRD/F9 AC2]` `[ref: PRD/Business Rules 1, 9, 10]` `[ref: SDD/F9.2, F9.14, R10]`
 
-- [ ] **T5.2 Documentation and release notes** `[activity: documentation]` `[parallel: true]` `[model: routine]`
+- [x] **T5.2 Documentation and release notes** `[activity: documentation]` `[parallel: true]` `[model: routine]`
 
   1. Prime: SDD Directory Map docs list; `docs/ai/memory/tools.md` CHANGELOG rule `[ref: SDD/Directory Map; lines: 380-435]`
   2. Test: `tests/test_agents_md_tree.py` fails before the AGENTS.md entry and passes after (entry carries no `x.y.z` version — `test_states_no_plugin_version`); docs-sync rule A passes

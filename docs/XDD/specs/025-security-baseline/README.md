@@ -8,7 +8,7 @@
 | **Current Phase** | Ready |
 | **Decomposition tier** | Incremental |
 | **Model tier** | frontier |
-| **Last Updated** | 2026-11-27 |
+| **Last Updated** | 2026-11-28 |
 
 ## Documents
 
@@ -58,6 +58,9 @@
 | 2026-11-28 | Deviation: T4.1 tests in `test_security_baseline_state.py` instead of `test_security_baseline_writer.py -k state` | T4.1 and T4.3 run in parallel; one test file per module avoids shared-file commits |
 | 2026-11-28 | Phase 4 drift resolved | User: all drift written into the SDD (data storage, apply exit codes, PlanReport/ApplyReport shapes, ADR-3 hardening and location guard, ADR-6 probe re-run, F9.3/F9.4/F9.5/F9.13, error rows, accepted risks SEC-004/005/007/008); D-7 ($HOME as repo or start dir → setup refused) kept as a documented limit |
 | 2026-11-28 | Phase 4 gate: passed at 3a863561 | pytest 4942 passed, 0 failed; bats only the 4 known perf/scale timing tests (noise per perf rule); security review PASS after SEC-001..006 and N-1/N-2 fixes; audit still writes nothing |
+| 2026-11-28 | T5.1 skill evals: author, defer the run | User: skill-author requires an eval proven to fail when weakened; a `claude plugin eval` run with Bash uses the real HOME and its weakened arm could write the real ~/.claude settings. Two cases (yes gate, verbatim diff) are authored; the proving-signal run is pending and may only run in a throwaway HOME or VM |
+| 2026-11-28 | T5.1 highest reachable rung | Second consecutive code-quality FAIL at fable (yes-gate grader regex: project-first argv, then multi-line command); escalation impossible above fable, task reported BLOCKED to the user per the model ladder |
+| 2026-11-28 | T5.1 unblocked: one more fix round | User: re-dispatch at fable with the two-item fix list (newline-spanning grader regex, RED test cases), then re-review and commit |
 
 ## Context
 
