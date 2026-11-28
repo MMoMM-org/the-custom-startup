@@ -766,13 +766,18 @@ def _mcp(item, snapshot, _confirmed, effective_of):
     # the names would change nothing.
     names_scope = "local" if "local" in holders else "user"
     names_selected = any(scope != "project" for scope in holders)
+    # Only the project file enabling all puts the names in a wider file than any holder's.
+    wider = max(_WIDTH[scope] for scope in holders) < _WIDTH[names_scope]
     proposals = [
         _Proposal(scope, ENABLE_ALL, True, True, item, selected=scope != "project", movable=False)
         for scope in holders
     ]
     named = _named_servers(snapshot)
     proposals += [
-        _Proposal(names_scope, ENABLED_SERVERS, name, False, item, selected=names_selected)
+        _Proposal(
+            names_scope, ENABLED_SERVERS, name, False, item, selected=names_selected,
+            flags=(FLAG_WIDENS,) if wider else (),
+        )
         for name in checks_mcp.approved_project_servers(snapshot.sources, effective_of)
         if isinstance(name, str) and name not in named
     ]

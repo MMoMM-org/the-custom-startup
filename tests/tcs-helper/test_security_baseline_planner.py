@@ -718,6 +718,28 @@ def test_a_server_name_moved_to_a_wider_file_is_flagged(world):
     assert set(in_project.flags) == {"moved", "widens-scope"}
 
 
+def test_names_proposed_wider_than_the_file_that_enabled_all_say_so(world):
+    """SEC-002: with only the project file enabling all, the names start at
+    user scope; selecting them makes repository-chosen names user-wide."""
+    world.closed()
+    world.project({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+
+    added = _one(world.plan(), "/enabledMcpjsonServers")
+
+    assert "widens-scope" in added.flags and added.selected is False
+
+
+def test_names_beside_a_user_file_that_enabled_all_do_not_widen(world):
+    world.closed()
+    world.user({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+
+    added = _one(world.plan(), "/enabledMcpjsonServers")
+
+    assert "widens-scope" not in added.flags
+
+
 def test_a_change_moved_to_a_narrower_file_does_not_widen(world):
     first = world.plan()
     bypass = _one(first, "/permissions/disableBypassPermissionsMode")
@@ -749,7 +771,7 @@ def test_names_stay_deselected_while_only_the_project_file_enables_all(world):
     picked = world.plan(select=[added.id])
 
     assert _scope_of(plan, added) == "user" and added.selected is False
-    assert added.id.startswith("user:") and added.flags == ()
+    assert added.id.startswith("user:") and added.flags == ("widens-scope",)
     assert not _target(picked, "project").writes
     assert _target(picked, "user").expected["enabledMcpjsonServers"] == ["one"]
 
