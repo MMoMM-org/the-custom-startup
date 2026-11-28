@@ -25,8 +25,10 @@ confirmation come from the plan record. Holding the state lock, it reads the
 record, computes the plan again from the files as they are now (the sandbox
 probe included) and compares the identity. It marks the record as used before
 the first write, then writes the files in the order user, project, local,
-each through `writer`. A file that cannot be written is reported with its
-error and the others are still written.
+each through `writer`, which is told the pointers of the selected changes and
+refuses a file whose planned content differs from the live file anywhere
+else. A file that cannot be written is reported with its error and the others
+are still written.
 
 The state, planner and writer modules are loaded by `plan` and `apply` alone.
 
@@ -877,6 +879,8 @@ def _apply_locked(plan_id, where: _Located, world: World, root) -> dict:
         writer.write_target(
             target, target.expected, target.format,
             targets=allowed, backup_dir=str(state.backups_dir(root)), managed_roots=managed_roots,
+            # The writer compares the file with these itself: nothing else may differ.
+            changed_pointers=[change.pointer for change in target.changes if change.selected],
         )
         # The write order must not rely on the order the planner happens to return.
         for target in sorted(plan.targets, key=lambda target: TARGET_SCOPES.index(target.scope))

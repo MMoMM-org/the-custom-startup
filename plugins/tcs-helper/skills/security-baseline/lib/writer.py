@@ -12,6 +12,11 @@ result that does not match the planned object is undone. No path leads to an
 in-place write. The caller holds the state lock and passes the backup
 directory; this module knows nothing else about where state lives.
 
+Given the pointers of the changes the plan selected (`changed_pointers`), the
+writer also compares the planned object with the file it is about to replace:
+everywhere else the two must be equal, key order included, or nothing is
+written (`unplanned-change`).
+
 Paths are resolved and vetted once. From then on the target's directory is
 held open and every step (read, temp file, rename, re-read, restore, sync)
 names the file relative to that descriptor, so a directory swapped for a link
@@ -25,6 +30,7 @@ content and no path ever enters one.
 from __future__ import annotations
 
 import contextlib
+import copy
 import datetime
 import errno
 import hashlib
@@ -61,6 +67,8 @@ MESSAGES = {
     "too-large": "the target is too large to be a settings file",
     "no-directory": "the directory that should hold the settings file is missing",
     "invalid-content": "the planned content is not a JSON object",
+    "unplanned-change": "the planned content differs from the file in more than the reviewed "
+                        "changes; nothing was written",
     "changed": "the file changed after it was reviewed; nothing was written",
     "read-failed": "the target could not be read; nothing was written",
     "backup-failed": "no verified backup could be made; nothing was written",
@@ -74,7 +82,7 @@ MESSAGES = {
 
 _REFUSALS = frozenset({
     "not-a-target", "managed", "outside-project", "symlink", "not-regular",
-    "foreign-owner", "placeholder", "too-large", "no-directory",
+    "foreign-owner", "placeholder", "too-large", "no-directory", "unplanned-change",
 })
 _SANDBOX_ERRNOS = (errno.EPERM, errno.EROFS)
 _TIMESTAMP = "%Y%m%dT%H%M%SZ"
@@ -89,6 +97,7 @@ _DIRECTORY = (
 )
 _MOVED_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EMLINK)
 _READ_CHUNK = 65536
+_MISSING = object()
 
 
 @dataclass(frozen=True)
@@ -196,13 +205,18 @@ def refusal(scope, path, *, targets, managed_roots=None):
 
 
 def write_target(target_plan, expected_obj, fmt, *, targets, backup_dir,
-                 managed_roots=None, now=None):
+                 managed_roots=None, now=None, changed_pointers=None):
     """Replace one settings file with `expected_obj`, laid out as `fmt`.
 
     `target_plan` supplies `scope`, `path` and `pre_sha256` (the SHA-256 of
     the file the plan was made from, None for a missing file). `targets` is
     the result of `allowed_targets`; `backup_dir` is the private directory
     for backups. `fmt` None means the default layout, for a new file.
+
+    `changed_pointers` lists the places the plan changes (`/permissions/deny`,
+    `/sandbox/enabled`): `expected_obj` must then equal the file as it is
+    everywhere else, key order included, or the write is refused. A pointer
+    covers the whole value at that key. None skips the comparison.
     """
     scope = getattr(target_plan, "scope", None)
     path = getattr(target_plan, "path", None)
@@ -217,6 +231,7 @@ def write_target(target_plan, expected_obj, fmt, *, targets, backup_dir,
             backup_dir,
             _roots(managed_roots),
             now or datetime.datetime.now(datetime.timezone.utc),
+            changed_pointers,
             progress,
         )
     except _Stop as stop:
@@ -261,12 +276,14 @@ def _before_restat(_real_path):
     read again. Not reachable from any argument."""
 
 
-def _apply(target, new_bytes, expected_obj, pre_sha256, backup_dir, managed_roots, now, progress):
+def _apply(target, new_bytes, expected_obj, pre_sha256, backup_dir, managed_roots, now,
+           changed_pointers, progress):
     place = _place(target, managed_roots)
     progress.real_path = place.real
     with _hold(place) as held:
         original = _read(held)
         _require_reviewed(original, pre_sha256)
+        _require_planned(original, expected_obj, changed_pointers)
         if original is None:
             mode = _new_file_mode(target.scope)
         else:
@@ -500,6 +517,70 @@ def _require_reviewed(original, pre_sha256):
             raise _Stop("changed")
     elif pre_sha256 != _sha256(original[0]):
         raise _Stop("changed")
+
+
+def _require_planned(original, expected_obj, changed_pointers):
+    """Outside `changed_pointers` the planned object must be the file as it
+    is, key order included. This does not rely on how the plan was computed:
+    a planner that altered, dropped or reordered anything else is stopped
+    here, before the backup and before any byte is written."""
+    if changed_pointers is None:
+        return
+    pointers = _pointer_segments(changed_pointers)
+    current = {}
+    if original is not None:
+        status, current, _fmt, _reason = _parse_strict(original[0])
+        if status != "ok":
+            raise _Stop("unplanned-change")
+    before = _without(current, pointers)
+    after = _without(expected_obj, pointers)
+    # A new key brings the objects that hold it: those are planned too.
+    for segments in pointers:
+        for depth in range(len(segments) - 1, 0, -1):
+            parent, name = _node_at(after, segments[:depth - 1]), segments[depth - 1]
+            created = (
+                isinstance(parent, dict) and parent.get(name, _MISSING) == {}
+                and _node_at(before, segments[:depth]) is _MISSING
+            )
+            if created:
+                del parent[name]
+    if _ordered(before) != _ordered(after):
+        raise _Stop("unplanned-change")
+
+
+def _pointer_segments(changed_pointers):
+    """`["/a/b", ...]` as lists of key names; anything else names no key and
+    is refused, so that no pointer can stand for the whole file."""
+    if not isinstance(changed_pointers, (list, tuple)):
+        raise _Stop("unplanned-change")
+    pointers = []
+    for pointer in changed_pointers:
+        if not isinstance(pointer, str) or not pointer.startswith("/"):
+            raise _Stop("unplanned-change")
+        segments = pointer.split("/")[1:]
+        if not all(segments):
+            raise _Stop("unplanned-change")
+        pointers.append(segments)
+    return pointers
+
+
+def _without(obj, pointers):
+    """A copy of `obj` without the keys the pointers name."""
+    out = copy.deepcopy(obj)
+    for segments in pointers:
+        parent = _node_at(out, segments[:-1])
+        if isinstance(parent, dict):
+            parent.pop(segments[-1], None)
+    return out
+
+
+def _node_at(obj, segments):
+    node = obj
+    for name in segments:
+        if not isinstance(node, dict) or name not in node:
+            return _MISSING
+        node = node[name]
+    return node
 
 
 def _fingerprint(original):

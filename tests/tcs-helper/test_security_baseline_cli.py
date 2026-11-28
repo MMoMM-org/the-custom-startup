@@ -2784,6 +2784,52 @@ def test_apply_compares_the_whole_plan_id(lib, machine, monkeypatch, capfd):
     assert _settings_digest(machine) == before
 
 
+def test_apply_hands_the_writer_the_pointers_of_the_selected_changes(
+        lib, machine, monkeypatch, capfd):
+    """SEC-004: the writer checks each file against the changes of the plan."""
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}, "model": "x"})
+    seen = {}
+    with _setup_modules() as setup:
+        doc = _three_file_plan(lambda *arguments: _main(lib, machine, capfd, "plan", *arguments)[1])
+        write = setup.writer.write_target
+
+        def recording(target, *args, **kwargs):
+            seen[target.scope] = sorted(set(kwargs["changed_pointers"]))
+            return write(target, *args, **kwargs)
+
+        monkeypatch.setattr(setup.writer, "write_target", recording)
+        code, report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    selected = {
+        target["scope"]: sorted({c["pointer"] for c in target["changes"] if c["selected"]})
+        for target in doc["targets"]
+    }
+    assert code == 0
+    assert seen == selected
+    assert seen["project"] == [BYPASS_KEY] and seen["local"] == ["/permissions/allow"]
+    assert all(result["verified"] for result in report["results"])
+
+
+def test_apply_refuses_a_file_whose_planned_content_changes_more_than_the_plan(
+        lib, machine, monkeypatch, capfd):
+    machine.user({"model": "opus"})
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        write = setup.writer.write_target
+
+        def tampering(target, expected, *args, **kwargs):
+            return write(target, dict(expected, model="haiku"), *args, **kwargs)
+
+        monkeypatch.setattr(setup.writer, "write_target", tampering)
+        code, report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 0
+    assert [(r["refused"], r["error"], r["written"]) for r in report["results"]] == [
+        (True, "unplanned-change", False),
+    ]
+    assert json.loads(_user_file(machine).read_text()) == {"model": "opus"}
+
+
 def test_the_write_order_does_not_depend_on_the_order_the_planner_returns(
         lib, machine, monkeypatch, capfd):
     machine.local({"permissions": {"allow": ["Bash(wget:*)"]}})

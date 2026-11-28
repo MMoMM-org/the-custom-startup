@@ -900,7 +900,9 @@ class TestChangedTarget:
         parameters = inspect.signature(writer.write_target).parameters
 
         assert list(parameters) == [
-            "target_plan", "expected_obj", "fmt", "targets", "backup_dir", "managed_roots", "now"]
+            "target_plan", "expected_obj", "fmt", "targets", "backup_dir", "managed_roots", "now",
+            "changed_pointers"]
+        assert parameters["changed_pointers"].default is None
         assert writer._before_restat("/nowhere") is None
 
 
@@ -1640,3 +1642,134 @@ class TestBackupDirectory:
 
         assert result.written is True
         assert _mode(result.backup) == 0o600
+
+
+class TestOnlyThePlannedChange:
+    """SEC-004: with `changed_pointers` the writer itself checks that the new
+    object is the file as it is, apart from the places the plan changes."""
+
+    BEFORE = {"model": "opus", "env": {"A": "1", "B": "2"}, "permissions": {"deny": [], "ask": ["x"]}}
+    RAW = json.dumps(BEFORE, indent=2).encode() + b"\n"
+    DENY = ["/permissions/deny"]
+
+    def _after(self, **changed):
+        after = json.loads(self.RAW)
+        after["permissions"]["deny"] = ["Read(~/.ssh/**)"]
+        after.update(changed)
+        return after
+
+    def _refused(self, writer, world, plan, expected, pointers):
+        result = _write(writer, world, plan, expected, changed_pointers=pointers)
+
+        assert (result.refused, result.error, result.written) == (True, "unplanned-change", False)
+        assert result.message == writer.MESSAGES["unplanned-change"]
+        assert result.backup is None and list(world.backups.iterdir()) == []
+        return result
+
+    def test_the_planned_change_alone_is_written(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+
+        result = _write(writer, world, plan, self._after(), changed_pointers=self.DENY)
+
+        assert (result.written, result.verified, result.error) == (True, True, None)
+        assert json.loads(pathlib.Path(plan.path).read_bytes()) == self._after()
+
+    @pytest.mark.parametrize("unplanned", [
+        {"model": "haiku"},                                   # an unrelated value altered
+        {"env": {"A": "1"}},                                  # a nested key dropped
+        {"env": {"B": "2", "A": "1"}},                        # nested keys reordered
+        {"extra": True},                                      # a key added
+        {"model": 1},                                         # another type
+    ], ids=["altered", "dropped", "reordered", "added", "retyped"])
+    def test_any_other_difference_is_refused_and_nothing_is_written(
+            self, writer, world, unplanned):
+        plan = _plan(world, "user", self.RAW)
+
+        self._refused(writer, world, plan, self._after(**unplanned), self.DENY)
+
+        assert pathlib.Path(plan.path).read_bytes() == self.RAW
+        assert _leftovers(world.home / ".claude") == []
+
+    def test_a_dropped_top_level_key_is_refused(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+        expected = self._after()
+        del expected["model"]
+
+        self._refused(writer, world, plan, expected, self.DENY)
+
+        assert pathlib.Path(plan.path).read_bytes() == self.RAW
+
+    def test_reordered_top_level_keys_are_refused(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+        expected = dict(reversed(list(self._after().items())))
+
+        self._refused(writer, world, plan, expected, self.DENY)
+
+    def test_a_sibling_of_the_changed_key_is_still_checked(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+        expected = self._after()
+        expected["permissions"]["ask"] = []
+
+        self._refused(writer, world, plan, expected, self.DENY)
+
+    def test_a_change_at_a_pointer_that_was_not_named_is_refused(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+
+        self._refused(writer, world, plan, self._after(), ["/permissions/ask"])
+
+    def test_a_new_key_may_bring_the_objects_that_hold_it(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+        expected = json.loads(self.RAW)
+        expected["sandbox"] = {"enabled": True}
+        expected["permissions"]["deny"] = ["Read(~/.ssh/**)"]
+
+        result = _write(writer, world, plan, expected,
+                        changed_pointers=["/sandbox/enabled", "/permissions/deny"])
+
+        assert (result.written, result.verified) == (True, True)
+
+    def test_an_object_beside_the_new_key_is_not_brought_along(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+        expected = json.loads(self.RAW)
+        expected["sandbox"] = {"enabled": True, "network": {}}
+
+        self._refused(writer, world, plan, expected, ["/sandbox/enabled"])
+
+    def test_an_empty_object_of_the_file_cannot_be_dropped_with_the_change(self, writer, world):
+        raw = b'{"sandbox": {}, "model": "opus"}\n'
+        plan = _plan(world, "user", raw)
+
+        self._refused(writer, world, plan, {"model": "opus"}, ["/sandbox/enabled"])
+
+    def test_a_removed_key_is_a_planned_change(self, writer, world):
+        raw = b'{"enableAllProjectMcpServers": true, "model": "opus"}\n'
+        plan = _plan(world, "local", raw)
+
+        result = _write(writer, world, plan, {"model": "opus"},
+                        changed_pointers=["/enableAllProjectMcpServers"])
+
+        assert (result.written, result.verified) == (True, True)
+
+    def test_a_new_file_holds_the_planned_keys_only(self, writer, world):
+        new = {"permissions": {"deny": ["Read(~/.ssh/**)"]}}
+
+        written = _write(writer, world, _plan(world, "user", None), new, changed_pointers=self.DENY)
+        refused = _write(writer, world, _plan(world, "local", None), dict(new, model="x"),
+                         changed_pointers=self.DENY)
+
+        assert (written.written, written.verified) == (True, True)
+        assert (refused.refused, refused.error) == (True, "unplanned-change")
+        assert not pathlib.Path(world.targets["local"].path).exists()
+
+    @pytest.mark.parametrize("pointers", [[""], ["permissions/deny"], [7], "/permissions/deny", ["/"]])
+    def test_a_pointer_that_names_no_key_is_refused(self, writer, world, pointers):
+        plan = _plan(world, "user", self.RAW)
+
+        self._refused(writer, world, plan, self._after(), pointers)
+
+    def test_without_pointers_nothing_is_compared(self, writer, world):
+        plan = _plan(world, "user", self.RAW)
+
+        result = _write(writer, world, plan, {"anything": 1})
+
+        assert (result.written, result.verified) == (True, True)
