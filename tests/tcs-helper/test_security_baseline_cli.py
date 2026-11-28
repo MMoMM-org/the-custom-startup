@@ -3139,6 +3139,12 @@ E2E_HIGH_LEFT = {
 }
 
 
+# One C1 gap per catalogue credential: the fixture holds no Read deny rule.
+CREDENTIAL_COUNT = len(
+    json.loads((SKILL_DIR / "reference" / "credentials.json").read_text())["credentials"]
+)
+
+
 def _e2e_machine(tmp_path, profile) -> Machine:
     """A machine with the usual gaps in all three settings files, a sandbox
     that can run and a Claude Code new enough for every version-gated key."""
@@ -3179,7 +3185,7 @@ def test_setup_closes_every_high_gap_it_can_and_a_second_plan_selects_nothing(tm
     assert before["environment"]["profile"] == PROFILES[profile][2]
     assert before["environment"]["claude_version"] == "2.1.300"
     assert set(_checks(_open_high(before))) == E2E_HIGH_CHECKS[profile]
-    assert _checks(_open_high(before)).count("C1") == 10
+    assert _checks(_open_high(before)).count("C1") == CREDENTIAL_COUNT
     assert _checks(before["accepted"]) == (["C2"] if profile == "container" else [])
 
     # 2. plan: the defaults, the sandbox switch moved over the local `false`,
@@ -3231,3 +3237,30 @@ def test_setup_closes_every_high_gap_it_can_and_a_second_plan_selects_nothing(tm
 
     assert [change["id"] for change in _plan_changes(again) if change["selected"]] == []
     assert again["approvable"] is True
+
+
+def test_select_writes_the_project_file_with_only_the_picked_change_and_no_select_leaves_it(tmp_path):
+    """F9.5, the `--select` half: the project-file enable-all removal is a
+    default-deselected change; the file is written only once it is picked."""
+    machine = Machine(tmp_path, "host")
+    machine.project({"enableAllProjectMcpServers": True, "permissions": {"allow": ["Bash(npm test)"]}})
+    project_file = machine.repo / ".claude" / "settings.json"
+    original = project_file.read_bytes()
+    offered = _plan(machine)
+    removal = _change_at(offered, "/enableAllProjectMcpServers")
+    assert removal["selected"] is False
+
+    # without --select the project file is not a target and stays byte-identical
+    assert [change["id"] for change in _plan_target(offered, "project")["changes"] if change["selected"]] == []
+    unselected = _apply(machine, offered["plan_id"])
+    assert all(result["scope"] != "project" or not result["written"] for result in unselected["results"])
+    assert project_file.read_bytes() == original
+
+    # with --select exactly that change is written to the project file and read back
+    plan = _plan(machine, "--select", removal["id"])
+    assert [change["id"] for change in _plan_changes(plan) if change["selected"]] == [removal["id"]]
+    report = _apply(machine, plan["plan_id"])
+
+    result = next(result for result in report["results"] if result["scope"] == "project")
+    assert (result["written"], result["verified"]) == (True, True), result
+    assert json.loads(project_file.read_text()) == {"permissions": {"allow": ["Bash(npm test)"]}}
