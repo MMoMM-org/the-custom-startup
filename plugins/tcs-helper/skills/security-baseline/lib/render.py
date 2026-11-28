@@ -114,6 +114,15 @@ def _text(raw):
     return Untrusted("".join(shown))
 
 
+def escape_untrusted(text):
+    """TEXT escaped like any untrusted string, but whole: no cut at STRING_LIMIT.
+
+    For the few places where a shortened text would say less than what is acted on: a path
+    that names a file, a line or a value the developer approves before it is written.
+    """
+    return Untrusted("".join(_escape_char(char) for char in text))
+
+
 def _more(hidden):
     return "%d more" % hidden
 

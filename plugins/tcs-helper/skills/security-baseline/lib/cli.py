@@ -14,8 +14,9 @@ file, and with `-B` no `__pycache__` in the skill directory.
 `plan` reads the same and prints one PlanReport: per settings file the
 proposed changes and a diff of what `apply` would write. It writes no
 settings file. It writes one plan record (the approval `apply` asks for)
-into the state directory, and only after the report is complete. The
-state, planner and writer modules are loaded by `plan` alone.
+into the state directory, only after the report is complete and only when
+the report shows everything `apply` would write (`approvable`). The state,
+planner and writer modules are loaded by `plan` alone.
 
 **Exit codes:** 0 the verb ran, with or without gaps (the verdict is in the
 JSON); 1 an uncaught exception, left as Python's own code so a crash is never
@@ -32,14 +33,24 @@ sibling import), then the verb.
 
 **PlanReport:** `targets[]` holds `scope`, the labelled `path`, the hashes,
 `writable`/`refuse_reason`, the `changes` (id, kind, pointer, check,
-from_finding, default_selected, selected, flags, and the value under
-`evidence.value`) and, under `evidence`, the `real_path` and the `diff`. A
-diff is file content, so it stands under `evidence`; its first line is the
-header `scope · real path · profile (DETECTED|EXPLICIT) · plan <short>`.
-A report over the size limit is cut in this order, each cut named in
-`truncated`: `not_proposed` entries, changes that are not selected, selected
-changes down to PLAN_MIN_CHANGES per file, diff lines (the diff then ends in
-a line saying how many are not shown), the remaining change entries.
+from_finding, default_selected, selected, flags, `value_shortened`, and the
+value under `evidence.value`) and, under `evidence`, the `real_path` and the
+`diff`. A diff is file content, so it stands under `evidence`; its first
+line is the header `scope · real path · profile (DETECTED|EXPLICIT) · plan
+<short>`.
+
+**What is shown is what is written (ADR-2):** the value of a selected change
+and every added or removed diff line are shown whole. Only the value of a
+change that is not selected may be shortened (`value_shortened`). A report
+over the size limit is cut in this order, each cut named in `truncated`:
+`not_proposed` entries, changes that are not selected, unchanged diff lines
+(the diff then ends in a line saying how many are not shown). A selected
+change, its value and an added or removed line are never cut. When the
+report still does not fit, it carries `approvable: false` and a fixed
+`message`, no `plan_id`, `plan_short`, `expires_at` or `consent_note`, and
+per file only the count and the ids of the selected changes; no plan record
+is written, so there is nothing `apply` could be given. Every other report
+carries `approvable: true`.
 
 **What leaves the `evidence` fields:** nothing a file or a directory name
 could word. Evidence is rendered by `render`; fix texts come from templates;
@@ -92,10 +103,13 @@ GIT_FAILED_UNAUDITED = "repository settings (git lookup failed)"
 SETUP_PLATFORMS = ("darwin", "linux")
 TARGET_SCOPES = ("user", "project", "local")
 MOVE_USAGE = "--move takes <change_id>=user|project|local, once per change"
-# What a cut plan report still shows per file before diff lines are cut.
-PLAN_MIN_CHANGES = 10
-PLAN_MIN_DIFF_LINES = 40
-DIFF_SHORTENED = "diff shortened: %d more lines are not shown"
+DIFF_SHORTENED = (
+    "diff shortened: %d unchanged lines are not shown; every added and removed line is shown"
+)
+PLAN_NOT_APPROVABLE = (
+    "This plan cannot be approved: it does not fit the report without leaving out selected "
+    "changes. Narrow the selection (for example with --deselect) and plan again."
+)
 FIX_TEMPLATE_ERROR = "fix-template-error"
 # Servers listed per origin before the rest is counted: a repository's
 # `.mcp.json` cannot fill the report and push the findings out of it.
@@ -628,7 +642,10 @@ def _plan(args, world: World) -> dict:
             sandbox_confirmed=bool(args.sandbox_confirmed),
         )
         doc = _plan_report(plan, record.expires_at, seen, render)
-        state.save_plan(root, record)  # last: no approval exists for a report that failed
+        # Last, so no approval exists for a report that failed; and none for a
+        # report that does not show everything `apply` would write.
+        if doc["approvable"]:
+            state.save_plan(root, record)
     except state.StateError as e:
         raise _Refused(str(e)) from None
     return doc
@@ -716,6 +733,7 @@ def _plan_report(plan, expires_at, seen: _Observed, render) -> dict:
         },
         "consent_note": plan.consent_note,
         "self_allow_warning": plan.self_allow_warning,
+        "approvable": True,
         "targets": [
             {
                 "scope": target.scope,
@@ -734,7 +752,7 @@ def _plan_report(plan, expires_at, seen: _Observed, render) -> dict:
                         "default_selected": change.default_selected,
                         "selected": change.selected,
                         "flags": list(change.flags),
-                        "evidence": {"value": render.render_untrusted(change.value)},
+                        **_shown_value(change, render),
                     }
                     for change in target.changes
                 ],
@@ -749,35 +767,65 @@ def _plan_report(plan, expires_at, seen: _Observed, render) -> dict:
         "requires_unsandboxed_apply": True,
     }
     # One byte is left for the final newline `_emit` adds.
-    doc = _capped_plan(doc, render.REPORT_LIMIT_BYTES - 1, render)
+    limit = render.REPORT_LIMIT_BYTES - 1
+    if any(c["selected"] and c["value_shortened"] for t in doc["targets"] for c in t["changes"]):
+        doc = _unapprovable_plan(doc, limit)
+    else:
+        doc = _capped_plan(doc, limit, render)
     misplaced = render.untrusted_outside_evidence(doc)
     if misplaced:
         raise RuntimeError("file content outside evidence at: " + ", ".join(misplaced))
     return doc
 
 
+def _shown_value(change, render) -> dict:
+    """The value of CHANGE as the report shows it. The value of a selected
+    change is what `apply` writes, so it is shown whole; any other value is
+    shortened like file content, and `value_shortened` says when it was.
+
+    Planned values are strings and booleans. A value `render` has to
+    reshape (a long list, a huge number) counts as shortened even when
+    selected; the plan is then not approvable."""
+    value = change.value
+    if isinstance(value, str):
+        whole = render.escape_untrusted(value)
+        shown = whole if change.selected else render.render_untrusted(value)
+    else:
+        whole = value
+        shown = render.render_untrusted(value)
+    return {
+        "value_shortened": type(shown) is not type(whole) or shown != whole,
+        "evidence": {"value": shown},
+    }
+
+
+def _report_size(doc) -> int:
+    return len(json.dumps(doc, ensure_ascii=True))
+
+
 def _capped_plan(doc, limit, render) -> dict:
     """DOC, cut if needed to LIMIT bytes of compact JSON, with every cut
     named in `truncated`. See the module docstring for the order. Targets,
-    their hashes and the diff headers are never cut; a report that still
-    does not fit is returned marked `over_limit`."""
-    def size(candidate):
-        return len(json.dumps(candidate, ensure_ascii=True))
-
-    if size(doc) <= limit:
+    their hashes, selected changes with their values, and every diff line
+    but an unchanged one are never cut; a report that then still does not
+    fit comes back as `_unapprovable_plan`."""
+    if _report_size(doc) <= limit:
         return doc
 
-    def count(chosen):
-        return max(
-            [sum(1 for c in t["changes"] if c["selected"] is chosen) for t in doc["targets"]],
-            default=0,
-        )
+    def is_context(index, line):
+        return index > 0 and line.startswith(" ")  # line 0 is the header
 
+    diffs = {t["scope"]: t["evidence"]["diff"].split("\n") for t in doc["targets"]}
     keep = {
         "not_proposed": len(doc["not_proposed"]),
-        "unselected": count(False),
-        "selected": count(True),
-        "diff": max([t["evidence"]["diff"].count("\n") + 1 for t in doc["targets"]], default=0),
+        "unselected": max(
+            [sum(1 for c in t["changes"] if not c["selected"]) for t in doc["targets"]], default=0,
+        ),
+        "context": max(
+            [sum(1 for i, line in enumerate(lines) if is_context(i, line))
+             for lines in diffs.values()],
+            default=0,
+        ),
     }
 
     def shaped(keep):
@@ -789,18 +837,27 @@ def _capped_plan(doc, limit, render) -> dict:
         }
         targets = []
         for target in doc["targets"]:
-            room = {True: keep["selected"], False: keep["unselected"]}
+            room = keep["unselected"]
             changes = []
             for change in target["changes"]:
-                if room[change["selected"]] > 0:
-                    room[change["selected"]] -= 1
-                    changes.append(change)
+                if not change["selected"]:
+                    if room <= 0:
+                        continue
+                    room -= 1
+                changes.append(change)
             if len(changes) < len(target["changes"]):
                 marker["changes_hidden"][target["scope"]] = len(target["changes"]) - len(changes)
             diff = target["evidence"]["diff"]
-            lines = diff.split("\n")
-            if len(lines) > keep["diff"]:
-                shown = lines[:keep["diff"]]
+            lines = diffs[target["scope"]]
+            room = keep["context"]
+            shown = []
+            for index, line in enumerate(lines):
+                if is_context(index, line):
+                    if room <= 0:
+                        continue
+                    room -= 1
+                shown.append(line)
+            if len(shown) < len(lines):
                 marker["diffs_shortened"][target["scope"]] = {
                     "shown_lines": len(shown), "total_lines": len(lines),
                 }
@@ -816,26 +873,77 @@ def _capped_plan(doc, limit, render) -> dict:
             "truncated": marker,
         }
 
-    def fits(name, value):
-        return size(shaped({**keep, name: value})) <= limit
-
-    cuts = (
-        ("not_proposed", 0), ("unselected", 0), ("selected", PLAN_MIN_CHANGES),
-        ("diff", PLAN_MIN_DIFF_LINES), ("selected", 0), ("diff", 1),
-    )
-    for name, floor in cuts:
-        if size(shaped(keep)) <= limit:
+    for name in ("not_proposed", "unselected", "context"):
+        if _report_size(shaped(keep)) <= limit:
             break
-        low, high = min(floor, keep[name]), keep[name]
-        while low < high:  # the most that still fits; the floor when nothing does
-            middle = (low + high + 1) // 2
-            if fits(name, middle):
-                low = middle
-            else:
-                high = middle - 1
-        keep[name] = low
+        keep[name] = _most_that_fits(
+            keep[name], lambda value: _report_size(shaped({**keep, name: value})) <= limit,
+        )
     out = shaped(keep)
-    if size(out) > limit:
+    if _report_size(out) > limit:
+        return _unapprovable_plan(doc, limit)
+    return out
+
+
+def _most_that_fits(most, fits) -> int:
+    """The largest count up to MOST that FITS; 0 when none does."""
+    low, high = 0, most
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(middle):
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def _unapprovable_plan(doc, limit) -> dict:
+    """The report for a plan that cannot be shown whole: no plan id, no
+    consent note, no diff and no value; per file the count and the ids of
+    the selected changes, so the selection can be narrowed. When even the
+    ids do not fit, each file names as many as do and `truncated` counts
+    the rest."""
+    selected = {
+        target["scope"]: [c["id"] for c in target["changes"] if c["selected"]]
+        for target in doc["targets"]
+    }
+
+    def shaped(keep):
+        marker = {
+            "limit_bytes": limit,
+            "not_proposed_dropped": len(doc["not_proposed"]),
+            "selected_ids_hidden": {
+                scope: len(ids) - keep for scope, ids in selected.items() if len(ids) > keep
+            },
+        }
+        return {
+            **doc,
+            "plan_id": None,
+            "plan_short": None,
+            "expires_at": None,
+            "consent_note": None,
+            "approvable": False,
+            "message": PLAN_NOT_APPROVABLE,
+            "targets": [
+                {
+                    "scope": target["scope"],
+                    "path": target["path"],
+                    "writable": target["writable"],
+                    "refuse_reason": target["refuse_reason"],
+                    "selected_count": len(selected[target["scope"]]),
+                    "selected_ids": selected[target["scope"]][:keep],
+                }
+                for target in doc["targets"]
+            ],
+            "not_proposed": [],
+            "truncated": marker,
+        }
+
+    most = max(map(len, selected.values()), default=0)
+    out = shaped(most)
+    if _report_size(out) > limit:
+        out = shaped(_most_that_fits(most, lambda keep: _report_size(shaped(keep)) <= limit))
+    if _report_size(out) > limit:
         out["truncated"]["over_limit"] = True
     return out
 

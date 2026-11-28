@@ -1350,15 +1350,19 @@ def test_a_scope_that_is_not_a_plain_name_is_shown_as_a_placeholder(lib, machine
 PLAN_KEYS = {
     "schema_version", "tool_version", "untrusted_notice", "plan_id", "plan_short",
     "expires_at", "environment", "consent_note", "self_allow_warning", "targets",
-    "not_proposed", "requires_unsandboxed_apply",
+    "not_proposed", "requires_unsandboxed_apply", "approvable",
 }
+NOT_APPROVABLE = (
+    "This plan cannot be approved: it does not fit the report without leaving out selected "
+    "changes. Narrow the selection (for example with --deselect) and plan again."
+)
 TARGET_KEYS = {
     "scope", "path", "pre_sha256", "post_sha256", "writable", "refuse_reason", "changes",
     "evidence",
 }
 CHANGE_KEYS = {
     "id", "kind", "pointer", "check", "from_finding", "default_selected", "selected",
-    "flags", "evidence",
+    "flags", "value_shortened", "evidence",
 }
 SETUP_MODULES = ("planner", "state", "writer")
 MIDDLE_DOT = "·"
@@ -1725,26 +1729,286 @@ def test_an_oversized_plan_hides_unselected_changes_and_says_so(machine):
     assert marker["diffs_shortened"] == {}
     assert "diff shortened" not in user["evidence"]["diff"]
     assert set(doc) == PLAN_KEYS | {"truncated"}
+    assert doc["approvable"] is True  # nothing selected was cut
+    assert [r.name for r in _plans_dir(machine).iterdir()] == [doc["plan_id"] + ".json"]
 
 
-def test_a_diff_that_must_be_shortened_says_so_in_the_diff_and_in_truncated(machine):
+def _more_selected_servers_than_fit(machine, count=2000):
+    """`count` selected additions to the local file: more than a report holds."""
     machine.local({"enableAllProjectMcpServers": True})
-    machine.mcp_json({"mcpServers": {f"server-{n:04d}": {"command": "x"} for n in range(2000)}})
+    machine.mcp_json({"mcpServers": {f"server-{n:04d}": {"command": "x"} for n in range(count)}})
+
+
+def _saved_records(machine):
+    plans = _plans_dir(machine)
+    return sorted(record.name for record in plans.iterdir()) if plans.exists() else []
+
+
+def test_a_normal_plan_is_approvable_and_has_a_saved_record(machine):
+    doc = _plan(machine)
+
+    assert doc["approvable"] is True
+    assert "message" not in doc
+    assert _saved_records(machine) == [doc["plan_id"] + ".json"]
+
+
+def test_a_plan_whose_selected_changes_do_not_fit_is_not_approvable_and_saves_no_record(machine):
+    _more_selected_servers_than_fit(machine)
 
     result = _plan_run(machine)
 
     assert result.returncode == 0
     assert len(result.stdout) <= 32 * 1024
     doc = json.loads(result.stdout)
+    assert doc["approvable"] is False
+    assert doc["message"] == NOT_APPROVABLE
+    assert set(doc) == PLAN_KEYS | {"message", "truncated"}
+    for key in ("plan_id", "plan_short", "expires_at", "consent_note"):
+        assert doc[key] is None, key  # nothing to approve, nothing to approve it with
     local = _plan_target(doc, "local")
-    lines = local["evidence"]["diff"].splitlines()
-    shortened = doc["truncated"]["diffs_shortened"]["local"]
-    assert shortened["total_lines"] > 2000
-    assert shortened["shown_lines"] == len(lines) - 1  # the notice is the extra line
-    hidden = shortened["total_lines"] - shortened["shown_lines"]
-    assert lines[-1] == f"diff shortened: {hidden} more lines are not shown"
-    assert lines[0].startswith("local ")  # the header stays
-    assert doc["plan_id"] and doc["consent_note"] and local["post_sha256"]
+    assert set(local) == {
+        "scope", "path", "writable", "refuse_reason", "selected_count", "selected_ids",
+    }
+    assert local["selected_count"] == 2001  # 2000 names and the removal of enable-all
+    hidden = doc["truncated"]["selected_ids_hidden"]["local"]
+    assert 0 < len(local["selected_ids"]) == 2001 - hidden
+    assert all(i.startswith("local:/") for i in local["selected_ids"])
+    assert "server-0000" not in result.stdout.decode("ascii")  # no part of a diff is shown
+    assert _saved_records(machine) == []
+
+
+def test_narrowing_the_selection_makes_the_plan_approvable_again(machine):
+    _more_selected_servers_than_fit(machine, count=600)
+    refused = _plan(machine)
+    assert refused["approvable"] is False
+    ids = _plan_target(refused, "local")["selected_ids"]
+    assert len(ids) == 601  # every id is named, so each can be deselected
+
+    narrowed = _plan(machine, *[arg for i in ids[20:] for arg in ("--deselect", i)])
+
+    assert narrowed["approvable"] is True and narrowed["plan_id"]
+    local = _plan_target(narrowed, "local")
+    assert sum(1 for c in local["changes"] if c["selected"]) == 20
+    assert _saved_records(machine) == [narrowed["plan_id"] + ".json"]
+
+
+@pytest.mark.parametrize("too_large, status", [(False, "ok"), (True, "unknown")])
+def test_apply_would_find_the_id_of_a_plan_only_when_it_was_approvable(
+        lib, machine, monkeypatch, capfd, too_large, status):
+    if too_large:
+        _more_selected_servers_than_fit(machine)
+    previous = {name: sys.modules.pop(name, None) for name in SETUP_MODULES}
+    computed = []
+    try:
+        import planner
+        import state
+        compute = planner.compute_plan
+
+        def recording(*args, **kwargs):
+            plan = compute(*args, **kwargs)
+            computed.append(plan.plan_id)
+            return plan
+
+        monkeypatch.setattr(planner, "compute_plan", recording)
+        code = lib.cli.main(["plan", "--project", str(machine.repo)], world=_world(lib, machine))
+        loaded = state.load_plan(_plans_dir(machine).parent, computed[0], state.utc_now())
+    finally:
+        for name, module in previous.items():
+            sys.modules.pop(name, None)
+            if module is not None:
+                sys.modules[name] = module
+
+    doc = json.loads(capfd.readouterr().out)
+    assert code == 0 and doc["approvable"] is (not too_large)
+    assert len(computed[0]) == 64
+    assert loaded.status == status
+    assert (loaded.record is None) is too_large
+
+
+def test_a_long_selected_value_is_whole_in_the_diff_and_in_its_change(machine):
+    name = "server-" + "n" * 120
+    long_deny = "Read(//" + "d" * 120 + "/**)"
+    machine.user({"permissions": {"deny": [long_deny]}})
+    machine.local({"enableAllProjectMcpServers": True})
+    machine.mcp_json({"mcpServers": {name: {"command": "x"}}})
+
+    doc = _plan(machine)
+
+    assert doc["approvable"] is True and "truncated" not in doc
+    added = _change_at(doc, "/enabledMcpjsonServers")
+    assert added["selected"] is True
+    assert added["evidence"]["value"] == name
+    assert added["value_shortened"] is False
+    assert f'+    "{name}"' in _plan_target(doc, "local")["evidence"]["diff"].splitlines()
+    user = _plan_target(doc, "user")["evidence"]["diff"].splitlines()
+    assert f'-      "{long_deny}"' in user and f'+      "{long_deny}",' in user
+
+
+def test_a_long_removal_is_shortened_and_marked_until_it_is_selected(machine):
+    rule = "Bash(curl https://" + "h" * 120 + " *)"
+    machine.user({"permissions": {"allow": [rule]}})
+
+    offered = _change_at(_plan(machine), "/permissions/allow")
+    picked = _plan(machine, "--select", offered["id"])
+
+    assert offered["selected"] is False
+    assert offered["evidence"]["value"] == _shown(rule)
+    assert offered["value_shortened"] is True
+    chosen = _change_at(picked, "/permissions/allow")
+    assert chosen["selected"] is True
+    assert chosen["evidence"]["value"] == rule
+    assert chosen["value_shortened"] is False
+    assert f'-      "{rule}"' in _plan_target(picked, "user")["evidence"]["diff"].splitlines()
+    assert picked["approvable"] is True
+
+
+def test_a_hostile_selected_value_is_whole_but_escaped(machine):
+    name = "s\x1b[2J" + "n" * 120
+    machine.local({"enableAllProjectMcpServers": True})
+    machine.mcp_json({"mcpServers": {name: {"command": "x"}}})
+
+    result = _plan_run(machine)
+
+    assert result.returncode == 0
+    doc = json.loads(result.stdout)
+    assert "\x1b" not in json.dumps(doc, ensure_ascii=False)  # in no string of the report
+    added = _change_at(doc, "/enabledMcpjsonServers")
+    assert added["evidence"]["value"] == "s\\x1b[2J" + "n" * 120
+    assert added["value_shortened"] is False
+
+
+@pytest.mark.parametrize("value, selected, shortened", [
+    (True, True, False),
+    ("x" * 81, True, False),
+    ("x" * 81, False, True),
+    ("x" * 80, False, False),
+    (["a", "b"], True, False),
+    (list("abcdefghij") * 6, True, True),  # more entries than a report lists
+    (2 ** 70, True, True),
+])
+def test_a_value_the_report_does_not_show_whole_is_marked(lib, value, selected, shortened):
+    change = types.SimpleNamespace(value=value, selected=selected)
+
+    shown = lib.cli._shown_value(change, lib.render)
+
+    assert shown["value_shortened"] is shortened
+    if not shortened:
+        assert shown["evidence"]["value"] == value
+
+
+# --- the cut itself (`_capped_plan`) ---------------------------------------------
+
+
+def _report(lib, diff_lines, changes, not_proposed=()):
+    """A PlanReport with one target, the way `_plan_report` hands it to the cap."""
+    return {
+        "schema_version": 1,
+        "plan_id": "a" * 64,
+        "plan_short": "a" * 8,
+        "expires_at": "2026-01-01T00:15:00Z",
+        "consent_note": "note",
+        "approvable": True,
+        "targets": [{
+            "scope": "user",
+            "path": "~/.claude/settings.json",
+            "pre_sha256": "b" * 64,
+            "post_sha256": "c" * 64,
+            "writable": "ok",
+            "refuse_reason": None,
+            "changes": list(changes),
+            "evidence": {
+                "real_path": "/home/x/.claude/settings.json",
+                "diff": lib.render.Untrusted("\n".join(diff_lines)),
+            },
+        }],
+        "not_proposed": list(not_proposed),
+        "requires_unsandboxed_apply": True,
+    }
+
+
+def _report_change(n, selected, value="v"):
+    return {
+        "id": f"user:/permissions/deny:{n:08x}", "kind": "add", "pointer": "/permissions/deny",
+        "selected": selected, "value_shortened": False, "evidence": {"value": value},
+    }
+
+
+def _size(doc):
+    return len(json.dumps(doc, ensure_ascii=True))
+
+
+def test_the_cap_cuts_unchanged_lines_and_keeps_every_added_and_removed_line(lib):
+    header = "user \u00b7 /home/x/.claude/settings.json \u00b7 macos-host (DETECTED) \u00b7 plan aaaaaaaa"
+    body = ["--- a/user", "+++ b/user"]
+    for n in range(40):
+        body += ["@@ -1,7 +1,7 @@"] + [f" context {n} {i} " + "c" * 60 for i in range(6)]
+        body += [f"-old {n}", f"+new {n}"]
+    doc = _report(lib, [header, *body], [_report_change(1, True)])
+    limit = _size(doc) - 5000
+
+    out = lib.cli._capped_plan(doc, limit, lib.render)
+
+    assert _size(out) <= limit
+    assert out["approvable"] is True and out["plan_id"] == "a" * 64
+    lines = out["targets"][0]["evidence"]["diff"].split("\n")
+    assert lines[0] == header
+    assert [line for line in lines if line[:1] in "+-"] == [
+        line for line in body if line[:1] in "+-"
+    ]
+    kept = [line for line in lines if line.startswith(" ")]
+    assert 0 < len(kept) < 240
+    assert lines[-1] == (
+        f"diff shortened: {240 - len(kept)} unchanged lines are not shown; "
+        "every added and removed line is shown"
+    )
+    assert out["truncated"]["diffs_shortened"] == {
+        "user": {"shown_lines": len(lines) - 1, "total_lines": len(body) + 1},
+    }
+    assert isinstance(out["targets"][0]["evidence"]["diff"], lib.render.Untrusted)
+
+
+def test_the_cap_drops_what_is_not_selected_before_it_gives_up(lib):
+    selected = [_report_change(n, True, "s" * 50) for n in range(10)]
+    unselected = [_report_change(100 + n, False, "u" * 50) for n in range(200)]
+    doc = _report(
+        lib, ["user header", "+a"], [*selected, *unselected],
+        not_proposed=[{"finding_id": f"C9-{n:08x}", "reason": "no-auto-fix"} for n in range(50)],
+    )
+    limit = _size(_report(lib, ["user header", "+a"], selected)) + 400
+
+    out = lib.cli._capped_plan(doc, limit, lib.render)
+
+    assert _size(out) <= limit and out["approvable"] is True
+    shown = out["targets"][0]["changes"]
+    assert [c for c in shown if c["selected"]] == selected
+    assert out["truncated"]["changes_hidden"] == {"user": 210 - len(shown)}
+    assert out["not_proposed"] == [] and out["truncated"]["not_proposed_dropped"] == 50
+
+
+@pytest.mark.parametrize("too_much", ["selected changes", "added lines"])
+def test_the_cap_never_cuts_what_is_selected_and_marks_the_plan_instead(lib, too_much):
+    changes = [_report_change(n, True, "s" * 50) for n in range(3)]
+    diff = ["user header", "--- a/user", "+++ b/user", "@@ -1 +1,2 @@", " context", "+added"]
+    if too_much == "selected changes":
+        changes = [_report_change(n, True, "s" * 50) for n in range(60)]
+    else:
+        diff += ["+" + "a" * 70 for _ in range(200)]
+    doc = _report(lib, diff, changes)
+    limit = 4000
+    assert _size(doc) > limit
+
+    out = lib.cli._capped_plan(doc, limit, lib.render)
+
+    assert _size(out) <= limit
+    assert out["approvable"] is False and out["message"] == NOT_APPROVABLE
+    assert out["plan_id"] is None and out["consent_note"] is None
+    target = out["targets"][0]
+    assert target["selected_count"] == len(changes)
+    assert target["selected_ids"] == [c["id"] for c in changes]
+    assert "evidence" not in target and "changes" not in target
+    assert out["truncated"] == {
+        "limit_bytes": limit, "not_proposed_dropped": 0, "selected_ids_hidden": {},
+    }
 
 
 # --- audit stays read-only (F1.2) -----------------------------------------------

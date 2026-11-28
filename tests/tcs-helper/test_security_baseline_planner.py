@@ -1177,3 +1177,57 @@ def test_a_control_character_in_the_real_path_is_escaped_in_the_header(world, tm
     header = _target(world.plan(), "user").diff.splitlines()[0]
 
     assert "\x1b" not in header and "ho\\x1bme" in header
+
+
+# =============================================================================
+# What is shown is what is written (ADR-2): added and removed lines are whole
+# =============================================================================
+
+
+def test_a_long_line_that_changes_is_shown_whole_on_both_sides(world):
+    long_rule = "Read(//" + "d" * 120 + "/**)"
+    world.user({"permissions": {"deny": [long_rule]}})
+    world.probe = "fail"
+
+    lines = _target(world.plan(), "user").diff.splitlines()
+
+    assert f'-      "{long_rule}"' in lines  # the entry gets a comma: it is rewritten
+    assert f'+      "{long_rule}",' in lines
+
+
+def test_a_long_removed_rule_is_whole_on_its_removed_line(world):
+    rule = "Bash(curl https://" + "h" * 120 + " *)"
+    world.closed(**{"permissions.allow": [rule]})
+    removal = _one(world.plan(), "/permissions/allow")
+
+    lines = _target(world.plan(select=[removal.id]), "user").diff.splitlines()
+
+    assert f'-      "{rule}"' in lines
+
+
+def test_an_added_line_is_escaped_although_it_is_not_cut(world):
+    name = "s\x1b" + chr(0xA0) + "n" * 120
+    world.closed()
+    world.local({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {name: {"command": "x"}}})
+
+    diff = _target(world.plan(), "local").diff
+
+    added = [line for line in diff.splitlines() if line.startswith("+") and "n" * 120 in line]
+    assert len(added) == 1
+    assert "\x1b" not in diff and chr(0xA0) not in diff
+    assert "chars" not in added[0]
+    assert isinstance(diff, world.lib.render.Untrusted)
+
+
+def test_an_unchanged_line_next_to_a_change_is_still_shortened(world):
+    long_rule = "Bash(echo " + "z" * 200 + ")"
+    world.user({"permissions": {"ask": [long_rule], "deny": ["Read(//somewhere/else)"]}})
+    world.probe = "fail"
+
+    lines = _target(world.plan(), "user").diff.splitlines()
+
+    context = [line for line in lines if line.startswith(" ") and "zzzz" in line]
+    assert len(context) == 1 and context[0].endswith("chars")
+    assert "z" * 200 not in "\n".join(lines)
+

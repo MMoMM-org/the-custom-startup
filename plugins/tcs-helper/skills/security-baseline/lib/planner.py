@@ -106,7 +106,6 @@ _FAIL_CLOSED_GAPS = (
     ("unsandboxed-commands-allowed", ALLOW_UNSANDBOXED, False),
 )
 _CONTEXT_LINES = 3
-_ESCAPE_CHUNK = 8  # eight characters never reach render's string limit, however escaped
 _ABSENT = object()
 
 
@@ -464,9 +463,11 @@ def render_diff(target, environment, plan_short) -> str:
 
     The new side is the bytes `apply` writes, the old side the file in the
     same layout, both with secrets redacted (`render.redact`) and every line
-    escaped and shortened like any file content (`render.render_untrusted`).
-    A file that is not laid out the way it will be written is shown in the
-    new layout on both sides, and the diff says so.
+    escaped like any file content. An added or removed line is shown whole,
+    however long: it is what the developer approves. Only an unchanged line
+    is shortened (`render.render_untrusted`). A file that is not laid out
+    the way it will be written is shown in the new layout on both sides, and
+    the diff says so.
     """
     source = "EXPLICIT" if environment.profile_source == "explicit" else "DETECTED"
     lines = [
@@ -490,7 +491,7 @@ def render_diff(target, environment, plan_short) -> str:
         new = _shown_lines(target.expected, fmt)
         label = target.scope
         lines.extend(
-            render.render_untrusted(line)
+            _escaped(line) if line.startswith(("+", "-")) else render.render_untrusted(line)
             for line in difflib.unified_diff(
                 old, new, "a/" + label, "b/" + label, lineterm="", n=_CONTEXT_LINES,
             )
@@ -504,11 +505,9 @@ def _shown_lines(data, fmt):
 
 def _escaped(text):
     """`text` escaped like any untrusted string, but whole: a path names a
-    file only when all of it is there."""
-    return "".join(
-        render.render_untrusted(text[start:start + _ESCAPE_CHUNK])
-        for start in range(0, len(text), _ESCAPE_CHUNK)
-    )
+    file, and a changed line says what is written, only when all of it is
+    there."""
+    return render.escape_untrusted(text)
 
 
 # =============================================================================

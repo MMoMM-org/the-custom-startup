@@ -134,6 +134,24 @@ def test_string_of_exactly_80_chars_is_not_truncated(render):
     assert render.render_untrusted("b" * 80) == "b" * 80
 
 
+def test_escape_untrusted_keeps_a_long_string_whole(render):
+    text = "a" * 300
+
+    out = render.escape_untrusted(text)
+
+    assert out == text
+    assert isinstance(out, render.Untrusted)
+
+
+def test_escape_untrusted_escapes_what_render_untrusted_escapes(render):
+    hostile = "x" * 100 + ESC + "[31m" + chr(0xA0) + chr(0x202E) + chr(0xD800) + " y"
+
+    out = render.escape_untrusted(hostile)
+
+    assert out == "x" * 100 + "\\x1b[31m\\xa0\\u202e\\ud800 y"
+    assert render.escape_untrusted("short" + ESC) == render.render_untrusted("short" + ESC)
+
+
 def test_truncation_never_splits_an_escape_and_counts_raw_characters(render):
     hostile = "a" * 78 + ESC * 10
 
