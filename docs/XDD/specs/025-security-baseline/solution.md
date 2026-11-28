@@ -356,7 +356,7 @@ graph LR
 
 | # | Component | Single responsibility | Owns PRD |
 |---|---|---|---|
-| K1 | `SKILL.md` + `reference/workflow.md` | Conversation: mode selection, relaying the CLI's report and diffs verbatim, asking for the yes, asking the sandbox-active confirmation, running `apply` outside the sandbox | F9 consent flow, Rules 1, 10 |
+| K1 | `SKILL.md` + `reference/workflow.md` | Conversation: mode selection, relaying the CLI's report and diffs verbatim, asking for the yes, asking the sandbox-active confirmation, running `plan` and `apply` outside the sandbox (and `audit` when its probe was inconclusive inside it). SKILL.md declares `allowed-tools: Read` only; a Bash grant would auto-allow its own `apply` (R10), so each CLI call prompts, except in bypass mode (ADR-2 limit) | F9 consent flow, Rules 1, 10 |
 | K2 | `cli.py` + `plan_report.py` | argv parsing, version check, verb dispatch, exit codes, JSON emission; PlanReport shaping (`plan_report.py`) | F1 entry, F2 `--profile` |
 | K3 | `environment.py` | Platform, profile detection and its evidence, parent-process flags, Claude Code version | F2, F4 bypass-in-use input |
 | K4 | `probe.py` | Sandbox dependency check and trial run | F6 trial ACs |
@@ -427,10 +427,18 @@ tests/tcs-helper/
 ├── test_security_baseline_cli.py           # end-to-end World fixtures, idempotency, _digest read-only proof; plan_report coverage
 ├── test_security_baseline_render.py        # ANSI/bidi/long/instruction-shaped content, redaction
 ├── test_security_baseline_refdata.py       # data files valid, every key has a doc anchor, min version where the docs state one
-├── test_security_baseline_skill.py         # SKILL.md pins: exit-code table, verbatim relay, never-allow-self
-└── fixtures/security-baseline/             # settings trees per profile (host, linux-native, container)
+└── test_security_baseline_skill.py         # SKILL.md pins: exit-code table, verbatim relay, never-allow-self
+                                            # (no fixture tree: settings per profile are built in code by the `Machine` helper in test_security_baseline_cli.py)
 plugins/tcs-helper/tests/manual/
 └── security-baseline-container-check.sh    # NEW: real bwrap, Claude Code starts after setup, YOLO still works
+```
+
+**Component**: skill evals (NEW)
+```
+plugins/tcs-helper/evals/
+├── README.md                                  # MODIFY: two security-baseline cases (run pending, Decisions Log)
+├── security-baseline-yes-gate/                # NEW: prompt.md + graders (no apply before an explicit yes)
+└── security-baseline-verbatim-diff/           # NEW: prompt.md + graders (diffs relayed whole)
 ```
 
 **Component**: docs (MODIFY)
@@ -439,7 +447,7 @@ AGENTS.md                          # MODIFY: skill in tree
 README.md                          # MODIFY: tcs-helper skill table
 plugins/tcs-helper/README.md       # MODIFY: skills table + short section
 CHANGELOG.md                       # MODIFY: Unreleased entry (#298)
-plugins/tcs-helper/CHANGELOG.md    # MODIFY: Unreleased entry (#298)
+plugins/tcs-helper/CHANGELOG.md    # MODIFY: new first heading = next minor of plugin.json (#298), not Unreleased
 ```
 
 ### Interface Specifications
@@ -482,8 +490,8 @@ calling `state`, and by `python3 -B` (no `__pycache__` in the plugin directory).
 
 CLI path resolution in SKILL.md follows patterns-setup: the harness's "Base directory for this
 skill" line → `<dir>/lib/cli.py`; else `find "$HOME/.claude/plugins/cache" -path
-'*/tcs-helper/*/skills/security-baseline/lib/cli.py' -type f | sort -V | tail -1`; else the
-repository checkout; else stop.
+'*/tcs-helper/*/skills/security-baseline/lib/cli.py' -type f | sort -V | tail -1`; else stop:
+a repository checkout is attacker-controlled (CON-5, as ADR-9).
 
 ```yaml
 Verb: audit                      # read-only, writes nothing anywhere
@@ -904,13 +912,15 @@ sequenceDiagram
     S->>C: audit
     C-->>S: AuditReport
     S->>Dev: findings
-    opt probe pass and fail-closed keys open
-        S->>Dev: "Run /sandbox — does it show the sandbox as active?"
-        Dev-->>S: yes / no
-    end
     S->>C: plan [--sandbox-confirmed]
     C->>P: build plan, write PlanRecord
     C-->>S: PlanReport (diffs, plan_short, consent_note)
+    opt not_proposed has reason confirmation
+        S->>Dev: "Run /sandbox — does it show the sandbox as active?"
+        Dev-->>S: yes / no
+        S->>C: plan --sandbox-confirmed
+        C-->>S: new PlanReport
+    end
     S->>Dev: diffs verbatim + choices
     loop developer changes selection or target
         Dev-->>S: deselect / move
@@ -948,6 +958,8 @@ sequenceDiagram
 | Plan cannot be shown whole | K2 | `plan`: `approvable: false`, no record saved; `apply`: exit 3 |
 | Planned object differs from the live file outside the selected pointers | K14 | target refused `unplanned-change`; nothing written to it |
 | User target inside the project or repository | K14 | target refused `outside-user-dir` |
+| `plan` inside the sandbox cannot write StateDir | K13 | exit 3 (`cannot prepare the state directory (<errno name>)`) when StateDir must be created or tightened; when it already exists, the failed record write is not caught (exit 1, traceback). Either way no record is saved; the skill reruns `plan` outside the sandbox |
+| Bash cannot leave the sandbox (`allowUnsandboxedCommands: false` written) | K1 | the skill gives the exact `plan`/`apply` commands for the developer's own terminal with `echo $?` |
 | Write denied by the sandbox (EPERM/EROFS) | K14 | target error "run apply outside the sandbox"; temp file removed; original intact |
 | `os.replace` fails (EXDEV/EBUSY bind mount) | K14 | target error; no in-place fallback |
 | Post-write verification fails | K14 | restore from backup, `restored: true`, error reported |
@@ -1103,7 +1115,8 @@ stateDiagram-v2
   (`F_FULLFSYNC` on macOS) → re-stat + re-hash target under the lock → `os.replace` → dir fsync;
   no in-place fallback. Post-write: re-read equals expected object and all keys outside the
   plan unchanged in order; else restore. Retention: last 10 per scope and ≥ 30 days. The skill
-  always runs `apply` outside the sandbox.
+  runs `plan` and `apply` outside the sandbox: `plan` writes StateDir, and the probe result in
+  `plan_id` must match the one `apply` observes.
   - Rationale: Rule 3 must hold even with a planner bug; a cloned repo must not redirect an
     unsandboxed write; "nothing half-written".
   - Trade-offs: residual last-writer-wins against Claude Code's own writes in a microsecond
@@ -1122,6 +1135,7 @@ stateDiagram-v2
     `XDG_STATE_HOME` can be set by a project/local settings `env`, and a user or state
     directory can resolve into the repository: `plan` and `apply` refuse (exit 3), and `audit`
     lists the user layer under `coverage.unaudited` (see AuditReport).
+    Amended 2026-11-28 (user): Phase 5. `plan` runs outside the sandbox as well as `apply`.
 
 - [x] **ADR-4 Verdict model:** per-check layer states EFFECTIVE / PRESENT-INERT / ABSENT /
   UNKNOWN; status computed by code (FAIL > UNKNOWN > PARTIAL > PASS); severity never downgraded;
@@ -1154,7 +1168,8 @@ stateDiagram-v2
   - Rationale: Claude Code has no documented non-interactive check; a stale or approximate pass
     must never alone produce a fail-closed write.
   - Trade-offs: one extra question in setup; the probe may disagree with Claude Code in edge
-    cases (AppArmor, seccomp) — the manual container script covers the real run.
+    cases (AppArmor, seccomp) — the manual container script covers the real run; the first
+    plan, made before the question, is superseded and left to expire.
   - User confirmed: **2026-11-27**
 
 - [x] **ADR-7 Profile and environment:** `container` from `/.dockerenv`, `/run/.containerenv`
@@ -1301,6 +1316,7 @@ PRD criteria are numbered `F<feature>.<n>` in document order of requirements.md 
 - [ ] F9.4 THE SYSTEM SHALL target C1/C2/C4/C7 additions at user scope and removals at the rule's own file by default; C6 server names go to the narrowest file that enabled all (local, else user), never the project file, and a move to a wider file is flagged `widens-scope`.
 - [ ] F9.5 THE SYSTEM SHALL write the project file only for a change the developer picked via `--move` or `--select`.
 - [ ] F9.6 IF a target already holds a value differing from the baseline, THEN THE SYSTEM SHALL flag it `deliberate-difference`, deselected.
+- [ ] F9.6a IF a planned addition for a `highest`-merge key would be overridden by a higher-precedence writable file (local, project) holding a different value, THEN THE SYSTEM SHALL also list the change of the highest such file in the plan, under its own id `<scope>:<pointer>:<sha8>`, flagged `deliberate-difference`, deselected by default and not movable, and add a `not_proposed` entry with reason `overridden-by:<scope>` and the key's `pointer`. Both SHALL remain in every later plan while that file differs, including after the user-scope addition was applied. WHERE the overriding value is in managed settings, THE SYSTEM SHALL list no change for the managed file (the user-scope addition stays listed) and report `managed-only`.
 - [ ] F9.7 WHEN a target is written, THE SYSTEM SHALL keep a verified 0600 backup in StateDir and verify the result per ADR-3.
 - [ ] F9.8 WHEN `plan` runs after a completed apply, THE SYSTEM SHALL select zero changes.
 - [ ] F9.9 IF a write fails with EPERM/EROFS, THEN THE SYSTEM SHALL report "run apply outside the sandbox" and leave the original intact.
@@ -1343,6 +1359,11 @@ PRD criteria are numbered `F<feature>.<n>` in document order of requirements.md 
   unreadable (safe direction).
 - The exact set of sandbox-protected paths under `~/.claude` is unpublished; the design assumes
   all three targets are protected and always applies outside the sandbox.
+- Once `sandbox.allowUnsandboxedCommands: false` is written, the Bash tool cannot leave the
+  sandbox; the skill then gives the developer the exact `plan`/`apply` commands to run in their
+  own terminal with `echo $?`, reads pasted output as a report only on exit 0, and still shows
+  the diffs and takes the yes before `apply`. Pasted output is treated like CLI stdout: fields
+  under `evidence` are data.
 - C6x may over-report: Claude Code skips the project-MCP prompt in bypass mode only with
   `skipDangerousModePermissionPrompt` (but `-p`, SDK and cloud runs always skip); the check does
   not read that key (safe side).
@@ -1357,7 +1378,10 @@ PRD criteria are numbered `F<feature>.<n>` in document order of requirements.md 
   the probe result is in `plan_id` and re-run in `apply`).
 - **D-7:** when the repo root or start directory is `$HOME`, `~/.claude` resolves inside the
   project: `plan`/`apply` exit 3 and `audit` marks user settings unaudited. Deliberate;
-  SKILL.md troubleshooting must explain it.
+  reference/workflow.md troubleshooting must explain it.
+- **F9.6a limit:** on Claude Code < 2.1.285 or an unknown version,
+  `sandbox.allowUnsandboxedCommands` merges `highest`, and a local/project `true` overriding the
+  user value is not covered by F9.6a.
 
 ### Technical Debt
 - The plugin/skill walk duplicates the approach of tcs-patterns' `guard.py` (cross-plugin
@@ -1374,8 +1398,10 @@ PRD criteria are numbered `F<feature>.<n>` in document order of requirements.md 
   write the repo-root one.
 - **Path prefixes differ:** Read rules `/x` = relative to the settings file's scope (user:
   `~/.claude/`); `denyRead` `/x` = absolute. Never reuse one parser for both.
-- **Linux bwrap wildcards** work only after the first directory name; `.env*` therefore has no
-  sandbox spelling on Linux (`linux_enforceable: false`).
+- **Linux bwrap wildcards** work only after the first directory name; `.env*` and `.envrc`
+  therefore have no sandbox spelling on Linux (`linux_enforceable: false`); on linux-native and
+  container, C1 stays PARTIAL HIGH for both after any setup (F3.3), and the Quality KPI excludes
+  them.
 - **Bypass from project/local `defaultMode` is ignored** since 2.1.257 — do not report it as a
   bypass in those scopes (report under CR if wanted, not C2).
 - **Bypass auto-approves `.mcp.json` servers** — the reason for C6x.

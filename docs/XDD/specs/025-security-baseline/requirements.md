@@ -447,7 +447,9 @@ that writes.
   servers; a second setup run proposes nothing.
 - **Quality:** After setup, a re-audit shows **zero HIGH findings, counting PARTIAL findings at
   their full severity,** in the audited layers on the host and in the container, apart from
-  profile-accepted exceptions. The "container + bypass + no sandbox + credentials present" and
+  profile-accepted exceptions and the C1 PARTIAL findings for credential patterns the Linux
+  sandbox cannot express (`.env*`, `.envrc`: `linux_enforceable: false`). Those stay HIGH and
+  are reported, never accepted; no settings write can close them. The "container + bypass + no sandbox + credentials present" and
   "container + bypass + project MCP servers" findings are not accepted exceptions. Zero sessions broken by a setup
   write: Claude Code starts in both environments, YOLO mode still works, tcs-git-helpers' rules
   are intact.

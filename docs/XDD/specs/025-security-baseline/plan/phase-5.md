@@ -49,7 +49,7 @@ Delivers the user-facing skill, its documentation, the manual container check, a
   4. Validate: `.venv/bin/pytest -q tests/test_agents_md_tree.py`; `git diff --name-only origin/main... | bash scripts/ci/check-docs-sync.sh --changed-files -`; `bash scripts/ci/check-changelog-version-sync.sh` if it runs standalone
   5. Success: feature documented where the repo expects it `[ref: SDD/Implementation Boundaries]`
 
-- [x] **T5.3 Manual container check** `[activity: testing]` `[model: hard]`
+- [ ] **T5.3 Manual container check** `[activity: testing]` `[model: hard]`
 
   1. Prime: `plugins/tcs-git-helpers/tests/manual/host-sandbox-git-check.sh` precedent `[ref: SDD/Directory Map; lines: 380-435]` `[ref: SDD/Known Technical Issues; lines: 1174-1181]`
   2. Test: the script itself is the test — bash 3.2, exit 0 pass / 1 check failed / 2 prerequisite missing; it copies the current settings to a scratch home, runs `audit`, `plan`, `apply` on the copy, then starts `claude --version` and a `claude -p` smoke prompt with the copied settings (YOLO on and off) and checks startup succeeds; on Linux with bwrap installed it compares the probe with a real sandboxed command; never writes the real home
@@ -63,7 +63,7 @@ Delivers the user-facing skill, its documentation, the manual container check, a
 - [ ] **T5.4 End-to-end validation** `[activity: validate]`
 
   - Run `./scripts/dev/test.sh pytest` (whole suite, failure set compared against a `main` baseline, not counts).
-  - E2E fixture tests per profile in `test_security_baseline_cli.py`: audit → plan → apply → audit shows zero HIGH (PARTIAL counted at full severity) apart from ACCEPTED; a second plan selects nothing; `_digest()` proves audit wrote nothing.
+  - E2E fixture tests per profile in `test_security_baseline_cli.py`: audit → plan → apply → audit shows zero HIGH (PARTIAL counted at full severity) apart from ACCEPTED and, on Linux profiles, the C1 `env`/`envrc` PARTIAL findings (F3.3); a second plan selects nothing; `_digest()` proves audit wrote nothing.
   - Run `audit` read-only in this container and confirm the six 2026-11-27 gaps are reported; the developer decides whether to run `setup` for real.
   - Walk the skill once by hand (`/tcs-helper:security-baseline audit`, then `setup` up to the consent question, answering no) after copying it into the plugin cache and marketplace for testing; confirm nothing is written on "no".
   - Confirm every SDD criterion F1.1–F12.2, R10, E1–E4 has a passing test (traceability table in `plan/README.md`).

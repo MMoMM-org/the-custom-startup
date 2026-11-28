@@ -61,6 +61,7 @@
 | 2026-11-28 | T5.1 skill evals: author, defer the run | User: skill-author requires an eval proven to fail when weakened; a `claude plugin eval` run with Bash uses the real HOME and its weakened arm could write the real ~/.claude settings. Two cases (yes gate, verbatim diff) are authored; the proving-signal run is pending and may only run in a throwaway HOME or VM |
 | 2026-11-28 | T5.1 highest reachable rung | Second consecutive code-quality FAIL at fable (yes-gate grader regex: project-first argv, then multi-line command); escalation impossible above fable, task reported BLOCKED to the user per the model ladder |
 | 2026-11-28 | T5.1 unblocked: one more fix round | User: re-dispatch at fable with the two-item fix list (newline-spanning grader regex, RED test cases), then re-review and commit |
+| 2026-11-28 | Phase 5 drift resolved | User: Linux KPI qualified (C1 `.env*`/`.envrc` stay PARTIAL HIGH on Linux, F3.3, reported never accepted); local/project override of a planned highest-merge key listed in the default plan (F9.6a, planner fix); repo-checkout CLI fallback removed (CON-5, ADR-9); plan/audit unsandboxed, terminal fallback and sandbox-question order written into the SDD; Directory Map and traceability updated; T5.3 open until the macOS host run |
 
 ## Context
 
