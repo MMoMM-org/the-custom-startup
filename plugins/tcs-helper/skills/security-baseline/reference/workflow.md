@@ -19,7 +19,8 @@ yes, then `apply` with the `plan_id` of exactly those diffs.
 
 A `plan` after a completed `apply` selects no change that was written. It still lists what was
 not: a change the developer deselected is proposed again, a removal that was not selected is
-listed again, not selected, and a finding without a change is named in `not_proposed`.
+listed again, not selected, and `not_proposed` names every finding without a change and every
+finding whose change another file overrides.
 
 ## Mapping the developer's choices
 
@@ -50,7 +51,8 @@ the local file is selected, together with the server names that replace it.
 | `version` | `not_proposed` | The installed Claude Code is older than `min_version`, or its version is unknown | The key needs Claude Code `min_version` or newer |
 | `probe` | `not_proposed` | The sandbox probe did not pass, so no sandbox key is proposed | The `probe.reason` of the audit, verbatim |
 | `confirmation` | `not_proposed` | The fail-closed sandbox keys wait for the question of step 4c | Ask the question |
-| `managed-only` | `not_proposed` | The gap is in managed settings, which this tool never writes | An administrator changes it |
+| `managed-only` | `not_proposed` | The gap is in managed settings, or a managed value overrides the key; this tool never writes managed settings | An administrator changes it. A user-scope addition for the key may still be listed: alone it does not close the finding |
+| `overridden-by:local`, `overridden-by:project` | `not_proposed`, with `pointer` | The local or the project settings file holds another value for the key, and it outranks the user settings | See "A file that overrides a setting" |
 | `no-auto-fix` | `not_proposed` | No change is proposed for this finding | The finding's `fix.text` from the audit |
 
 ### From an answer to a flag
@@ -73,8 +75,9 @@ Rules:
   when they were set: the CLI keeps nothing between two calls.
 - One id is never both selected and deselected, and a move is given once per change. The CLI
   rejects either with exit 2.
-- Only an addition can be moved: a removal stays in its own file. A move to a wider file gets
-  the flag `widens-scope`; name it before asking for the yes.
+- Only an addition can be moved: a removal stays in its own file, and so does the change of a
+  file that overrides a setting. A move to a wider file gets the flag `widens-scope`; name it
+  before asking for the yes.
 - Each call returns a new `plan_id` and new diffs. Show all diffs again, not only the changed one.
 
 Example, after "also do 2, leave out 3, put 4 into the local file":
@@ -85,6 +88,27 @@ python3 -I -B "<cli>" plan --project "<project>" --select "<id2>" --deselect "<i
 
 If exit 2 names an unknown change id, the files changed between two plans: plan again without
 that id and show the new checklist.
+
+### A file that overrides a setting
+
+Some keys are decided by the highest settings file that sets them: local, then project, then
+user. A `not_proposed` entry with the reason `overridden-by:local` or `overridden-by:project`
+has a `pointer`, and means: the local or the project settings file holds a different value for
+the key at that `pointer`, and that file outranks the user settings. The finding's user-scope
+change is still in the plan, but it alone does not close the finding.
+
+The plan also lists that file's own change: in the target whose `scope` is the scope named in
+the reason, with the same `pointer`. Its `id` starts with `<scope>:`, its `flags` contain
+`deliberate-difference`, and `selected` is false. Example: the entry with reason
+`overridden-by:local` and pointer `/sandbox/enabled` belongs to the change
+`local:/sandbox/enabled:b5bea41b`.
+
+- Name the file and say that it holds another value, which someone may have set on purpose.
+- Offer `--select "<change_id>"` with the id of that change. Its file is written only then;
+  without that choice that file is not written for it.
+- Do not suggest `--move` for this case: the change stays in the file that holds the value.
+- The entry and the change stay in every later plan while the file differs, also in a plan
+  that selects nothing. Say that this is what is still open, not a failed `apply`.
 
 ### A plan that cannot be approved
 
