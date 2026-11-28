@@ -13,10 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`/security-baseline` audits and sets up Claude Code security settings (#298).** New tcs-helper
   skill. It reads the settings layers on this machine and reports HIGH, MED and LOW findings with
-  a coverage block. Profiles: macos-host, linux-native, container. `setup` shows diffs and writes only after an
-  explicit yes, through a content-bound single-use plan that expires after 15 minutes. It never
-  touches managed settings and never proposes an allow rule for itself. The tool binds approval to
-  the shown content but cannot prove a human typed the yes.
+  a coverage block. Profiles: macos-host, linux-native, container. `setup` shows diffs and writes
+  only after an explicit yes, through a content-bound single-use plan that expires after 15
+  minutes. It never touches managed settings and never proposes an allow rule for itself. The tool
+  binds approval to the shown content but cannot prove a human typed the yes.
 
 - **The observability report can count denials from session transcripts (#300).** Claude Code
   records no event when a hook, a rule or a permission prompt blocks a tool call, so the report
