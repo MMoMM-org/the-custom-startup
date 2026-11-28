@@ -812,14 +812,15 @@ def _selection_message(error) -> str:
 # =============================================================================
 
 
-def _apply(args, world: World) -> dict:
+def _apply_verb(args, world: World) -> dict:
+    import environment
     import state
 
     if not _PLAN_ID_RE.fullmatch(args.plan):
         raise _Usage(PLAN_ID_USAGE)  # the text given is never echoed
     where = _locate(args, world)
     # Before the state directory is touched; the lock needs POSIX `flock`.
-    if _setup_platform(where.platform) not in SETUP_PLATFORMS:
+    if environment.platform_name(where.platform) not in SETUP_PLATFORMS:
         raise _Refused(SETUP_UNSUPPORTED)
     try:
         root = state.state_dir(
@@ -831,13 +832,6 @@ def _apply(args, world: World) -> dict:
             return _apply_locked(args.plan, where, world, root)
     except state.StateError as e:
         raise _Refused(str(e)) from None
-
-
-def _setup_platform(platform) -> str:
-    """`sys.platform` as `environment` names it, for the test made before
-    anything is read."""
-    name = platform.lower() if isinstance(platform, str) else ""
-    return "linux" if name.startswith("linux") else name
 
 
 def _apply_locked(plan_id, where: _Located, world: World, root) -> dict:
@@ -884,6 +878,7 @@ def _apply_locked(plan_id, where: _Located, world: World, root) -> dict:
             target, target.expected, target.format,
             targets=allowed, backup_dir=str(state.backups_dir(root)), managed_roots=managed_roots,
         )
+        # The write order must not rely on the order the planner happens to return.
         for target in sorted(plan.targets, key=lambda target: TARGET_SCOPES.index(target.scope))
         if target.writes
     ]
@@ -957,7 +952,7 @@ def main(argv=None, world: Optional[World] = None) -> int:
     if str(LIB_DIR) not in sys.path:
         sys.path.insert(0, str(LIB_DIR))
 
-    verb = {"audit": _audit, "plan": _plan, "apply": _apply}[args.verb]
+    verb = {"audit": _audit, "plan": _plan, "apply": _apply_verb}[args.verb]
     try:
         doc = verb(args, World() if world is None else world)
     except _Usage as e:

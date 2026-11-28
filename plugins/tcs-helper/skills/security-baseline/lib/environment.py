@@ -153,7 +153,7 @@ def detect(
     if explicit_profile is not None and explicit_profile not in PROFILES:
         raise ValueError("unknown profile; expected one of: " + ", ".join(PROFILES))
     runner = runner or run_subprocess
-    name = _platform_name(platform)
+    name = platform_name(platform)
 
     if explicit_profile is not None:
         profile, source, evidence = explicit_profile, "explicit", ("explicit:--profile",)
@@ -183,7 +183,7 @@ def detect(
 # --- profile ----------------------------------------------------------------
 
 
-def _platform_name(platform: str) -> str:
+def platform_name(platform: str) -> str:
     lowered = platform.lower() if isinstance(platform, str) else ""
     if lowered == "darwin":
         return "darwin"

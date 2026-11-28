@@ -18,6 +18,7 @@ hand from the SDD, not read from the code under test.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime
 import errno
 import hashlib
@@ -2652,3 +2653,140 @@ def test_audit_writes_nothing_and_uses_no_approval_when_a_state_directory_exists
     assert [_digest(root) for root in watched] == before
     assert _record(machine, doc["plan_id"])["consumed"] is False
     assert not _user_file(machine).exists()
+
+
+# --- the lock, the filter and the writer's arguments (T4.4 review) ----------------
+
+
+def _lock_is_held_by_another_open_file(root) -> bool:
+    import fcntl
+
+    fd = os.open(root / "lock", os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def test_the_apply_lock_is_held_from_the_approval_check_to_the_last_write(
+        lib, machine, monkeypatch, capfd):
+    held = []
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        root = _state_root(machine)
+        consume, write = setup.state.consume, setup.writer.write_target
+
+        def consuming(*args, **kwargs):
+            held.append(("consume", _lock_is_held_by_another_open_file(root)))
+            return consume(*args, **kwargs)
+
+        def writing(*args, **kwargs):
+            held.append(("write", _lock_is_held_by_another_open_file(root)))
+            return write(*args, **kwargs)
+
+        monkeypatch.setattr(setup.state, "consume", consuming)
+        monkeypatch.setattr(setup.writer, "write_target", writing)
+        code, _report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 0
+    assert held == [("consume", True), ("write", True)]
+    assert not _lock_is_held_by_another_open_file(root)  # and let go afterwards
+
+
+def test_a_file_the_plan_does_not_change_is_neither_written_nor_backed_up(machine):
+    machine.user({"model": "opus"})
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}})
+    doc = _plan(machine)
+    assert _plan_target(doc, "local")["changes"], "the fixture proposes a removal"
+    assert not [c for c in _plan_target(doc, "local")["changes"] if c["selected"]]
+    local_before = _local_file(machine).read_bytes()
+
+    report = _apply(machine, doc["plan_id"])
+
+    assert [result["scope"] for result in report["results"]] == ["user"]
+    assert _local_file(machine).read_bytes() == local_before
+    kept = list((_state_root(machine) / "backups").iterdir())
+    assert len(kept) == 1
+    assert kept[0].read_bytes() == b'{\n  "model": "opus"\n}\n'
+
+
+def test_a_file_is_written_in_the_layout_the_plan_showed(machine):
+    machine.user({"model": "opus"})
+    _user_file(machine).write_bytes(b'{\r\n    "model": "opus"\r\n}')  # CRLF, 4 spaces, no final newline
+    doc = _plan(machine)
+    shown = _plan_target(doc, "user")["post_sha256"]
+
+    report = _apply(machine, doc["plan_id"])
+
+    written = _user_file(machine).read_bytes()
+    assert report["results"][0]["verified"] is True
+    assert hashlib.sha256(written).hexdigest() == shown
+    assert b"\r\n    " in written and b"\r\n" in written and not written.endswith(b"\n")
+    assert b"\n  " not in written.replace(b"\r\n    ", b"")
+
+
+def test_a_target_that_resolves_into_the_managed_directory_is_refused(
+        lib, machine, monkeypatch, capfd):
+    managed_file = machine.managed / "settings.json"
+    _write_json(managed_file, {"model": "managed"})
+    managed_before = managed_file.read_bytes()
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        write = setup.writer.write_target
+
+        def swapping(target, *args, **kwargs):
+            if target.scope == "user":  # after the plan was recomputed, before the write
+                _user_file(machine).parent.mkdir(parents=True, exist_ok=True)
+                _user_file(machine).symlink_to(managed_file)
+            return write(target, *args, **kwargs)
+
+        monkeypatch.setattr(setup.writer, "write_target", swapping)
+        code, report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 0
+    result = report["results"][0]
+    assert (result["written"], result["refused"], result["error"]) == (False, True, "managed")
+    assert managed_file.read_bytes() == managed_before
+
+
+def test_apply_compares_the_whole_plan_id(lib, machine, monkeypatch, capfd):
+    with _setup_modules() as setup:
+        _code, doc, _err = _main(lib, machine, capfd, "plan")
+        identity = doc["plan_id"]
+        other = identity[:8] + ("0" if identity[8] != "0" else "1") + identity[9:]
+        monkeypatch.setattr(setup.planner, "plan_id", lambda *args, **kwargs: other)
+        before = _settings_digest(machine)
+
+        code, report, err = _main(lib, machine, capfd, "apply", "--plan", identity)
+
+    assert code == 3 and report is None
+    assert "changed since" in err
+    assert _settings_digest(machine) == before
+
+
+def test_the_write_order_does_not_depend_on_the_order_the_planner_returns(
+        lib, machine, monkeypatch, capfd):
+    machine.local({"permissions": {"allow": ["Bash(wget:*)"]}})
+    order = []
+    with _setup_modules() as setup:
+        doc = _three_file_plan(lambda *arguments: _main(lib, machine, capfd, "plan", *arguments)[1])
+        compute, write = setup.planner.compute_plan, setup.writer.write_target
+
+        def reversed_plan(*args, **kwargs):
+            plan = compute(*args, **kwargs)
+            return dataclasses.replace(plan, targets=tuple(reversed(plan.targets)))
+
+        def recording(target, *args, **kwargs):
+            order.append(target.scope)
+            return write(target, *args, **kwargs)
+
+        monkeypatch.setattr(setup.planner, "compute_plan", reversed_plan)
+        monkeypatch.setattr(setup.writer, "write_target", recording)
+        code, report, _err = _main(lib, machine, capfd, "apply", "--plan", doc["plan_id"])
+
+    assert code == 0
+    assert order == ["user", "project", "local"]
+    assert [result["scope"] for result in report["results"]] == order
