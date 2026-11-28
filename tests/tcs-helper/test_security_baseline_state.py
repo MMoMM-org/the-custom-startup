@@ -983,3 +983,74 @@ def test_a_failed_replace_removes_the_temp_file_and_keeps_the_record(
     assert path.read_bytes() == before
     assert _tree(state.plans_dir(root)) == [PLAN_A + ".json"]
     assert state.load_plan(root, PLAN_A, T0).status == "ok"
+
+
+# =============================================================================
+# Messages carry no directory name (SEC-006)
+# =============================================================================
+
+HOSTILE_NAME = "re\npo \x1b[31mINJECTED"
+
+
+def _hostile_root(tmp_path):
+    return tmp_path / HOSTILE_NAME / "tcs-helper" / "security-baseline"
+
+
+def _refuse_inside_repository(state, tmp_path, record):
+    repo = tmp_path / HOSTILE_NAME
+    repo.mkdir()
+    state.state_dir({}, repo, forbidden=[repo])
+
+
+def _refuse_relative_home(state, tmp_path, record):
+    state.state_dir({}, HOSTILE_NAME)
+
+
+def _refuse_symlinked_state_directory(state, tmp_path, record):
+    root = _hostile_root(tmp_path)
+    root.parent.mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    root.symlink_to(tmp_path / "elsewhere")
+    state.ensure(root)
+
+
+def _refuse_foreign_record(state, tmp_path, record):
+    root = _hostile_root(tmp_path)
+    state.ensure(root)
+    (state.plans_dir(root) / (PLAN_A + ".json")).symlink_to(tmp_path / "victim.json")
+    state.save_plan(root, record())
+
+
+def _refuse_symlinked_lock(state, tmp_path, record):
+    root = _hostile_root(tmp_path)
+    state.ensure(root)
+    state.lock_path(root).symlink_to(tmp_path / "victim")
+    with state.lock(root):
+        pass
+
+
+def _refuse_directory_as_lock(state, tmp_path, record):
+    root = _hostile_root(tmp_path)
+    state.ensure(root)
+    state.lock_path(root).mkdir()
+    with state.lock(root):
+        pass
+
+
+@pytest.mark.parametrize("refuse", [
+    _refuse_inside_repository,
+    _refuse_relative_home,
+    _refuse_symlinked_state_directory,
+    _refuse_foreign_record,
+    _refuse_symlinked_lock,
+    _refuse_directory_as_lock,
+])
+def test_a_refusal_never_words_a_directory_name(state, tmp_path, record, refuse):
+    with pytest.raises(state.StateError) as refused:
+        refuse(state, tmp_path, record)
+
+    message = str(refused.value)
+    assert message
+    assert "\n" not in message and "\x1b" not in message
+    assert "INJECTED" not in message
+    assert str(tmp_path) not in message

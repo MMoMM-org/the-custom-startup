@@ -1671,6 +1671,21 @@ def test_plan_is_refused_when_its_state_would_live_in_the_repository(machine):
     assert _digest(machine.repo) == before
 
 
+def test_a_refused_state_directory_never_words_a_directory_name(machine):
+    """SEC-006: a directory name the repository chose stays off stderr."""
+    hostile = machine.repo / "sub\nINJECTED \x1b[31mred"
+    hostile.mkdir()
+    machine.spec["environ"]["XDG_STATE_HOME"] = str(hostile / "state")
+
+    for result in (_plan_run(machine, project=hostile),
+                   machine.run("apply", "--plan", "0" * 64, "--project", str(hostile))):
+        assert result.returncode == 3
+        assert result.stdout == b""
+        assert result.stderr.count(b"\n") == 1 and result.stderr.endswith(b"\n")
+        assert b"\x1b" not in result.stderr and b"INJECTED" not in result.stderr
+        assert str(machine.tmp).encode() not in result.stderr
+
+
 # --- untrusted content ----------------------------------------------------------
 
 

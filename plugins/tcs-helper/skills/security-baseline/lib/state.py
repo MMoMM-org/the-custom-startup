@@ -56,7 +56,9 @@ _UTC = datetime.timezone.utc
 
 class StateError(Exception):
     """Setup cannot use its state directory: the CLI exits 3 and writes
-    nothing. `reason` is one of a fixed vocabulary."""
+    nothing. `reason` is one of a fixed vocabulary, and the message is a
+    fixed text or an errno name: it goes to stderr, so no path and no
+    directory name (a repository chooses its own) ever enters one."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -111,7 +113,7 @@ def state_dir(environ: Mapping[str, str], home, forbidden: Iterable = ()) -> Pat
     """
     home = Path(home)
     if not home.is_absolute():
-        raise StateError("home-not-absolute", f"home directory is not an absolute path: {home}")
+        raise StateError("home-not-absolute", "the home directory is not an absolute path")
     base = home / ".local" / "state"
     configured = environ.get("XDG_STATE_HOME") or ""
     if configured and Path(configured).is_absolute():
@@ -123,7 +125,7 @@ def state_dir(environ: Mapping[str, str], home, forbidden: Iterable = ()) -> Pat
         if resolved == inside or inside in resolved.parents or _is_same_file_inside(resolved, inside):
             raise StateError(
                 "inside-repository",
-                f"state directory {root} would be inside the audited repository {directory}; "
+                "the state directory would be inside the audited repository; "
                 "set XDG_STATE_HOME to an absolute path outside it",
             )
     return root
@@ -191,12 +193,20 @@ def _check_dir(directory: Path) -> bool:
     except OSError as exc:
         raise _unsafe("state-dir-unsafe", "cannot inspect the state directory", exc) from None
     if not stat.S_ISDIR(info.st_mode):
-        raise StateError("state-dir-unsafe", f"{directory} is not a directory (a symlink is refused)")
+        raise StateError(
+            "state-dir-unsafe", f"the {_role(directory)} is not a directory (a symlink is refused)",
+        )
     if info.st_uid != os.geteuid():
-        raise StateError("state-dir-unsafe", f"{directory} is owned by another user")
+        raise StateError("state-dir-unsafe", f"the {_role(directory)} is owned by another user")
     if stat.S_IMODE(info.st_mode) != _DIR_MODE:
         os.chmod(directory, _DIR_MODE)
     return True
+
+
+def _role(directory: Path) -> str:
+    """Which of the three directories this is, in fixed words."""
+    name = directory.name
+    return f"state {name} directory" if name in ("plans", "backups") else "state directory"
 
 
 def _existing_plans_dir(root) -> Optional[Path]:
@@ -460,8 +470,10 @@ def _is_string_list(value) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def _record_unsafe(path: Path) -> StateError:
-    return StateError("record-unsafe", f"{path} exists and is not a plan record of this user")
+def _record_unsafe(_path: Path) -> StateError:
+    return StateError(
+        "record-unsafe", "a file with this plan's name exists and is not a plan record of this user",
+    )
 
 
 def _remove_own_regular_file(path: Path) -> None:
@@ -529,12 +541,12 @@ def lock(root) -> Iterator[None]:
         fd = os.open(path, flags, _FILE_MODE)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.EMLINK):
-            raise StateError("lock-unsafe", f"{path} is a symlink") from None
+            raise StateError("lock-unsafe", "the state lock is a symlink") from None
         raise _unsafe("lock-unsafe", "cannot open the state lock", exc) from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
-            raise StateError("lock-unsafe", f"{path} is not a lock file of this user")
+            raise StateError("lock-unsafe", "the state lock is not a lock file of this user")
         os.fchmod(fd, _FILE_MODE)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
