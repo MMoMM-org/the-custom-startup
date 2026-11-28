@@ -637,9 +637,12 @@ def test_enable_all_is_replaced_by_exactly_the_approved_names(world):
     assert [change.value for change in added] == ["one", "two"]
     assert all(change.kind == "add" and change.selected for change in added)
     assert _scope_of(plan, removal) == "local"
-    assert {_scope_of(plan, change) for change in added} == {"user"}
-    assert _target(plan, "local").expected == {"disabledMcpjsonServers": ["rejected"]}
-    assert _target(plan, "user").expected["enabledMcpjsonServers"] == ["one", "two"]
+    assert {_scope_of(plan, change) for change in added} == {"local"}
+    assert all(change.id.startswith("local:") and change.flags == () for change in added)
+    assert _target(plan, "local").expected == {
+        "disabledMcpjsonServers": ["rejected"], "enabledMcpjsonServers": ["one", "two"],
+    }
+    assert _target(plan, "user") is None  # SEC-002: no repository-chosen name reaches user scope
 
 
 def test_enable_all_in_the_project_file_is_listed_but_not_selected(world):
@@ -653,7 +656,7 @@ def test_enable_all_in_the_project_file_is_listed_but_not_selected(world):
     assert not _target(plan, "project").writes
 
 
-def test_server_names_originate_at_user_scope_whatever_file_sets_enable_all(world):
+def test_server_names_go_to_the_local_file_when_project_and_local_enable_all(world):
     world.closed()
     world.project({"enableAllProjectMcpServers": True})
     world.local({"enableAllProjectMcpServers": True})
@@ -663,9 +666,76 @@ def test_server_names_originate_at_user_scope_whatever_file_sets_enable_all(worl
 
     added = _by_pointer(plan, "/enabledMcpjsonServers")
     assert [change.value for change in added] == ["one"]
-    assert {_scope_of(plan, change) for change in added} == {"user"}
+    assert {_scope_of(plan, change) for change in added} == {"local"}
     assert added[0].selected is True  # the local removal is selected
     assert not _target(plan, "project").writes
+    assert _target(plan, "user") is None
+
+
+def test_server_names_go_to_the_user_file_only_when_the_user_file_enables_all(world):
+    data = world.closed()
+    world.user(dict(data, enableAllProjectMcpServers=True))
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+
+    plan = world.plan()
+
+    added = _one(plan, "/enabledMcpjsonServers")
+    removal = _one(plan, "/enableAllProjectMcpServers")
+    assert (_scope_of(plan, added), added.selected, added.flags) == ("user", True, ())
+    assert (_scope_of(plan, removal), removal.selected) == ("user", True)
+    assert [target.scope for target in plan.targets] == ["user"]
+
+
+def test_server_names_take_the_narrowest_file_that_enables_all(world):
+    data = world.closed()
+    world.user(dict(data, enableAllProjectMcpServers=True))
+    world.local({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+
+    plan = world.plan()
+
+    added = _one(plan, "/enabledMcpjsonServers")
+    assert (_scope_of(plan, added), added.selected) == ("local", True)
+    assert "enabledMcpjsonServers" not in _target(plan, "user").expected
+
+
+def test_a_server_name_moved_to_a_wider_file_is_flagged(world):
+    """SEC-002: a repository-chosen name leaves its scope only when the
+    developer moves it, and the change then says so."""
+    world.closed()
+    world.local({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}}})
+    added = _one(world.plan(), "/enabledMcpjsonServers")
+
+    to_user = world.plan(moves={added.id: "user"})
+    to_project = world.plan(moves={added.id: "project"})
+
+    in_user = _one(to_user, "/enabledMcpjsonServers")
+    assert in_user.id == added.id and _scope_of(to_user, in_user) == "user"
+    assert set(in_user.flags) == {"moved", "widens-scope"}
+    assert _target(to_user, "user").expected["enabledMcpjsonServers"] == ["one"]
+    in_project = _one(to_project, "/enabledMcpjsonServers")
+    assert set(in_project.flags) == {"moved", "widens-scope"}
+
+
+def test_a_change_moved_to_a_narrower_file_does_not_widen(world):
+    first = world.plan()
+    bypass = _one(first, "/permissions/disableBypassPermissionsMode")
+
+    moved = _one(world.plan(moves={bypass.id: "local"}), "/permissions/disableBypassPermissionsMode")
+
+    assert moved.flags == ("moved",)
+
+
+def test_a_server_a_settings_file_already_names_is_not_named_again(world):
+    data = world.closed()
+    world.user(dict(data, enabledMcpjsonServers=["one"]))
+    world.local({"enableAllProjectMcpServers": True})
+    world.mcp_json({"mcpServers": {"one": {"command": "x"}, "two": {"command": "y"}}})
+
+    plan = world.plan()
+
+    assert [change.value for change in _by_pointer(plan, "/enabledMcpjsonServers")] == ["two"]
 
 
 def test_names_stay_deselected_while_only_the_project_file_enables_all(world):
@@ -679,6 +749,7 @@ def test_names_stay_deselected_while_only_the_project_file_enables_all(world):
     picked = world.plan(select=[added.id])
 
     assert _scope_of(plan, added) == "user" and added.selected is False
+    assert added.id.startswith("user:") and added.flags == ()
     assert not _target(picked, "project").writes
     assert _target(picked, "user").expected["enabledMcpjsonServers"] == ["one"]
 
@@ -1254,7 +1325,7 @@ def test_an_added_line_is_escaped_although_it_is_not_cut(world):
     world.local({"enableAllProjectMcpServers": True})
     world.mcp_json({"mcpServers": {name: {"command": "x"}}})
 
-    diff = _target(world.plan(), "user").diff
+    diff = _target(world.plan(), "local").diff
 
     added = [line for line in diff.splitlines() if line.startswith("+") and "n" * 120 in line]
     assert len(added) == 1

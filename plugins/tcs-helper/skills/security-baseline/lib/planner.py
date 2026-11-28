@@ -19,14 +19,20 @@ What is proposed (check catalogue, "setup proposes"):
   the Claude Code version is known to support it.
 - C3, C10: removal of the whole rule, in the file it is in, not selected.
 - C6: `enableAllProjectMcpServers` removed where it is true, and the servers
-  it approves today named in `enabledMcpjsonServers`. No allowlist.
+  it approves today named in `enabledMcpjsonServers` of the narrowest file
+  that enabled them all (local, else user; never the project file, and the
+  user file by default only when the user file enabled all, or deselected
+  when the project file alone did). The names come from the repository's
+  `.mcp.json`, so they never reach a wider file by default. No allowlist.
 - Everything else, managed settings, and any allow rule: nothing.
 
 Selection: an addition is selected by default, a removal is not, and neither
 is a change that would overwrite a value the file already holds
 (`deliberate-difference`) nor any change whose own file is the project file.
 `selection` (`{"select": [...], "deselect": [...]}`) overrides the default
-per change id; `moves` (`{id: scope}`) puts an addition into another file.
+per change id; `moves` (`{id: scope}`) puts an addition into another file. An
+addition moved to a wider file than its own (local, then project, then user)
+carries the flag `widens-scope`.
 
 A change id is `<scope>:<pointer>:<sha8 of the value>`, with the scope the
 change has by default. It stays the same when the change is moved, so the id
@@ -68,6 +74,7 @@ REASON_NO_AUTO_FIX = "no-auto-fix"
 
 FLAG_DIFFERENCE = "deliberate-difference"
 FLAG_MOVED = "moved"
+FLAG_WIDENS = "widens-scope"
 FLAG_CONFIRMED = "requires-sandbox-confirmed"
 
 CONSENT_NOTE = (
@@ -105,6 +112,7 @@ _FAIL_CLOSED_GAPS = (
     ("unsandboxed-commands-allowed", ALLOW_UNSANDBOXED, False),
 )
 _CONTEXT_LINES = 3
+_WIDTH = {"local": 0, "project": 1, "user": 2}  # how far a setting of the file reaches
 _ABSENT = object()
 
 
@@ -568,6 +576,8 @@ def _change(proposal, scope, data):
             flags.append(FLAG_DIFFERENCE)
     if scope != proposal.origin:
         flags.append(FLAG_MOVED)
+        if _WIDTH[scope] > _WIDTH[proposal.origin]:
+            flags.append(FLAG_WIDENS)
     default = proposal.selected and FLAG_DIFFERENCE not in flags
     return Change(
         id=proposal.id,
@@ -732,8 +742,8 @@ def _removal(item, snapshot, rule):
 
 def _mcp(item, snapshot, _confirmed, effective_of):
     """C6: `enableAllProjectMcpServers` out of every file that sets it, and
-    the servers it approves today named instead, as user-scope additions. The missing allowlist gets
-    nothing."""
+    the servers it approves today named instead, in the narrowest file that
+    enabled them all. The missing allowlist gets nothing."""
     if item.evidence.get("key") != checks_mcp.ENABLE_ALL or item.status != "FAIL":
         return (), ()
     if item.scope in _MANAGED_SCOPES:
@@ -748,21 +758,37 @@ def _mcp(item, snapshot, _confirmed, effective_of):
     ]
     if not holders:
         return (), ()
-    # The names are additions, so they start at user scope like every other
-    # addition (movable by --move); only the removals stay in their own file.
-    # While only the project file enables all, that removal is deselected and
-    # the names would change nothing, so they start deselected too.
+    # The names are the repository's own (`.mcp.json`): by default they stay
+    # in the scope that already approved them and never reach a wider one
+    # (the developer may move them, flagged `widens-scope`). Nothing is added
+    # to the project file, so while only the project file enables all they
+    # start at user scope, deselected: that removal is deselected too, and
+    # the names would change nothing.
+    names_scope = "local" if "local" in holders else "user"
     names_selected = any(scope != "project" for scope in holders)
     proposals = [
         _Proposal(scope, ENABLE_ALL, True, True, item, selected=scope != "project", movable=False)
         for scope in holders
     ]
+    named = _named_servers(snapshot)
     proposals += [
-        _Proposal("user", ENABLED_SERVERS, name, False, item, selected=names_selected)
+        _Proposal(names_scope, ENABLED_SERVERS, name, False, item, selected=names_selected)
         for name in checks_mcp.approved_project_servers(snapshot.sources, effective_of)
-        if isinstance(name, str)
+        if isinstance(name, str) and name not in named
     ]
     return tuple(proposals), ()
+
+
+def _named_servers(snapshot):
+    """The servers a target file names in `enabledMcpjsonServers` already:
+    they stay approved without `enableAllProjectMcpServers`."""
+    named = set()
+    for scope in SCOPES:
+        file = snapshot.targets[scope]
+        held = _lookup(file.data, ENABLED_SERVERS) if file.status == "ok" else _ABSENT
+        if isinstance(held, list):
+            named.update(name for name in held if isinstance(name, str))
+    return named
 
 
 _HANDLERS = {
