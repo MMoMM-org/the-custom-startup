@@ -15,7 +15,10 @@
 # audit's sandbox probe with a real bwrap run. HOME, CLAUDE_CONFIG_DIR and
 # XDG_STATE_HOME point into the scratch dir for every call; the scratch dir is
 # removed on exit. On Linux the Claude credentials file is copied in at mode
-# 0600 (nothing else secret); on macOS nothing is copied (keychain). The real
+# 0600 (nothing else secret). On macOS the login lives in the keychain, which
+# Claude Code cannot find under the scratch HOME/CLAUDE_CONFIG_DIR: export
+# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY
+# first, or the `claude -p` checks report a missing prerequisite. The real
 # user settings are hashed before and after: a change is a failure.
 #
 # Exit: 0 all passed, 1 a check failed, 2 a prerequisite is missing.
@@ -232,7 +235,7 @@ fi
 HAVE_AUTH=0
 if [ "$RUN_CLAUDE" -eq 1 ]; then
   if [ "$OS" = "Darwin" ]; then
-    HAVE_AUTH=1 # keychain; nothing to copy
+    : # the keychain login is not visible under the scratch HOME; env token only
   else
     if [ -f "$REAL_CFG/.credentials.json" ]; then
       cred_src="$REAL_CFG/.credentials.json"
@@ -245,8 +248,9 @@ if [ "$RUN_CLAUDE" -eq 1 ]; then
       (umask 077 && cp "$cred_src" "$S_CFG/.credentials.json") && chmod 600 "$S_CFG/.credentials.json" \
         && HAVE_AUTH=1
     fi
-    [ -n "${ANTHROPIC_API_KEY:-}" ] && HAVE_AUTH=1
   fi
+  [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && HAVE_AUTH=1
+  [ -n "${ANTHROPIC_API_KEY:-}" ] && HAVE_AUTH=1
 fi
 
 # From here on every CLI, git and claude call sees only scratch locations.
@@ -348,7 +352,7 @@ _smoke() { # label, extra claude args...
   rc=$?
   if printf '%s' "$out" | grep -Eiq 'log ?in|api key|auth'; then
     hint="
-hint: the output mentions authentication; on macOS the keychain entry may not be found under the scratch HOME/CLAUDE_CONFIG_DIR"
+hint: the output mentions authentication; check CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"
   fi
   [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'OK'
   _check "claude -p starts and answers ($label)" $? "rc=$rc
@@ -358,8 +362,8 @@ if [ "$RUN_CLAUDE" -eq 0 ]; then
   _skip "claude -p (YOLO on)" "--no-claude"
   _skip "claude -p (YOLO off)" "--no-claude"
 elif [ "$HAVE_AUTH" -eq 0 ]; then
-  _missing "claude -p (YOLO on)" "no credentials file and no ANTHROPIC_API_KEY"
-  _missing "claude -p (YOLO off)" "no credentials file and no ANTHROPIC_API_KEY"
+  _missing "claude -p (YOLO on)" "no credentials file, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (macOS: export one; the keychain is not visible)"
+  _missing "claude -p (YOLO off)" "no credentials file, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (macOS: export one; the keychain is not visible)"
 else
   _smoke "YOLO on" --dangerously-skip-permissions
   _smoke "YOLO off"
