@@ -37,8 +37,8 @@ PLUGIN_JSON = REPO_ROOT / "plugins" / "tcs-helper" / ".claude-plugin" / "plugin.
 
 BARE_MODULES = (
     "cli", "checks", "checks_allows", "checks_bypass", "checks_credentials", "checks_mcp",
-    "effective", "environment", "inventory", "jsonio", "layers", "probe", "refdata",
-    "render", "verdict",
+    "effective", "environment", "inventory", "jsonio", "layers", "plan_report", "probe",
+    "refdata", "render", "verdict",
 )
 
 REPORT_KEYS = {
@@ -1364,7 +1364,7 @@ CHANGE_KEYS = {
     "id", "kind", "pointer", "check", "from_finding", "default_selected", "selected",
     "flags", "value_shortened", "evidence",
 }
-SETUP_MODULES = ("planner", "state", "writer")
+SETUP_MODULES = ("plan_report", "planner", "state", "writer")
 MIDDLE_DOT = "·"
 
 
@@ -1892,18 +1892,18 @@ def test_a_hostile_selected_value_is_whole_but_escaped(machine):
 def test_a_value_the_report_does_not_show_whole_is_marked(lib, value, selected, shortened):
     change = types.SimpleNamespace(value=value, selected=selected)
 
-    shown = lib.cli._shown_value(change, lib.render)
+    shown = lib.plan_report.shown_value(change)
 
     assert shown["value_shortened"] is shortened
     if not shortened:
         assert shown["evidence"]["value"] == value
 
 
-# --- the cut itself (`_capped_plan`) ---------------------------------------------
+# --- the cut itself (`plan_report.capped_plan`) ---------------------------------------------
 
 
 def _report(lib, diff_lines, changes, not_proposed=()):
-    """A PlanReport with one target, the way `_plan_report` hands it to the cap."""
+    """A PlanReport with one target, the way `plan_report.build` hands it to the cap."""
     return {
         "schema_version": 1,
         "plan_id": "a" * 64,
@@ -1949,7 +1949,7 @@ def test_the_cap_cuts_unchanged_lines_and_keeps_every_added_and_removed_line(lib
     doc = _report(lib, [header, *body], [_report_change(1, True)])
     limit = _size(doc) - 5000
 
-    out = lib.cli._capped_plan(doc, limit, lib.render)
+    out = lib.plan_report.capped_plan(doc, limit)
 
     assert _size(out) <= limit
     assert out["approvable"] is True and out["plan_id"] == "a" * 64
@@ -1979,7 +1979,7 @@ def test_the_cap_drops_what_is_not_selected_before_it_gives_up(lib):
     )
     limit = _size(_report(lib, ["user header", "+a"], selected)) + 400
 
-    out = lib.cli._capped_plan(doc, limit, lib.render)
+    out = lib.plan_report.capped_plan(doc, limit)
 
     assert _size(out) <= limit and out["approvable"] is True
     shown = out["targets"][0]["changes"]
@@ -2000,7 +2000,7 @@ def test_the_cap_never_cuts_what_is_selected_and_marks_the_plan_instead(lib, too
     limit = 4000
     assert _size(doc) > limit
 
-    out = lib.cli._capped_plan(doc, limit, lib.render)
+    out = lib.plan_report.capped_plan(doc, limit)
 
     assert _size(out) <= limit
     assert out["approvable"] is False and out["message"] == NOT_APPROVABLE
