@@ -2,7 +2,9 @@
 
 ## Always
 
-- Use Plan Mode before tasks touching more than 2 files
+- Before a task touching more than 2 files, plan first: a new feature or behaviour change goes
+  through `/tcs-workflow:xdd`, anything else gets a short plan in chat (goal + affected files).
+  Never call `EnterPlanMode` yourself — the user switches Plan Mode on when they want it.
 - Commit after every completed task
 - English for all code and technical documentation
 - Update memory files as you go — not at end of session

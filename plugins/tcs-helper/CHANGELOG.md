@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.6.1] - 2026-11-29
+
+### Fixed
+
+- **The global CLAUDE.md template no longer sends Claude into plan mode on its own (#281).** Its
+  rule "Use Plan Mode before tasks touching more than 2 files" made Claude call `EnterPlanMode`
+  itself. The rule now asks for a plan first, via `/tcs-workflow:xdd` for a feature or a short
+  plan in chat otherwise, and leaves Plan Mode to the user. If you copied the template into
+  `~/.claude/CLAUDE.md`, replace that line there too.
+
 ## [4.6.0] - 2026-11-28
 
 ### Added

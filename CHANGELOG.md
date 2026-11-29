@@ -45,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The global CLAUDE.md template no longer sends Claude into plan mode on its own (#281).** The
+  tcs-helper template's "Use Plan Mode before tasks touching more than 2 files" made Claude call
+  `EnterPlanMode` itself. It now asks for a plan first (`/tcs-workflow:xdd` for a feature, a short
+  plan in chat otherwise) and leaves Plan Mode to the user. Replace that line in a copied
+  `~/.claude/CLAUDE.md` too.
+
 - **tcs-git-helpers no longer denies reading `core.hooksPath` without `--get` (#280).**
   `git config core.hooksPath` (also with `--local`, `--global`, `--show-origin`) only prints the
   value, but `HOOKSPATH_OVERRIDE` refused it. The key as the clause's last token with no write
