@@ -3,7 +3,7 @@
 # tests/bats/githooks_pre_commit.bats
 #
 # Coverage for templates/githooks/pre-commit
-# Test count: 24
+# Test count: 48
 #
 # Spec references:
 #   - SDD §Repo-side .githooks/ Templates — pre-commit (generalized exclusion list)
@@ -759,4 +759,72 @@ _run_hook() {
   _run_hook
   [ "$status" -eq 1 ]
   _has "$output" "my docs/setup notes.md"
+}
+
+# ---------------------------------------------------------------------------
+# Mixed hook commits (#322): .githooks/* together with other paths
+# ---------------------------------------------------------------------------
+# A sandboxed branch switch that half-failed leaves the other branch's hook
+# files in the worktree; a later `git commit -a` would ship them in an
+# unrelated commit.
+
+@test "refuses a commit that mixes .githooks/ with other paths" {
+  git -C "$REPO" checkout -q -b feat/mixed
+  _stage_file ".githooks/pre-push" "other branch hook"
+  _stage_file "src.txt" "work"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT TCS_GIT_HELPERS_SETUP_ACTIVE
+  _run_hook
+  [ "$status" -eq 1 ]
+  _has "$output" ".githooks/pre-push"
+  _has "$output" "own commit"
+  _has "$output" "#322"
+  _has "$output" "TCS_ALLOW_MIXED_HOOK_COMMIT=1"
+}
+
+@test "allows a hook-only commit" {
+  git -C "$REPO" checkout -q -b chore/hooks-only
+  _stage_file ".githooks/pre-push" "hook update"
+  _stage_file ".githooks/tcs-git-helpers-version" "h99"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT TCS_GIT_HELPERS_SETUP_ACTIVE
+  _run_hook
+  [ "$status" -eq 0 ]
+}
+
+@test "allows a commit without hook changes" {
+  git -C "$REPO" checkout -q -b feat/no-hooks
+  _stage_file "src.txt" "work"
+  _stage_file "docs.md" "docs"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT TCS_GIT_HELPERS_SETUP_ACTIVE
+  _run_hook
+  [ "$status" -eq 0 ]
+}
+
+@test "allows a mixed commit with TCS_ALLOW_MIXED_HOOK_COMMIT=1" {
+  git -C "$REPO" checkout -q -b feat/mixed-override
+  _stage_file ".githooks/pre-push" "hook"
+  _stage_file "src.txt" "work"
+  unset TCS_GIT_HELPERS_SETUP_ACTIVE
+  TCS_ALLOW_MIXED_HOOK_COMMIT=1 _run_hook
+  [ "$status" -eq 0 ]
+}
+
+@test "allows a mixed commit with the git-setup sentinel" {
+  git -C "$REPO" checkout -q -b feat/mixed-sentinel
+  _stage_file ".githooks/pre-push" "hook"
+  _stage_file "notes.md" "setup notes"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT
+  TCS_GIT_HELPERS_SETUP_ACTIVE=1 _run_hook
+  [ "$status" -eq 0 ]
+}
+
+@test "counts a staged .githooks/ deletion as a hook change" {
+  git -C "$REPO" checkout -q -b feat/mixed-delete
+  _stage_file ".githooks/old-hook" "old"
+  git -C "$REPO" commit -q -m "chore: add old hook"
+  git -C "$REPO" rm -q .githooks/old-hook
+  _stage_file "src.txt" "work"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT TCS_GIT_HELPERS_SETUP_ACTIVE
+  _run_hook
+  [ "$status" -eq 1 ]
+  _has "$output" ".githooks/old-hook"
 }

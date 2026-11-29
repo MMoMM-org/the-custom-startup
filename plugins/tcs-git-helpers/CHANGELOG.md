@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.6.3] - 2026-11-29
+
+### Fixed
+
+- **A sandboxed branch switch no longer half-fails on `.githooks/` (#322).** The #303 template
+  write-protects `.githooks/`, so `git switch <b>` / `git checkout <b>` to a branch with different
+  hooks moved HEAD, could not unlink the hook files, and did not fail hard; a later
+  `git commit -a` committed the other branch's hooks. `block-bad-git-ops.sh` now denies such a
+  switch with the new rule `SANDBOX_GITHOOKS_SWITCH` and says to run it outside the sandbox
+  (`! git switch <b>`) or merge the hook PR first. The installed `pre-commit` refuses a commit
+  that mixes `.githooks/*` with other paths. `git-setup --update` warns about the window. Hook
+  bundle marker `h13`.
+  **What to know:** the rule fires only when settings list `.githooks` in
+  `sandbox.filesystem.denyWrite` and `sandbox.enabled` is not `false`; override with
+  `CLAUDE_ALLOW_SANDBOX_GITHOOKS_SWITCH=1`. Commit hook updates on their own, or allow a mixed
+  commit with `TCS_ALLOW_MIXED_HOOK_COMMIT=1`. Run `/tcs-git-helpers:git-setup --update` for the
+  new `pre-commit`.
+
 ## [2.6.0] - 2026-11-26
 
 ### Added

@@ -786,6 +786,46 @@ _check_sandbox_chained_git() {
 }
 
 # ---------------------------------------------------------------------------
+# SANDBOX_GITHOOKS_SWITCH: a branch switch that cannot rewrite .githooks (#322)
+# ---------------------------------------------------------------------------
+#
+# The #303 template puts .githooks in sandbox.filesystem.denyWrite. A sandboxed
+# `git switch <b>` / `git checkout <b>` to a branch whose .githooks/ differs
+# moves HEAD, fails to unlink the hook files, and exits without a hard error;
+# a later `git commit -a` ships the other branch's hooks. Only the
+# PATTERN_BRANCH_RESUME shape counts: `-b`/`-c` create from HEAD, and a
+# pathspec form (`-- <path>`, `<commit> -- <path>`) does not match it.
+#
+# "Sandboxed" is decided like SANDBOX_CHAINED_GIT, from the settings files:
+# .githooks is in denyWrite and the most specific sandbox.enabled is not false
+# -- unless the call asked for dangerouslyDisableSandbox, or is the bare git
+# command and the settings exclude `git switch *` / `git checkout *`. Cheapest
+# test first: branch resolution and the .githooks diff (git), then settings
+# (jq). Anything unresolvable allows. Runs with $PWD at the `git -C` target.
+_check_sandbox_githooks_switch() {
+  local clause sub target rc
+  clause="$(_matching_normalized_clause "$PATTERN_BRANCH_RESUME")"
+  [[ "$clause" =~ $PATTERN_BRANCH_RESUME ]] || return 0
+  sub="${BASH_REMATCH[2]}"
+  target="${BASH_REMATCH[3]}"
+  git rev-parse --verify --quiet "${target}^{commit}" >/dev/null 2>&1 || return 0
+  git diff --quiet --no-ext-diff HEAD "${target}^{commit}" -- ':(top).githooks' >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  _sc_githooks_write_denied || return 0
+  case "$INPUT" in
+    *dangerouslyDisableSandbox*)
+      [ "$(printf '%s' "$INPUT" | jq -r '.tool_input.dangerouslyDisableSandbox // false' 2>/dev/null || true)" = "true" ] \
+        && return 0 ;;
+  esac
+  if _sc_is_bare_git "$CMD" && _sc_sandbox_excludes "git ${sub} *"; then
+    return 0
+  fi
+  _maybe_deny SANDBOX_GITHOOKS_SWITCH ".githooks/ differs between HEAD and '${target}', and the sandbox cannot rewrite it: the ${sub} would move HEAD and leave the old hook files behind. Run it outside the sandbox (! git ${sub} ${target}), or merge the hook PR first"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # Pattern dispatch table
 # ---------------------------------------------------------------------------
 # Each line is `_match_clauses "$_CMD_CLAUSES" "$PATTERN" && _<handler> ARGS`.
@@ -838,6 +878,7 @@ _check_merge_with_findings
 # === Branch creation / resume (M2, M3) ===
 _match_clauses "$_CMD_CLAUSES" "$PATTERN_BRANCH_CREATE"       && { _enter_git_target_dir "$PATTERN_BRANCH_CREATE" && _check_branch_creation_from_unfinished; _leave_git_target_dir; }
 _match_clauses "$_CMD_CLAUSES" "$PATTERN_BRANCH_RESUME"       && { _enter_git_target_dir "$PATTERN_BRANCH_RESUME" && _check_resume_squash_merged; _leave_git_target_dir; }
+_match_clauses "$_CMD_CLAUSES" "$PATTERN_BRANCH_RESUME"       && { _enter_git_target_dir "$PATTERN_BRANCH_RESUME" && _check_sandbox_githooks_switch; _leave_git_target_dir; }
 
 # === Sandbox: .git/config writes must be the whole call (#311) ===
 _check_sandbox_chained_git
