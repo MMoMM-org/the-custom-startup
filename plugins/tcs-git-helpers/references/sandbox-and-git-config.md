@@ -315,7 +315,9 @@ merge the hook PR first. Override: `CLAUDE_ALLOW_SANDBOX_GITHOOKS_SWITCH=1` as
 the first token, single use, audited.
 
 The installed `pre-commit` catches the consequence too: it refuses a commit
-whose staged changes hold `.githooks/*` together with any other path. Hook
+whose staged changes hold `.githooks/*` together with any other path, apart
+from the files git-setup writes next to the hooks (`.claude/.gitignore`,
+`.claude/settings.json`, `.github/workflows/pr-title-check.yml`). Hook
 updates are their own commit. Allowed with `TCS_ALLOW_MIXED_HOOK_COMMIT=1`, or
 under the git-setup sentinel `TCS_GIT_HELPERS_SETUP_ACTIVE=1`. To unstage the
 hook files: `git reset -q -- .githooks`.

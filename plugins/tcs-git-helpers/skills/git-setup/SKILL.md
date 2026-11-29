@@ -181,7 +181,7 @@ Always print a structured summary listing:
 - Sandbox git settings: applied, already up to date, or declined.
 - Any conflicts or warnings encountered.
 - Submodules listed (not recursed) per M10 AC6.
-- Reminder: setup did NOT auto-commit; Marcus reviews via `git status` then commits. Commit `.githooks/` on its own: `pre-commit` refuses a commit that mixes `.githooks/*` with other paths such as `.claude/.gitignore` (#322).
+- Reminder: setup did NOT auto-commit; Marcus reviews via `git status` then commits. Commit the setup output on its own: `pre-commit` refuses a commit that mixes `.githooks/*` with other paths, apart from `.claude/.gitignore`, `.claude/settings.json` and `.github/workflows/pr-title-check.yml` (#322).
 - With `--update`, when `.githooks` is in `sandbox.filesystem.denyWrite`: warn that the sandbox cannot rewrite `.githooks/`, so a sandboxed branch switch between branches whose hooks differ moves HEAD and leaves the old hook files behind (#322). Until the hook PR is merged, switch branches outside the sandbox (`! git switch <b>`). Afterwards, switch to `main` outside the sandbox, or merge the hook PR before switching. `block-bad-git-ops.sh` denies such a switch as `SANDBOX_GITHOOKS_SWITCH`.
 
 Release the lock on EVERY exit path — success, abort (exit 2), conflict that the user declines, and any error in between:

@@ -10,7 +10,8 @@
   `git commit -a` committed the other branch's hooks. `block-bad-git-ops.sh` now denies such a
   switch with the new rule `SANDBOX_GITHOOKS_SWITCH` and says to run it outside the sandbox
   (`! git switch <b>`) or merge the hook PR first. The installed `pre-commit` refuses a commit
-  that mixes `.githooks/*` with other paths. `git-setup --update` warns about the window. Hook
+  that mixes `.githooks/*` with other paths (the files git-setup writes next to the hooks do not
+  count). `git-setup --update` warns about the window. Hook
   bundle marker `h13`.
   **What to know:** the rule fires only when settings list `.githooks` in
   `sandbox.filesystem.denyWrite` and `sandbox.enabled` is not `false`; override with

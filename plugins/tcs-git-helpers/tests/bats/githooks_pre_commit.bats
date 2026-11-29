@@ -790,6 +790,30 @@ _run_hook() {
   [ "$status" -eq 0 ]
 }
 
+@test "allows hook changes together with the files git-setup writes next to them" {
+  git -C "$REPO" checkout -q -b chore/setup-output
+  mkdir -p "$REPO/.claude" "$REPO/.github/workflows"
+  _stage_file ".githooks/pre-push" "hook update"
+  _stage_file ".claude/.gitignore" "settings.local.json"
+  _stage_file ".claude/settings.json" "{}"
+  _stage_file ".github/workflows/pr-title-check.yml" "name: pr-title"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT TCS_GIT_HELPERS_SETUP_ACTIVE
+  _run_hook
+  [ "$status" -eq 0 ]
+}
+
+@test "still refuses a setup-shaped commit that also carries unrelated work" {
+  git -C "$REPO" checkout -q -b feat/setup-plus-work
+  mkdir -p "$REPO/.claude"
+  _stage_file ".githooks/pre-push" "hook update"
+  _stage_file ".claude/.gitignore" "settings.local.json"
+  _stage_file "src.txt" "work"
+  unset TCS_ALLOW_MIXED_HOOK_COMMIT TCS_GIT_HELPERS_SETUP_ACTIVE
+  _run_hook
+  [ "$status" -eq 1 ]
+  _has "$output" "1 other path(s)"
+}
+
 @test "allows a commit without hook changes" {
   git -C "$REPO" checkout -q -b feat/no-hooks
   _stage_file "src.txt" "work"

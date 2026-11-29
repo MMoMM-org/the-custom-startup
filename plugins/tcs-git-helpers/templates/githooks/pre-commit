@@ -275,7 +275,9 @@ fi
 # A sandboxed branch switch that cannot rewrite .githooks/ moves HEAD and
 # leaves the other branch's hook files behind; `git commit -a` then ships
 # them in an unrelated commit. Hook updates are always their own commit, so a
-# mix is almost always that accident. Deletions count too.
+# mix is almost always that accident. Deletions count too. The files git-setup
+# writes next to .githooks/ (.claude/.gitignore, .claude/settings.json, the
+# pr-title workflow) belong to the same setup commit and are not counted.
 if [ "${TCS_ALLOW_MIXED_HOOK_COMMIT:-0}" != "1" ] && [ "${TCS_GIT_HELPERS_SETUP_ACTIVE:-0}" != "1" ]; then
   HOOK_PATHS=""
   OTHER_PATHS=0
@@ -284,6 +286,7 @@ if [ "${TCS_ALLOW_MIXED_HOOK_COMMIT:-0}" != "1" ] && [ "${TCS_GIT_HELPERS_SETUP_
     case "$file" in
       .githooks/*) HOOK_PATHS="${HOOK_PATHS}      ${file}
 " ;;
+      .claude/.gitignore|.claude/settings.json|.github/workflows/pr-title-check.yml) ;;
       *) OTHER_PATHS=$((OTHER_PATHS + 1)) ;;
     esac
   done <<EOF
