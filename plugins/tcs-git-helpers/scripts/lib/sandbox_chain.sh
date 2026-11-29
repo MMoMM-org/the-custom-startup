@@ -16,6 +16,9 @@
 #   _sc_sandbox_excludes <entry>…   the loaded settings exclude one of the
 #                                   given commands and do not disable the
 #                                   sandbox
+#   _sc_githooks_write_denied       the loaded settings list .githooks in
+#                                   sandbox.filesystem.denyWrite and do not
+#                                   disable the sandbox (#322)
 #
 # Requires pattern_match.sh (_strip_heredocs, _strip_quoted). bash 3.2.
 # Fail-open: anything unreadable answers "no", so the hook allows.
@@ -88,8 +91,40 @@ _sc_branch_create_tracks() {
 #   them is not false. Without the exclusion, running the command alone
 #   would not help either, so there is nothing to tell Claude.
 _sc_sandbox_excludes() {
-  local root list want
+  local list want
+  list="$(_sc_sandbox_setting_values excludedCommands)" || return 1
+  [ -n "$list" ] || return 1
+  for want in "$@"; do
+    printf '%s\n' "$list" | grep -qxF -- "$want" && return 0
+  done
+  return 1
+}
+
+# _sc_githooks_write_denied
+#   True when user, project or local settings list `.githooks` (`./.githooks`,
+#   an absolute path ending in it, a trailing slash) in
+#   sandbox.filesystem.denyWrite, and the most specific sandbox.enabled among
+#   them is not false. Then a sandboxed command cannot rewrite .githooks/, so
+#   a branch switch that changes it half-fails (#322).
+_sc_githooks_write_denied() {
+  local list
+  list="$(_sc_sandbox_setting_values denyWrite)" || return 1
+  printf '%s\n' "$list" | grep -Eq '(^|/)\.githooks/?$'
+}
+
+# _sc_sandbox_setting_values <excludedCommands|denyWrite>
+#   Prints the union of sandbox.excludedCommands or
+#   sandbox.filesystem.denyWrite over user, project and local settings, one
+#   per line; prints nothing when the most specific sandbox.enabled is false.
+#   Returns 1 when jq or every settings file is missing, or a file is not JSON.
+_sc_sandbox_setting_values() {
+  local root path
   local -a files=()
+  case "$1" in
+    excludedCommands) path='.sandbox.excludedCommands?' ;;
+    denyWrite) path='.sandbox.filesystem.denyWrite?' ;;
+    *) return 1 ;;
+  esac
   command -v jq >/dev/null 2>&1 || return 1
   root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"
   [ -f "$HOME/.claude/settings.json" ] && files+=("$HOME/.claude/settings.json")
@@ -99,14 +134,9 @@ _sc_sandbox_excludes() {
   fi
   [ "${#files[@]}" -gt 0 ] || return 1
   # Files in precedence order, so the last non-null sandbox.enabled wins.
-  list="$(jq -rs '
+  jq -rs '
     ([.[] | .sandbox.enabled? | select(. != null)] | last) as $on
     | if $on == false then empty
-      else [.[] | .sandbox.excludedCommands? // [] | .[]?] | unique | .[]
-      end' "${files[@]}" 2>/dev/null)" || return 1
-  [ -n "$list" ] || return 1
-  for want in "$@"; do
-    printf '%s\n' "$list" | grep -qxF -- "$want" && return 0
-  done
-  return 1
+      else [.[] | '"$path"' // [] | .[]? | strings] | unique | .[]
+      end' "${files[@]}" 2>/dev/null
 }

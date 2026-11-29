@@ -45,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **tcs-git-helpers stops a sandboxed branch switch from half-failing on `.githooks/` (#322).**
+  With `.githooks/` write-protected, `git switch` to a branch with different hooks moved HEAD and
+  left the old hook files behind for a later `git commit -a`. The new rule
+  `SANDBOX_GITHOOKS_SWITCH` denies the switch, and `pre-commit` refuses a commit mixing
+  `.githooks/*` with other paths. Update tcs-git-helpers and run `/tcs-git-helpers:git-setup --update`.
+
 - **The global CLAUDE.md template no longer sends Claude into plan mode on its own (#281).** The
   tcs-helper template's "Use Plan Mode before tasks touching more than 2 files" made Claude call
   `EnterPlanMode` itself. It now asks for a plan first (`/tcs-workflow:xdd` for a feature, a short

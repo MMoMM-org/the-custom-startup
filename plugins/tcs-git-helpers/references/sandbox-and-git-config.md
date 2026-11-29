@@ -191,6 +191,7 @@ partly, with no hard error:
 |---|---|
 | `git push -u` | pushes, sets no upstream |
 | `git checkout -b <b> origin/<x>`, `--track`, `switch -c` with a remote start | writes the branch and the tree, fails on the tracking config, HEAD stays on the old branch |
+| `git checkout <b>` / `git switch <b>` to a branch whose `.githooks/` differs, with `.githooks` in `denyWrite` | moves HEAD, cannot unlink the hook files (`Operation not permitted`), leaves the old branch's hooks in the worktree; a later `git commit -a` commits them. Denied by `SANDBOX_GITHOOKS_SWITCH` |
 | `git branch --set-upstream-to`, `git remote add\|set-url`, `git config <key> <value>` | fail |
 | `fetch`/`pull`/`push` over SSH (macOS) | fail even with the host allowed |
 | `gh` (macOS) | TLS errors |
@@ -283,6 +284,43 @@ Fix: run the command alone, then check its result in the next call. When
 the session is not sandboxed after all, override with
 `CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1` as the first token: single use,
 audited.
+
+### SANDBOX_GITHOOKS_SWITCH
+
+The template write-protects `.githooks/`, so a sandboxed branch switch cannot
+rewrite it. Between two branches whose `.githooks/` differ, `git switch <b>`
+moves HEAD, prints `unable to unlink … Operation not permitted`, and does not
+fail hard. The worktree keeps the old branch's hooks, `git status` shows them
+as ordinary changes, and a later `git commit -a` commits them (#322).
+
+The window opens with `/tcs-git-helpers:git-setup --update`: the hook branch
+differs from every other branch until its PR merges, and branches older than
+the merge differ from `main` afterwards.
+
+`block-bad-git-ops.sh` denies `git checkout <b>` / `git switch <b>` when
+`git diff --quiet HEAD <b> -- :(top).githooks` reports a difference. Not
+covered: `-b`/`-c` (they start from HEAD), `git checkout -- <path>` and
+`git checkout <commit> -- <path>`.
+
+"Sandboxed" is decided from the settings, like `SANDBOX_CHAINED_GIT`: the rule
+fires when user, project or local settings list `.githooks` in
+`sandbox.filesystem.denyWrite` and the most specific `sandbox.enabled` is not
+`false`. It stays silent when the call sets `dangerouslyDisableSandbox`, or
+when the call is the bare git command and the settings exclude
+`git switch *` / `git checkout *`. A branch that does not resolve, a git error
+or unreadable settings allow the call.
+
+Fix: run the switch outside the sandbox (`! git switch <b>` at the prompt), or
+merge the hook PR first. Override: `CLAUDE_ALLOW_SANDBOX_GITHOOKS_SWITCH=1` as
+the first token, single use, audited.
+
+The installed `pre-commit` catches the consequence too: it refuses a commit
+whose staged changes hold `.githooks/*` together with any other path, apart
+from the files git-setup writes next to the hooks (`.claude/.gitignore`,
+`.claude/settings.json`, `.github/workflows/pr-title-check.yml`). Hook
+updates are their own commit. Allowed with `TCS_ALLOW_MIXED_HOOK_COMMIT=1`, or
+under the git-setup sentinel `TCS_GIT_HELPERS_SETUP_ACTIVE=1`. To unstage the
+hook files: `git reset -q -- .githooks`.
 
 ### Repairing a half-done command
 
