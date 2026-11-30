@@ -96,3 +96,6 @@
 
 <!-- 2026-11-28 -->
 - **On macOS, `claude` under a scratch HOME/CLAUDE_CONFIG_DIR cannot see the keychain login** — `claude -p` prints "Not logged in · Please run /login". → Export `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` before the run.
+
+<!-- 2026-11-30 -->
+- **The Docker container mounts `.githooks/` and `.git/hooks` read-only** — writes fail with `Read-only file system` even with `dangerouslyDisableSandbox` or `!`. → Run `git-setup` from a host terminal; after a hook PR merges, `git branch -f main origin/main` before switching.
