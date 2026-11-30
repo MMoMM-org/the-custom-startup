@@ -220,8 +220,8 @@ None. The repository owner who opts a repository in is the same developer; no ot
 
 | Event | Properties | Purpose |
 |-------|------------|---------|
-| Checkpoint save outcome (once per compaction) | outcome: written / written-fallback / skipped-skill-precedence / skipped-not-ignored / skipped-off / failed; trigger: manual or auto; shortened: yes/no | Engagement and quality KPIs |
-| Checkpoint restore outcome (once per `/clear` or session start with a checkpoint present) | outcome: restored / expired / skipped-after-compaction; writer; age | Business impact and stale-restore checks |
+| Checkpoint save outcome (once per compaction) | outcome: written / written-fallback / skipped-skill-precedence / skipped-not-ignored / skipped-no-repo / skipped-empty / skipped-off / failed; trigger: manual or auto; shortened: yes/no | Engagement and quality KPIs |
+| Checkpoint restore outcome (once per `/clear` or session start with a checkpoint present) | outcome: restored / expired / skipped-after-compaction / skipped-source; writer; age | Business impact and stale-restore checks |
 
 ---
 

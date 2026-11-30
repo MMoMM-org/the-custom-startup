@@ -15,7 +15,7 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | v1.0: 9 features (7 Must, 1 Should, 1 Could), 32 acceptance criteria |
-| solution.md | in_progress | |
+| solution.md | in_progress | v1.0 draft: 5 components, 9 ADRs (all confirmed), 32 PRD ACs traced 1:1 |
 | plan/ | pending | |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -35,6 +35,7 @@
 | 2026-11-30 | Hook-written checkpoint restored on `clear` and on the next `startup`, only if at most 3 days old; never on `compact` | User choice (option 2 with a 3-day limit): covers a terminal closed after an idle compaction; on `compact` the summary is already in context |
 | 2026-11-30 | Hook writes only if `git check-ignore` covers the checkpoint path; otherwise skips with a stderr note, never edits .gitignore | Summary can carry conversation content; a tracked file must not be edited silently |
 | 2026-11-30 | PRD v1.0 approved; written in one pass (brainstorm and per-section review skipped) | #319 analysis, spike and the four decisions above already covered problem, scope and success criteria |
+| 2026-11-30 | SDD ADR-1..9 confirmed: shared lib + thin hooks; bool `[tcs]` switch, repo over global; writer/trigger/section_found/truncated frontmatter; git-root resolution for all hooks and skill; atomic write; 9,000-char body cap; `git check-ignore`; outcome JSONL in CLAUDE_PLUGIN_DATA; plain-text instructions + `created`-based expiry | See solution.md Architecture Decisions |
 | 2026-11-30 | Checkpoint records its writer (e.g. frontmatter `writer: hook`) | PostCompact vs SessionStart(compact) order is undocumented; a writer marker makes "no double restore" order-independent |
 
 ## Context
