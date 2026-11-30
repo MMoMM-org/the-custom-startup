@@ -73,7 +73,7 @@ version: "1.0"
 
 ## Constraints
 
-CON-1 **Runtime.** Python 3 standard library only, compatible down to Python 3.8 (no `tomllib`); macOS and Linux; the scripts run as Claude Code command hooks from `plugins/tcs-helper/hooks/hooks.json` with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"` (quoting enforced by `tests/test_hooks_plugin_root_quoting.py`, #175).
+CON-1 **Runtime.** Python 3 standard library only, compatible down to Python 3.8 (no `tomllib`; annotations only via `typing` or `from __future__ import annotations`; `datetime.fromisoformat` does not accept a trailing `Z` before 3.11, so replace it with `+00:00` first). CI runs 3.11 only, so 3.8 compatibility is enforced by review and by the `Z` test, not by CI; macOS and Linux; the scripts run as Claude Code command hooks from `plugins/tcs-helper/hooks/hooks.json` with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"` (quoting enforced by `tests/test_hooks_plugin_root_quoting.py`, #175).
 
 CON-2 **Hook contract (Claude Code docs, 2026-11-30).** PreCompact stdout on exit 0 becomes summary instructions, capped at 10,000 characters, and is parsed as JSON if it starts with `{` and ends with `}`; exit 2 or `decision: "block"` blocks compaction, and during reactive compaction fails the user's request. PostCompact receives `compact_summary` and has no decision control. SessionStart plain stdout is injected as context, shown in full only up to 10,000 characters. Hooks of one event run in parallel with no defined order; the order of PostCompact and SessionStart(`compact`) is undocumented. Matcher `auto` covers auto and idle compaction.
 
@@ -138,7 +138,15 @@ CON-4 **Compatibility.** The existing `/context-bridge` checkpoint (no `writer` 
 
 - file: tests/test_hooks_plugin_root_quoting.py
   relevance: MEDIUM
-  why: "Every hooks.json command must be quoted and runnable from a plugin path with a space"
+  why: "Every hooks.json command must be quoted and runnable from a plugin path with a space; it covers new entries automatically but accepts any exit code except 126/127, so it does not prove fail-open"
+
+- file: scripts/ci/check-docs-sync.sh
+  relevance: MEDIUM
+  why: "Any change under plugins/ requires the root CHANGELOG.md to change"
+
+- file: scripts/ci/check-changelog-version-sync.sh
+  relevance: MEDIUM
+  why: "The first `## [x.y.z]` heading of the plugin CHANGELOG sets the release version; plugin.json is bumped by the workflow, never by hand"
 ```
 
 #### External APIs (if applicable)
@@ -229,7 +237,7 @@ data:
 # Core Commands (discovered from pytest.ini and .github/workflows/tests.yml)
 Test:  pytest -q -rs                                    # perf tests excluded by pytest.ini
 Focus: pytest -q tests/tcs-helper/test_compaction_checkpoint_lib.py tests/tcs-helper/test_pre_compact_checkpoint.py tests/tcs-helper/test_post_compact_checkpoint.py tests/tcs-helper/test_session_start_context_bridge.py tests/test_hooks_plugin_root_quoting.py
-Validate plugin: claude plugin validate plugins/tcs-helper
+Smoke check (local only, not in CI; does not validate SKILL.md content): claude plugin validate plugins/tcs-helper
 # No build step; Python scripts run directly. No database.
 ```
 
@@ -255,13 +263,13 @@ graph LR
 
 | Component | Single responsibility | PRD features owned |
 |-----------|----------------------|--------------------|
-| **Checkpoint Core** (`lib/checkpoint.py`) | Rules and I/O shared by all hooks: switch, root, frontmatter parse/render, precedence, ignore check, atomic write, size cap, section extraction, outcome log | F1, F3 (format, cap, extraction), F4 (precedence predicate), F5, F7 (fault containment helpers) |
-| **Summary Steering** (`pre_compact_checkpoint.py`) | Print the checkpoint instructions when the switch is on | F2 |
+| **Checkpoint Core** (`lib/checkpoint.py`) | Rules and I/O shared by all hooks: switch, root, branch, frontmatter parse/render, precedence, ignore check, atomic write, size cap, section extraction, outcome log | F1, F3 (format, cap, extraction), F4 (precedence predicate), F5, F7 (atomic write) |
+| **Summary Steering** (`pre_compact_checkpoint.py`) | Print the checkpoint instructions when the switch is on | F2, F7 (PreCompact path) |
 | **Checkpoint Capture** (`post_compact_checkpoint.py`) | Orchestrate the save decision after compaction | F3 (orchestration), F4 (applies predicate), F7 (save path) |
 | **Checkpoint Restore** (`session_start_context_bridge.py`) | Decide restore / skip / expire per source and writer; inject and rename | F6, F7 (restore path) |
 | **Deliberate Checkpoint** (`context-bridge/SKILL.md`) | User-run checkpoint: marks `writer: skill`, replaces hook files without asking, broad ignore rule | F8, F9 |
 
-Responsibility matrix (each PRD feature has one primary owner; Core supplies helpers only where listed): F1 Core · F2 Steering · F3 Capture (using Core) · F4 Core predicate, applied by Capture · F5 Core · F6 Restore · F7 each hook for its own path, Core for atomic write · F8 Skill · F9 Skill.
+Responsibility matrix (one owner per feature; F7 is cross-cutting and owned per path): F1 Core · F2 Steering · F3 Capture (using Core) · F4 Core predicate, applied by Capture · F5 Core · F6 Restore · F7 PreCompact path Steering, save path Capture, restore path Restore, atomic write Core · F8 Skill · F9 Skill.
 
 ### Directory Map
 
@@ -274,15 +282,17 @@ plugins/tcs-helper/
 │   ├── pre_compact_checkpoint.py            # NEW: Summary Steering
 │   ├── post_compact_checkpoint.py           # NEW: Checkpoint Capture
 │   └── session_start_context_bridge.py      # MODIFY: git-root lookup, restore matrix, per-writer preamble, outcome log
-├── skills/context-bridge/SKILL.md           # MODIFY: writer: skill; 5-min question only for skill files; ignore pattern .claude/.session-checkpoint*
+├── skills/context-bridge/SKILL.md           # MODIFY: writer: skill; UTC created; 5-min question only for skill files; ignore pattern .claude/.session-checkpoint*
 ├── README.md                                # MODIFY: hook table rows (PreCompact, PostCompact), opt-in key
-└── CHANGELOG.md                             # MODIFY: entry per release convention
+└── CHANGELOG.md                             # MODIFY: new `## [4.7.0] - <date>` heading, ### Added (sets the release version)
 tests/tcs-helper/
 ├── test_compaction_checkpoint_lib.py        # NEW: Core unit tests
 ├── test_pre_compact_checkpoint.py           # NEW: Steering subprocess tests
 ├── test_post_compact_checkpoint.py          # NEW: Capture subprocess tests
-└── test_session_start_context_bridge.py     # MODIFY: restore matrix tests
+├── test_session_start_context_bridge.py     # MODIFY: restore matrix tests
+└── test_compaction_checkpoint_registration.py  # NEW: no tcs-helper hook sets onFailure; new hooks exit 0 on `{}` and on a broken lib
 docs/reference/plugins.md                    # MODIFY: tcs-helper hook table (add missing context_bridge row + new rows)
+CHANGELOG.md                                 # MODIFY: root changelog entry under [Unreleased] (required by scripts/ci/check-docs-sync.sh)
 ```
 
 ### Interface Specifications
@@ -308,7 +318,7 @@ No database. File-level changes:
 
 #### Internal API Changes
 
-`lib/checkpoint.py` public functions (all exception-safe: they return a sentinel instead of raising, except where noted):
+`lib/checkpoint.py` public functions (all exception-safe: they return a sentinel instead of raising). Return types below are descriptive; in code use `typing.Optional`/plain types or `from __future__ import annotations` (CON-1):
 
 | Function | Returns | Behaviour |
 |----------|---------|-----------|
@@ -316,15 +326,16 @@ No database. File-level changes:
 | `in_git_repo(cwd) -> bool` | True only if `rev-parse` succeeded | used by Capture (F5 AC3) |
 | `enabled(root) -> bool` | the switch | ADR-2 precedence; any fault → False |
 | `checkpoint_path(root) -> str` | `<root>/.claude/.session-checkpoint.md` | |
+| `current_branch(root) -> str \| None` | branch name; `None` on detached HEAD or git error | `git -C <root> rev-parse --abbrev-ref HEAD`, 5 s timeout |
 | `is_ignored(root, path) -> bool` | True only if `git check-ignore -q` exits 0 | 5 s timeout; error → False (ADR-7) |
-| `read_checkpoint(path) -> Checkpoint \| None` | parsed frontmatter + body; `None` if missing/unreadable | |
+| `read_checkpoint(path) -> Checkpoint \| None` | parsed frontmatter + body; `None` if missing/unreadable | a file without `---` frontmatter yields empty meta and the whole file as body (existing tests write such files) |
 | `writer_of(cp) -> "hook" \| "skill"` | `"hook"` only for `writer: hook`; anything else `"skill"` | PRD F4 AC2 |
-| `age_seconds(cp, now) -> float \| None` | from `created`; `None` if missing/unparseable | |
+| `age_seconds(cp, now) -> float \| None` | from `created`; `None` if missing/unparseable | accepts `Z` and `+00:00` on Python 3.8+ (replace `Z` before `fromisoformat`) |
 | `extract_section(summary) -> str \| None` | text from the last `## Session checkpoint` heading to the end, minus a trailing `</summary>` tag and anything after it | |
-| `render(meta, body) -> str` | frontmatter + body, body capped (ADR-6) | sets `truncated` |
+| `render(meta, body) -> str` | frontmatter + body, body capped (ADR-6) | sets `created` (now, UTC, `Z`) and `truncated`; `meta` carries `writer`, `trigger`, `branch`, `section_found`. The cap applies to the extracted section or summary text only, not to the heading or notes |
 | `write_atomic(root, text) -> bool` | temp file + `os.replace`; temp removed on failure | ADR-5 |
 | `rename_aside(path, kind) -> None` | rename to `.consumed-<ts>` or `.expired-<ts>` | errors swallowed |
-| `log_outcome(event: dict) -> None` | appends one JSON line with `ts`; no-op if `CLAUDE_PLUGIN_DATA` unset or not writable; also one stderr line | ADR-8 |
+| `log_outcome(event: dict, note=None) -> None` | appends one JSON line with `ts` (allow-listed keys only); no-op if `CLAUDE_PLUGIN_DATA` unset or not writable; writes exactly one stderr line, which carries `note` when given | ADR-8 |
 | `INSTRUCTIONS: str` | the PreCompact text | ADR-9 |
 
 #### Application Data Models
@@ -358,7 +369,7 @@ ENTITY: Outcome event (NEW, one JSON line)
     source: startup|clear|compact|resume|fork   (restore)
     writer: hook|skill              (restore)
     age_seconds: number|null        (restore)
-    truncated: bool                 (save, written only)
+    truncated: bool                 (save, written and written-fallback)
 ```
 
 The `skipped-no-repo` and `skipped-empty` save outcomes and the `skipped-source` restore outcome record PRD F5 AC3, the empty-summary edge case, and resume/fork; the PRD tracking table lists them too.
@@ -397,7 +408,7 @@ Restoring is not gated by the switch: a hook checkpoint that exists is handled b
 # session_start_context_bridge.py — decision only; I/O and logging around it
 def decide(source, cp, now):
     if cp is None:
-        return 'none'
+        return 'none'                                # no output, not logged
     writer = writer_of(cp)
     if source in ('resume', 'fork'):
         return 'skipped-source'
@@ -426,24 +437,27 @@ def decide(source, cp, now):
 | 6 | clear | `writer: hook`, `created` missing | age None → expired | not injected |
 | 7 | resume | any | skipped-source | nothing |
 
-**Order independence**: in a compaction where a skill file exists, Capture skips (precedence) whether it runs before or after Restore; Restore injects the skill file once and renames it. If Restore runs first and renames, Capture then finds no file and writes a hook file, which Restore of this compaction never sees and row 1 would skip anyway. Either order: the skill file is restored once and no hook file is restored after the compaction.
+**Order independence**: in a compaction where a skill file exists, Capture skips (precedence) if it runs before Restore; Restore injects the skill file once and renames it. If Restore runs first and renames, Capture then finds no file and writes a hook file, which Restore of this compaction never sees and row 1 would skip anyway. Either order: the skill file is restored once and no hook file is restored after the compaction. Only the leftover differs: with Restore first, a hook file remains for a later `/clear` or startup; with Capture first, none does.
+
+An unknown or missing `source` returns before any git or file I/O, so malformed input never touches the repository's checkpoint.
 
 #### Example: Save decision (Checkpoint Capture)
 
 ```python
 # post_compact_checkpoint.py — order of checks, first match wins
-root = repo_root(cwd)
+root = repo_root(cwd)                    # one git rev-parse
 if not enabled(root):                    -> log skipped-off; exit 0
 if not in_git_repo(cwd):                 -> log skipped-no-repo; exit 0
 path = checkpoint_path(root)
-if not is_ignored(root, path):           -> stderr note + log skipped-not-ignored; exit 0
+if not is_ignored(root, path):           -> log skipped-not-ignored, note naming path + `.claude/.session-checkpoint*`; exit 0
 existing = read_checkpoint(path)
 if existing and writer_of(existing) == 'skill':
                                          -> log skipped-skill-precedence; exit 0
 summary = data.get('compact_summary') or ''
 if not summary.strip():                  -> log skipped-empty; exit 0
 section = extract_section(summary)
-text = render(meta(writer='hook', trigger, branch, section_found=section is not None),
+text = render({'writer': 'hook', 'trigger': trigger, 'branch': current_branch(root),
+               'section_found': section is not None},
               section or summary)
 # re-check precedence immediately before the replace (ADR-5)
 existing = read_checkpoint(path)
@@ -452,7 +466,7 @@ ok = write_atomic(root, text)            -> log written | written-fallback | fai
 exit 0
 ```
 
-`enabled()` is checked first so repositories that did not opt in pay one config read and no git calls.
+`enabled()` is checked right after root resolution, so repositories that did not opt in pay one `git rev-parse` and the config reads, and nothing more.
 
 #### Test Examples as Interface Documentation
 
@@ -521,7 +535,7 @@ Restore preamble for a hook file (factual wording, per the docs' advice): `**Res
 | git missing, timeout, not a repo | Core | Capture: skipped-no-repo / skipped-not-ignored; Restore: falls back to `cwd`; never raises |
 | Disk full / permission / rename failure during write | Core `write_atomic` | temp file removed, previous checkpoint untouched, log `failed` |
 | Unparseable `created` | Restore | expired (not injected) |
-| Unexpected exception | each hook | outer `try/except Exception`, then `sys.exit(0)`; PreCompact prints nothing unless the instructions were fully determined (print happens last) |
+| Unexpected exception, including an import error in `lib/checkpoint.py` | each hook | the `sys.path` insert and `from lib.checkpoint import …` sit **inside** the outer `try/except Exception` (unlike `check_learnings.py`, whose module-level import would exit 1), then `sys.exit(0)`; PreCompact prints nothing unless the instructions were fully determined (print happens last) |
 | Log write failure | Core `log_outcome` | ignored |
 
 No hook ever exits non-zero, returns JSON, or sets `onFailure`.
@@ -550,7 +564,7 @@ The reader scans lines, tracks the current `[section]`, ignores comments and whi
 - **Environment:** ships inside the tcs-helper plugin; Claude Code loads `hooks/hooks.json` natively when the plugin is enabled. No install step.
 - **Configuration:** opt-in key `[tcs] compaction_checkpoint = true` in `.claude/startup.toml` (or `~/.claude/startup.toml`). Off by default, so the release changes nothing until a repository opts in (beyond the restore hook's root resolution and its writer-aware matrix, which behave as today for skill files).
 - **Dependencies:** Python 3.8+, git on PATH (optional; absent → no checkpoint).
-- **Performance:** PreCompact off-path: one or two small file reads; on-path: plus one `git rev-parse`. PostCompact on-path: up to four git calls, each with a 5 s timeout.
+- **Performance:** PreCompact and PostCompact off-path: one `git rev-parse` plus one or two small file reads. PostCompact on-path: up to four git calls in total, each with a 5 s timeout. SessionStart: one `git rev-parse` whenever `source` is known.
 
 ### Multi-Component Coordination (if applicable)
 - Release via merge to main and the auto-bump workflow; no ordering with other plugins.
@@ -639,8 +653,8 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
 
 ## Quality Requirements
 
-- **Performance:** with the switch off, each hook finishes in under 100 ms excluding interpreter start (no git calls). With it on, PostCompact makes at most 4 git calls, each bounded by a 5 s timeout. (Not a gated perf test; see the repository's perf-test policy.)
-- **Usability:** a skipped save for an unignored path leaves a one-line stderr note naming the path and the fix (add `.claude/.session-checkpoint*` to `.gitignore`).
+- **Performance:** with the switch off, PreCompact and PostCompact make exactly one git call (`rev-parse`) and no writes. With it on, PostCompact makes at most 4 git calls, each bounded by a 5 s timeout. (Not a gated perf test; see the repository's perf-test policy.)
+- **Usability:** a skipped save for an unignored path leaves exactly one stderr line naming the path and the fix (add `.claude/.session-checkpoint*` to `.gitignore`).
 - **Security:** 0 hook writes to paths not confirmed ignored by git; 0 writes under `CLAUDE_PLUGIN_ROOT`; outcome log free of summary text.
 - **Reliability:** 100% exit 0 across the malformed-input, missing-git, unreadable-config and disk-error tests; no partial checkpoint after an injected write failure.
 
@@ -655,13 +669,13 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
 **F2 Summary steering [PRD/AC-2.1–2.4]**
 - [ ] WHEN PreCompact fires with `trigger: manual` and the switch on, THE SYSTEM SHALL print the instructions asking for a final `## Session checkpoint` section with the six items (AC-2.1)
 - [ ] WHEN PreCompact fires with `trigger: auto` and the switch on, THE SYSTEM SHALL print the same instructions (AC-2.2)
-- [ ] WHEN `custom_instructions` is non-null, THE SYSTEM SHALL print instructions worded as additional to the user's and not repeat or replace them (AC-2.3)
+- [ ] WHEN `custom_instructions` is non-null, THE SYSTEM SHALL keep the user's instructions in effect: by wording its own as additional, or, if T3.3 shows hook stdout replaces the user's text, by echoing `custom_instructions` ahead of its own (AC-2.3)
 - [ ] THE SYSTEM SHALL instruct that an item without content is stated explicitly as empty (AC-2.4)
 
 **F3 Capture [PRD/AC-3.1–3.5]**
 - [ ] WHEN PostCompact fires and the summary contains `## Session checkpoint`, THE SYSTEM SHALL write the extracted section with `created`, `branch`, `writer: hook`, `trigger`, `section_found: true` (AC-3.1)
 - [ ] IF the section is missing, THEN THE SYSTEM SHALL write the full summary with `section_found: false` and the missing-section note (AC-3.2)
-- [ ] IF the body exceeds 9,000 characters, THEN THE SYSTEM SHALL cut it to 9,000, append the truncation note and set `truncated: true` (AC-3.3)
+- [ ] IF the extracted section (or fallback summary) exceeds 9,000 characters, THEN THE SYSTEM SHALL cut it to 9,000, append the truncation note and set `truncated: true` (AC-3.3)
 - [ ] WHEN a hook-written checkpoint already exists, THE SYSTEM SHALL replace it with the new one (AC-3.4)
 - [ ] WHEN the section is found, THE SYSTEM SHALL write no summary text outside it (AC-3.5)
 
@@ -672,7 +686,7 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
 
 **F5 Ignore check [PRD/AC-5.1–5.3]**
 - [ ] WHEN `git check-ignore -q` confirms the checkpoint path, THE SYSTEM SHALL write it (AC-5.1)
-- [ ] IF the path is not ignored, THEN THE SYSTEM SHALL not write, print one stderr line naming the path and the ignore pattern to add, log `skipped-not-ignored`, and not modify any ignore file (AC-5.2)
+- [ ] IF the path is not ignored, THEN THE SYSTEM SHALL not write, log `skipped-not-ignored` with exactly one stderr line naming the path and the ignore pattern to add, and not modify any ignore file (AC-5.2)
 - [ ] IF `cwd` is not inside a git repository, THEN THE SYSTEM SHALL not write and log `skipped-no-repo` (AC-5.3)
 
 **F6 Restore [PRD/AC-6.1–6.6]**
@@ -684,7 +698,7 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
 - [ ] WHEN SessionStart fires with `source: clear` or `compact` and a skill checkpoint exists, THE SYSTEM SHALL restore it with today's preamble and rename it `.consumed-<ts>`; on `startup` it SHALL leave it untouched (AC-6.6)
 
 **F7 Fail open [PRD/AC-7.1–7.4]**
-- [ ] IF PreCompact input is malformed or config/git fails, THEN THE SYSTEM SHALL exit 0 with no stderr shown as an error and no stdout unless instructions were fully determined (AC-7.1)
+- [ ] IF PreCompact input is malformed or config/git fails, THEN THE SYSTEM SHALL exit 0 with empty stderr and with no stdout unless the instructions were fully determined (AC-7.1)
 - [ ] IF a write fails at any point, THEN THE SYSTEM SHALL remove the temp file, leave any previous checkpoint byte-identical, exit 0 and log `failed` (AC-7.2)
 - [ ] IF any restore step fails, THEN THE SYSTEM SHALL exit 0 (AC-7.3)
 - [ ] THE SYSTEM SHALL never exit with code 2, never print a JSON `decision`, and never set `onFailure` in `hooks.json` (AC-7.4)
@@ -708,10 +722,13 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
 
 ### Implementation Gotchas
 - **How Claude Code combines user `/compact` instructions with PreCompact stdout is undocumented.** Verify once during implementation with a manual `/compact <text>` and the switch on; if the hook stdout replaces the user's text, include `custom_instructions` in the printed text (AC-2.3 holds either way).
-- **Spike harness inside the MiYo container:** a child `claude -p` can only persist transcripts under this repository's project directory (see `docs/ai/memory/tools.md`).
+- **Spike harness inside the MiYo container:** a child `claude -p` can only persist transcripts under this repository's project directory: run it from the repository root and delete its transcript afterwards (harness in the #319 spike comment; the memory entry lands in `docs/ai/memory/tools.md` with PR #327). On macOS a scratch `HOME` cannot see the keychain login (`tools.md`, `claude -p` entries).
+- **Python 3.8–3.10:** `datetime.fromisoformat('…Z')` raises; replace `Z` with `+00:00` first, or every hook checkpoint reads as expired. CI (3.11) does not catch it; the `Z` test must exercise the same code path.
+- **macOS temp paths:** `git rev-parse --show-toplevel` returns `/private/var/…` for a `/var/…` temp dir; tests compare roots with `os.path.realpath` on both sides.
 - **`compact_summary` wraps content in `<analysis>`/`<summary>` tags** (spike); extraction must take the *last* `## Session checkpoint` heading and drop a trailing `</summary>`.
 - **SessionStart(`compact`) and PostCompact run in an undocumented order**; never rely on one having run before the other (walkthrough above).
-- **`CLAUDE_PLUGIN_DATA` is unset in Bash-tool subprocesses and tests;** tests set it to a temp dir explicitly.
+- **`CLAUDE_PLUGIN_DATA` is unset in Bash-tool subprocesses and tests;** tests set it to a temp dir explicitly. No tcs-helper Python reads it yet; `checkpoint.py` is the first.
+- **Release:** the tcs-helper CHANGELOG heading `## [4.7.0] - <date>` requests the minor bump (any other heading gets a patch bump); the root CHANGELOG needs an `[Unreleased]` entry or CI's docs-sync check fails.
 - **Bats/locale gotchas from the memory bank do not apply** (pytest only), but every git subprocess in tests must use `git -C <tmp>` with `GIT_CONFIG_GLOBAL=/dev/null` to avoid touching the parent repository.
 
 ## Glossary

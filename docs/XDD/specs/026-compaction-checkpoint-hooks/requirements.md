@@ -113,7 +113,7 @@ None. The repository owner who opts a repository in is the same developer; no ot
 - **Acceptance Criteria:**
   - [ ] Given the checkpoint is on, When a manual `/compact` runs, Then the summary ends with a section headed `## Session checkpoint` listing branch, spec and phase in flight, open todos verbatim, decisions with their reasons, active files, and the single next step
   - [ ] Given the checkpoint is on, When an automatic or idle compaction runs, Then the summary ends with the same section
-  - [ ] Given the checkpoint is on And the user passes their own instructions to `/compact`, When the compaction runs, Then the summary follows the user's instructions as well as ending with the checkpoint section
+  - [ ] Given the checkpoint is on And the user passes their own instructions to `/compact`, When the compaction runs, Then the user's instructions stay in effect And the summary also ends with the checkpoint section
   - [ ] Given an item has no content (no spec in flight, no open todos), When the section is written, Then that item says so explicitly instead of being left out
 
 #### Feature 3: Checkpoint saved after compaction
@@ -202,7 +202,7 @@ None. The repository owner who opts a repository in is the same developer; no ot
 - Rule 6: A checkpoint with no writer marker counts as a `/context-bridge` checkpoint.
 
 **Edge Cases:**
-- The save after compaction and the restore after compaction may happen in either order → Expected: the outcome is the same either way: no automatic checkpoint is restored after a compaction, and a `/context-bridge` checkpoint is restored once.
+- The save after compaction and the restore after compaction may happen in either order → Expected: in either order, no automatic checkpoint is restored after the compaction, and a `/context-bridge` checkpoint is restored once. (Whether an automatic checkpoint is left over for a later `/clear` may depend on the order.)
 - Two sessions in the same repository compact at nearly the same time → Expected: the file holds one complete checkpoint, never a mix of two.
 - The checkpoint's creation time cannot be read → Expected: treated as older than 3 days and not restored.
 - The summary is empty → Expected: no checkpoint is written.
@@ -214,13 +214,13 @@ None. The repository owner who opts a repository in is the same developer; no ot
 - **Adoption:** TCS's own repositories (this one plus the MiYo repositories that install tcs-helper) opted in within two weeks of release.
 - **Engagement:** In opted-in repositories, at least 95% of compactions end with a saved automatic checkpoint or a recorded reason for skipping (skill precedence, not ignored).
 - **Quality:** 0 compactions blocked or failed by the feature; at least 90% of automatic checkpoints come from the checkpoint section rather than the full-summary fallback.
-- **Business Impact:** The "where did we leave off" question after a `/clear` or new session is answered from a restored checkpoint, with no reconstruction from git and issues, in the majority of resumed sessions (judged by the developer over the first month).
+- **Business Impact:** At least 80% of restore decisions on `/clear` or session start where an automatic checkpoint is present end in `restored` (not `expired`), measured from the outcome log over the first month.
 
 ### Tracking Requirements
 
 | Event | Properties | Purpose |
 |-------|------------|---------|
-| Checkpoint save outcome (once per compaction) | outcome: written / written-fallback / skipped-skill-precedence / skipped-not-ignored / skipped-no-repo / skipped-empty / skipped-off / failed; trigger: manual or auto; shortened: yes/no | Engagement and quality KPIs |
+| Checkpoint save outcome (once per compaction) | outcome: written / written-fallback / skipped-skill-precedence / skipped-not-ignored / skipped-no-repo / skipped-empty / skipped-off / failed; trigger: manual or auto; shortened: yes/no (for written and written-fallback) | Engagement and quality KPIs |
 | Checkpoint restore outcome (once per `/clear` or session start with a checkpoint present) | outcome: restored / expired / skipped-after-compaction / skipped-source; writer; age | Business impact and stale-restore checks |
 
 ---

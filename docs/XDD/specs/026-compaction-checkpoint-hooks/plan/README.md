@@ -127,9 +127,10 @@ pytest -q tests/tcs-helper/test_compaction_checkpoint_lib.py \
           tests/tcs-helper/test_pre_compact_checkpoint.py \
           tests/tcs-helper/test_post_compact_checkpoint.py \
           tests/tcs-helper/test_session_start_context_bridge.py \
+          tests/tcs-helper/test_compaction_checkpoint_registration.py \
           tests/test_hooks_plugin_root_quoting.py   # feature focus
 
-# Plugin manifest/hooks sanity
+# Plugin manifest/hooks smoke check (local only; not in CI; does not check SKILL.md content)
 claude plugin validate plugins/tcs-helper
 ```
 
@@ -173,7 +174,7 @@ Before this plan is ready for implementation, verify:
 | AC-4.1–4.3 | T1.2 (`writer_of`), T2.2 (applies precedence) |
 | AC-5.1–5.3 | T1.1 (`is_ignored`, `in_git_repo`), T2.2 |
 | AC-6.1–6.6 | T2.3 |
-| AC-7.1–7.4 | T1.2 (`write_atomic`), T2.1, T2.2, T2.3, T2.4 (no `onFailure`) |
+| AC-7.1–7.4 | T1.2 (`write_atomic`), T2.1, T2.2, T2.3, T2.4 (no `onFailure`, exit 0 with a broken lib) |
 | AC-8.1–8.2, AC-9.1 | T3.1 |
 | Tracking events | T1.3, emitted in T2.2/T2.3 |
 | End-to-end + AC-2.3 gotcha | T3.3 |

@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-11-30 |
-| **Current Phase** | PLAN |
+| **Current Phase** | Ready |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
 | **Last Updated** | 2026-11-30 |
@@ -16,7 +16,7 @@
 |----------|--------|-------|
 | requirements.md | completed | v1.0: 9 features (7 Must, 1 Should, 1 Could), 32 acceptance criteria |
 | solution.md | completed | v1.0: 5 components, 9 ADRs (all confirmed), 32 PRD ACs traced 1:1 |
-| plan/ | in_progress | |
+| plan/ | completed | 3 phases, 13 tasks (5 parallel); all 32 ACs traced |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -40,6 +40,8 @@
 | 2026-11-30 | SDD v1.0 approved | |
 | 2026-11-30 | Decomposition tier: Incremental | Classifier recommended Incremental (3 new components, 7 Must features, 32 ACs; no parallel work flagged). Accepted. |
 | 2026-11-30 | Model tier: hard | Classifier recommended hard (novel_pattern=true: writer marker; high_risks=1; adr_count=9). Accepted. |
+| 2026-11-30 | Plan v1.0 written; validation found 3 FAIL / 20 WARN, all fixed in spec text | Root CHANGELOG + registration test added to Directory Map; current_branch() and frontmatter-less read added to Core API; imports inside try; Python 3.8 `Z`/annotation constraints; one stderr line per decision; AC-2.3 allows echoing custom_instructions; Business Impact KPI made measurable (>=80% restored) |
+| 2026-11-30 | Spec Ready for implementation | `/tcs-workflow:implement 026` |
 
 ## Context
 
