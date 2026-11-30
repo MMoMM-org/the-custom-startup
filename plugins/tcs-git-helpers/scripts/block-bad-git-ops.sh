@@ -802,6 +802,10 @@ _check_sandbox_chained_git() {
 # command and the settings exclude `git switch *` / `git checkout *`. Cheapest
 # test first: branch resolution and the .githooks diff (git), then settings
 # (jq). Anything unresolvable allows. Runs with $PWD at the `git -C` target.
+#
+# A .githooks/ that this hook process cannot write (a read-only container
+# mount, #324) is denied before any of that: no flag or excluded command can
+# lift a mount, so the switch half-fails whatever the settings say.
 _check_sandbox_githooks_switch() {
   local clause sub target rc
   clause="$(_matching_normalized_clause "$PATTERN_BRANCH_RESUME")"
@@ -812,6 +816,12 @@ _check_sandbox_githooks_switch() {
   git diff --quiet --no-ext-diff HEAD "${target}^{commit}" -- ':(top).githooks' >/dev/null 2>&1
   rc=$?
   [ "$rc" -eq 1 ] || return 0
+  local hooks_dir
+  hooks_dir="$(git rev-parse --show-toplevel 2>/dev/null)/.githooks"
+  if [ -d "$hooks_dir" ] && [ ! -w "$hooks_dir" ]; then
+    _maybe_deny SANDBOX_GITHOOKS_SWITCH ".githooks/ differs between HEAD and '${target}', and .githooks/ is read-only here (a read-only mount, so no sandbox flag helps): the ${sub} would move HEAD and leave the old hook files behind. Run it from a terminal where .githooks/ is writable, or merge the hook PR first; to return to main after the merge, stay on this branch, run git fetch and git branch -f main origin/main, then switch"
+    return 0
+  fi
   _sc_githooks_write_denied || return 0
   case "$INPUT" in
     *dangerouslyDisableSandbox*)

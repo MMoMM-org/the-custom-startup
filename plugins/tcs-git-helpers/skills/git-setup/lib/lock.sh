@@ -83,6 +83,14 @@ _acquire() {
     return 1
   }
 
+  # A directory nobody here can write (a read-only container mount, #324)
+  # never frees up: say so instead of waiting out the timeout and blaming a
+  # lock file that does not exist.
+  if [ ! -w "$(dirname "$lock_file")" ]; then
+    printf '[tcs-git-helpers:git-setup] ERROR: %s is not writable here (read-only mount or sandbox denyWrite); run git-setup from a terminal where .githooks/ is writable\n' "$(dirname "$lock_file")" >&2
+    return 1
+  fi
+
   local timeout="${TCS_LOCK_TIMEOUT:-10}"
   local max=$((timeout * 10))
   [ "$max" -lt 1 ] && max=1

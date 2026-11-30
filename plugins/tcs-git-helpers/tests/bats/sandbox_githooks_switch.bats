@@ -181,3 +181,42 @@ _allowed() {
   _settings '{ not json'
   _allowed 'git switch hooks'
 }
+
+# --- .githooks read-only for the hook process (#324) -------------------------
+# A container can mount .githooks read-only; then no flag or excluded command
+# can rewrite it, so the switch half-fails whatever the sandbox settings say.
+
+_readonly_githooks() {
+  [ "$(id -u)" -ne 0 ] || skip "root can write a read-only directory"
+  chmod a-w "$REPO/.githooks"
+}
+
+teardown() {
+  [ -d "$REPO/.githooks" ] && chmod u+w "$REPO/.githooks" 2>/dev/null || true
+}
+
+@test "R1 read-only .githooks: denied without any sandbox settings" {
+  _readonly_githooks
+  _denied 'git switch hooks'
+  _has "$output" "read-only"
+  _has "$output" "git branch -f main origin/main"
+}
+
+@test "R2 read-only .githooks: dangerouslyDisableSandbox does not help, denied" {
+  _template
+  _readonly_githooks
+  _hook_json '{"tool_name":"Bash","tool_input":{"command":"git switch hooks","dangerouslyDisableSandbox":true}}'
+  _has "$output" "[$RULE]"
+}
+
+@test "R3 read-only .githooks: an excluded bare switch is denied too" {
+  _settings '{"sandbox":{"excludedCommands":["git switch *"]}}'
+  _readonly_githooks
+  _denied 'git switch hooks'
+}
+
+@test "R4 read-only .githooks: identical hooks and the override stay allowed" {
+  _readonly_githooks
+  _allowed 'git switch same'
+  _allowed 'CLAUDE_ALLOW_SANDBOX_GITHOOKS_SWITCH=1 git switch hooks'
+}

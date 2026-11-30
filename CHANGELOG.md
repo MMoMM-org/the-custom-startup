@@ -45,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **tcs-git-helpers handles a read-only `.githooks/` mount (#324).** In a container that mounts
+  `.githooks/` read-only, `git-setup` reported a lock held by another run that did not exist, and
+  the branch-switch guard trusted `dangerouslyDisableSandbox`, which cannot lift a mount. The lock
+  now says the directory is not writable, the guard denies a hook-changing switch whenever the
+  hook process cannot write `.githooks/`, and the docs give the host-terminal commands.
+
 - **tcs-git-helpers stops a sandboxed branch switch from half-failing on `.githooks/` (#322).**
   With `.githooks/` write-protected, `git switch` to a branch with different hooks moved HEAD and
   left the old hook files behind for a later `git commit -a`. The new rule

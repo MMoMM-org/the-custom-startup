@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.6.4] - 2026-11-30
+
+### Fixed
+
+- **A read-only `.githooks/` mount is reported as such (#324).** Some containers bind-mount
+  `.githooks/` read-only, so nothing inside them can write it, `dangerouslyDisableSandbox` and `!`
+  included. `lib/lock.sh acquire` waited out its timeout and blamed `another setup run`; it now
+  stops at once with `… is not writable here`. `SANDBOX_GITHOOKS_SWITCH` stayed silent on a call
+  with `dangerouslyDisableSandbox`; it now denies a hook-changing branch switch whenever the hook
+  process cannot write `.githooks/`, regardless of the sandbox settings, and its message gives the
+  safe way back to `main` after a hook PR merges (`git fetch`, `git branch -f main origin/main`,
+  then switch). `git-setup` and `references/sandbox-and-git-config.md` document running the setup
+  from a host terminal.
+
 ## [2.6.3] - 2026-11-29
 
 ### Fixed

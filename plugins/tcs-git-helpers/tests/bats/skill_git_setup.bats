@@ -588,6 +588,19 @@ _make_clean_repo() {
   [ -f .githooks/.setup.lock ]
 }
 
+@test "C27c lock.sh acquire on a read-only .githooks/ says it is not writable, not that another run holds it (#324)" {
+  [ "$(id -u)" -ne 0 ] || skip "root can write a read-only directory"
+  _make_clean_repo "$TEST_TMP/lockrepo"
+  cd "$TEST_TMP/lockrepo"
+  mkdir -p .githooks
+  chmod a-w .githooks
+  run env TCS_LOCK_TIMEOUT=5 "$LIB_DIR/lock.sh" acquire
+  chmod u+w .githooks
+  [ "$status" -ne 0 ]
+  _has "$output" "not writable"
+  _lacks "$output" "another setup run"
+}
+
 @test "C28 lock.sh: second concurrent acquire fails while first holds" {
   _make_clean_repo "$TEST_TMP/lockrepo"
   cd "$TEST_TMP/lockrepo"
