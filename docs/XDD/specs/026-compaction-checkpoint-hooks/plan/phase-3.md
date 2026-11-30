@@ -1,0 +1,61 @@
+---
+title: "Phase 3: Skill, Docs and End-to-End Validation"
+status: pending
+version: "1.0"
+phase: 3
+---
+
+# Phase 3: Skill, Docs and End-to-End Validation
+
+## Phase Context
+
+**GATE**: Read all referenced files before starting this phase.
+
+**Specification References**:
+- `[ref: SDD/Acceptance Criteria F8, F9; lines: 692-697]`
+- `[ref: SDD/Directory Map; lines: 266-286]` docs to update
+- `[ref: SDD/Known Technical Issues; lines: 701-705]` missing context_bridge row in `docs/reference/plugins.md`
+- `[ref: SDD/Implementation Gotchas; lines: 709-715]` AC-2.3 verification and the container spike harness
+- `[ref: SDD/Deployment View; lines: 547-557]` opt-in key and rollback
+
+**Key Decisions**:
+- ADR-3: the skill writes `writer: skill`; it replaces `writer: hook` files without the 5-minute question.
+- ADR-4: the skill already resolves the git root; keep it.
+- Skill edits go through `/tcs-helper:skill-author` audit before commit (repository rule).
+
+**Dependencies**:
+- Phase 2 complete. T3.1 and T3.2 are independent; T3.3 needs both and Phase 2.
+
+---
+
+## Tasks
+
+Brings the user-run skill in line with the file contract, documents the feature, and proves it in a real Claude Code compaction.
+
+- [ ] **T3.1 context-bridge skill: writer marker, precedence, ignore pattern** `[activity: skill-authoring]` `[parallel: true]`
+
+  1. Prime: `plugins/tcs-helper/skills/context-bridge/SKILL.md` L39-L141 (pre-write checks, format, 5-minute rule, gitignore step) `[ref: SDD/Acceptance Criteria F8, F9; lines: 692-697]`
+  2. Test: walk the skill workflow by hand against three fixture states: (a) `writer: hook` file 1 min old ⇒ overwritten without a question, new file has `writer: skill`; (b) skill file 1 min old ⇒ question asked as today; (c) repo without ignore rule ⇒ the appended line is `.claude/.session-checkpoint*`, and `git check-ignore` then covers `.consumed-x.md` and `.expired-x.md`
+  3. Implement: SKILL.md — add `writer: skill` to the frontmatter format; scope the 5-minute question to files whose writer is not `hook`; change the gitignore pattern; mention the automatic checkpoint and the `[tcs] compaction_checkpoint` key in one short paragraph
+  4. Validate: `/tcs-helper:skill-author` audit passes; copy into the plugin cache and marketplace for a live check per the repository CLAUDE.md testing path, then `/reload-plugins`
+  5. Success: `[ref: PRD/AC-8.1, AC-8.2, AC-9.1]`
+
+- [ ] **T3.2 Documentation** `[activity: documentation]` `[parallel: true]`
+
+  1. Prime: hook tables in `plugins/tcs-helper/README.md` (L86-95) and `docs/reference/plugins.md` (L87-95); `plugins/tcs-helper/CHANGELOG.md` convention `[ref: SDD/Directory Map; lines: 266-286]`
+  2. Test: a reader can answer from the docs alone: how to switch it on, what it writes and where, when it is restored, why nothing was written (ignore rule, skill precedence), where the outcome log lives
+  3. Implement: README hook table rows for `PreCompact pre_compact_checkpoint.py` and `PostCompact post_compact_checkpoint.py`, updated `SessionStart session_start_context_bridge.py` purpose, an "Automatic compaction checkpoint" subsection with the opt-in key; `docs/reference/plugins.md` gets the missing context_bridge row plus the new rows; CHANGELOG entry referencing #319
+  4. Validate: links and paths in the docs resolve; wording matches the SDD terms (hook checkpoint, skill checkpoint, consumed, expired)
+  5. Success: docs cover the opt-in, restore and skip rules `[ref: PRD/Constraints]`
+
+- [ ] **T3.3 End-to-end compaction check** `[activity: validate]` `[model: hard]`
+
+  1. Prime: spike harness in the #319 comment; container gotcha in `docs/ai/memory/tools.md` (run the child `claude -p` from the repository root, delete its transcript afterwards) `[ref: SDD/Implementation Gotchas; lines: 709-715]`
+  2. Test: with the branch's hooks loaded via `--settings` (or the plugin copied for testing) and `[tcs] compaction_checkpoint = true` in a temp repo: (a) `/compact` ⇒ `.claude/.session-checkpoint.md` exists with `writer: hook`, `section_found: true`; (b) `/compact focus on the retry limit` ⇒ the summary honours the user text **and** ends with the checkpoint section (records how Claude Code combines the two; if the hook text replaced the user's, add `custom_instructions` to the printed text and re-run); (c) a fresh `claude -p` session in the same repo (SessionStart `startup`) receives the restored checkpoint and the file is renamed `.consumed-…`; (d) the outcome log has one `save` and one `restore` line
+  3. Implement: fixes from findings only; record any deviation in this file
+  4. Validate: full `pytest -q -rs` green on the branch; spike transcripts deleted
+  5. Success: the primary journey works in a real Claude Code run `[ref: PRD/Primary User Journey]`; `[ref: PRD/AC-2.3]` verified against the live combination behaviour
+
+- [ ] **T3.4 Phase Validation** `[activity: validate]`
+
+  - Run `pytest -q -rs` and `claude plugin validate plugins/tcs-helper`. Tick each of the 32 SDD acceptance criteria against a named test or the T3.1/T3.3 walkthrough. Confirm no file outside the SDD Directory Map changed.
