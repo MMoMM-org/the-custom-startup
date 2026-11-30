@@ -310,8 +310,16 @@ when the call is the bare git command and the settings exclude
 `git switch *` / `git checkout *`. A branch that does not resolve, a git error
 or unreadable settings allow the call.
 
+A `.githooks/` that the hook process itself cannot write is denied before the
+settings are read: a container can bind-mount it read-only, and then neither
+`dangerouslyDisableSandbox` nor `!` at the prompt can rewrite it (#324). The
+deny message then says the directory is read-only.
+
 Fix: run the switch outside the sandbox (`! git switch <b>` at the prompt), or
-merge the hook PR first. Override: `CLAUDE_ALLOW_SANDBOX_GITHOOKS_SWITCH=1` as
+merge the hook PR first. With a read-only mount, run it from a terminal where
+`.githooks/` is writable (the host). To return to `main` after the hook PR
+merged, stay on the branch, run `git fetch` and `git branch -f main origin/main`,
+then switch: both sides now carry the same hooks. Override: `CLAUDE_ALLOW_SANDBOX_GITHOOKS_SWITCH=1` as
 the first token, single use, audited.
 
 The installed `pre-commit` catches the consequence too: it refuses a commit
@@ -321,6 +329,19 @@ from the files git-setup writes next to the hooks (`.claude/.gitignore`,
 updates are their own commit. Allowed with `TCS_ALLOW_MIXED_HOOK_COMMIT=1`, or
 under the git-setup sentinel `TCS_GIT_HELPERS_SETUP_ACTIVE=1`. To unstage the
 hook files: `git reset -q -- .githooks`.
+
+### A read-only `.githooks/` mount
+
+Some containers mount `.githooks/` read-only. Nothing inside the container can
+write it, so `git-setup` cannot install or update hooks there: `lib/lock.sh`
+stops with `… is not writable here` (#324). Run the setup from a host terminal.
+The container's plugin cache path does not exist on the host; use the plugin's
+own copy in a checkout of this repository, or the host's plugin cache:
+
+```bash
+L=plugins/tcs-git-helpers/skills/git-setup/lib
+"$L/lock.sh" acquire && "$L/install_files.sh"; "$L/lock.sh" release
+```
 
 ### Repairing a half-done command
 

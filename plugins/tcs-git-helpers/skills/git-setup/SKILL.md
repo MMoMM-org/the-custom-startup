@@ -94,6 +94,8 @@ The helper writes `<repo>/.githooks/.setup.lock` containing `<pid>:<unix-timesta
 
 If acquire fails, surface the error (`another setup run holds .githooks/.setup.lock`) and exit non-zero — do NOT force-remove a foreign lock.
 
+If it fails with `… is not writable here`, `.githooks/` is read-only for every process in this environment (a read-only container mount, or the sandbox's `denyWrite`). `dangerouslyDisableSandbox` and `!` do not help against a mount. Stop, and give the user the commands to run from a terminal where `.githooks/` is writable, from `references/sandbox-and-git-config.md` § "A read-only `.githooks/` mount" (#324).
+
 **Ordering note.** The lock is acquired FIRST (before conflict detection) so two concurrent runs serialize across the whole detect→install sequence, not just the write. Acquiring creates `<repo>/.githooks/` plus the bare `.setup.lock` before step 2 runs, so on a fresh repo the conflict detector sees a `.githooks/` that contains only the lock. `detect_conflicts.sh` explicitly ignores a `.githooks/` that holds nothing but `.setup.lock` (or is otherwise empty) and treats it as a clean install — the lock never counts as a pre-existing foreign hook set. `install_files.sh` (step 4) also writes `.githooks/.gitignore` so `.setup.lock` is never committed.
 
 ### 2. Detect conflicts
@@ -182,7 +184,7 @@ Always print a structured summary listing:
 - Any conflicts or warnings encountered.
 - Submodules listed (not recursed) per M10 AC6.
 - Reminder: setup did NOT auto-commit; Marcus reviews via `git status` then commits. Commit the setup output on its own: `pre-commit` refuses a commit that mixes `.githooks/*` with other paths, apart from `.claude/.gitignore`, `.claude/settings.json` and `.github/workflows/pr-title-check.yml` (#322).
-- With `--update`, when `.githooks` is in `sandbox.filesystem.denyWrite`: warn that the sandbox cannot rewrite `.githooks/`, so a sandboxed branch switch between branches whose hooks differ moves HEAD and leaves the old hook files behind (#322). Until the hook PR is merged, switch branches outside the sandbox (`! git switch <b>`). Afterwards, switch to `main` outside the sandbox, or merge the hook PR before switching. `block-bad-git-ops.sh` denies such a switch as `SANDBOX_GITHOOKS_SWITCH`.
+- With `--update`, when `.githooks` is in `sandbox.filesystem.denyWrite`: warn that the sandbox cannot rewrite `.githooks/`, so a sandboxed branch switch between branches whose hooks differ moves HEAD and leaves the old hook files behind (#322). Until the hook PR is merged, switch branches outside the sandbox (`! git switch <b>`). Afterwards, stay on the hook branch, run `git fetch` and `git branch -f main origin/main`, then switch: both sides carry the same hooks. `block-bad-git-ops.sh` denies such a switch as `SANDBOX_GITHOOKS_SWITCH`.
 
 Release the lock on EVERY exit path — success, abort (exit 2), conflict that the user declines, and any error in between:
 

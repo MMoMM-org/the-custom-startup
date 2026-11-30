@@ -88,7 +88,9 @@ and exits 0 without an upstream, so `block-bad-git-ops.sh` denies such a chain
 (`SANDBOX_CHAINED_GIT`) once the template is applied. Because `.githooks/` is write-protected, a
 sandboxed `git switch <b>` to a branch with different hooks would move HEAD and leave the old hook
 files behind; it is denied (`SANDBOX_GITHOOKS_SWITCH`) with the advice to run it outside the
-sandbox (`! git switch <b>`) or merge the hook PR first. Limits
+sandbox (`! git switch <b>`) or merge the hook PR first. A `.githooks/` mounted read-only (some
+containers) is denied the same way, whatever the sandbox settings; run `git-setup` from the host
+then. Limits
 and the reasoning: [sandbox-and-git-config.md](references/sandbox-and-git-config.md#sandbox-compatible-git).
 
 ## How It Works
