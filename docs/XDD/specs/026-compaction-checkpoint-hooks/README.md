@@ -1,0 +1,45 @@
+# Specification: 026-compaction-checkpoint-hooks
+
+## Status
+
+| Field | Value |
+|-------|-------|
+| **Created** | 2026-11-30 |
+| **Current Phase** | SDD |
+| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
+| **Model tier** | {{MODEL_TIER}} |
+| **Last Updated** | 2026-11-30 |
+
+## Documents
+
+| Document | Status | Notes |
+|----------|--------|-------|
+| requirements.md | completed | v1.0: 9 features (7 Must, 1 Should, 1 Could), 32 acceptance criteria |
+| solution.md | in_progress | |
+| plan/ | pending | |
+
+**Status values**: `pending` | `in_progress` | `completed` | `skipped`
+
+**Decomposition tier**: `Direct` (no plan) | `Incremental` (phase plan). Set by the classifier at the decomposition step and confirmed by the user; leave the placeholder until then. Read back by `spec.py --read`, which treats anything it does not recognise as absent.
+
+**Model tier**: `routine` | `hard` | `frontier`. The classifier recommends it at the decomposition step and the user confirms it; leave the placeholder until then. `spec.py --read` treats anything it does not recognise as absent.
+
+## Decisions Log
+
+| Date | Decision | Rationale |
+|------|----------|-----------|
+| 2026-11-30 | Spec created from #319 after the PreCompact spike | Spike showed the summary honors PreCompact instructions exactly; PostCompact receives `compact_summary` |
+| 2026-11-30 | Start with PRD, Standard research mode | Small scope: one plugin, two hooks, one restore change |
+| 2026-11-30 | Opt-in via `.claude/startup.toml` `[tcs]` key (repo over global) | TCS config already lives there; needs a new fail-open reader since no tcs-helper hook reads startup.toml today |
+| 2026-11-30 | PostCompact never overwrites an unconsumed skill-written checkpoint, whatever its age | The skill checkpoint is the user's deliberate one; it is consumed at the next restore anyway |
+| 2026-11-30 | Hook-written checkpoint restored on `clear` and on the next `startup`, only if at most 3 days old; never on `compact` | User choice (option 2 with a 3-day limit): covers a terminal closed after an idle compaction; on `compact` the summary is already in context |
+| 2026-11-30 | Hook writes only if `git check-ignore` covers the checkpoint path; otherwise skips with a stderr note, never edits .gitignore | Summary can carry conversation content; a tracked file must not be edited silently |
+| 2026-11-30 | PRD v1.0 approved; written in one pass (brainstorm and per-section review skipped) | #319 analysis, spike and the four decisions above already covered problem, scope and success criteria |
+| 2026-11-30 | Checkpoint records its writer (e.g. frontmatter `writer: hook`) | PostCompact vs SessionStart(compact) order is undocumented; a writer marker makes "no double restore" order-independent |
+
+## Context
+
+Issue #319: context-bridge writes a checkpoint only when the user runs the skill, so automatic and idle compactions leave none. Proposed: a `PreCompact` hook steers the summary to end with a `## Session checkpoint` section; a `PostCompact` hook saves that section as the checkpoint. Analysis, benefits, risks and spike results are in the #319 comments.
+
+---
+*This file is managed by the xdd-meta skill.*
