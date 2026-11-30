@@ -494,3 +494,110 @@ def test_instructions_state_empty_items_and_are_additional():
 def test_instructions_are_plain_text_under_limit():
     assert not INSTRUCTIONS.lstrip().startswith('{')
     assert 0 < len(INSTRUCTIONS) < 10000
+
+
+# --- T1.3: outcome log (ADR-8) ----------------------------------------------
+
+import json  # noqa: E402
+
+from lib.checkpoint import LOG_FILENAME, log_outcome  # noqa: E402
+
+LONG_SUMMARY = 'conversation text ' * 500
+
+
+def _log_lines(directory):
+    return (directory / LOG_FILENAME).read_text(encoding='utf-8').splitlines()
+
+
+def test_log_outcome_appends_one_json_line_with_fields(tmp_path, monkeypatch, capfd):
+    data = tmp_path / 'plugin-data'
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(data))
+    log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'written',
+                 'trigger': 'auto', 'truncated': False})
+    lines = _log_lines(data)
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record['event'] == 'save'
+    assert record['repo'] == '/r'
+    assert record['outcome'] == 'written'
+    assert record['trigger'] == 'auto'
+    assert record['truncated'] is False
+    datetime.strptime(record['ts'], '%Y-%m-%dT%H:%M:%SZ')
+    err = capfd.readouterr().err
+    assert err.count('\n') == 1
+    assert err == '[tcs-helper] compaction-checkpoint: save written\n'
+
+
+def test_log_outcome_appends_not_overwrites(tmp_path, monkeypatch):
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(tmp_path))
+    log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'written'})
+    log_outcome({'event': 'restore', 'repo': '/r', 'outcome': 'restored',
+                 'source': 'compact', 'writer': 'hook', 'age_seconds': 12.5})
+    lines = _log_lines(tmp_path)
+    assert len(lines) == 2
+    second = json.loads(lines[1])
+    assert second['source'] == 'compact'
+    assert second['writer'] == 'hook'
+    assert second['age_seconds'] == 12.5
+
+
+def test_log_outcome_stderr_carries_note(tmp_path, monkeypatch, capfd):
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(tmp_path))
+    log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'skipped-not-ignored'},
+                note='add .claude/.session-checkpoint.md to .gitignore')
+    err = capfd.readouterr().err
+    assert err.count('\n') == 1
+    assert err == ('[tcs-helper] compaction-checkpoint: save skipped-not-ignored: '
+                   'add .claude/.session-checkpoint.md to .gitignore\n')
+    assert 'note' not in json.loads(_log_lines(tmp_path)[0])
+
+
+def test_log_outcome_without_variable_writes_no_file_but_stderr(tmp_path, monkeypatch, capfd):
+    monkeypatch.delenv('CLAUDE_PLUGIN_DATA', raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'skipped-off'},
+                       note='hint') is None
+    assert list(tmp_path.iterdir()) == []
+    assert capfd.readouterr().err == '[tcs-helper] compaction-checkpoint: save skipped-off: hint\n'
+
+
+def test_log_outcome_empty_variable_writes_no_file(tmp_path, monkeypatch, capfd):
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', '')
+    monkeypatch.chdir(tmp_path)
+    log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'failed'})
+    assert list(tmp_path.iterdir()) == []
+    assert capfd.readouterr().err.count('\n') == 1
+
+
+def test_log_outcome_unwritable_directory_is_ignored(tmp_path, monkeypatch, capfd):
+    blocker = tmp_path / 'not-a-dir'
+    blocker.write_text('x')
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(blocker / 'sub'))
+    assert log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'written'}) is None
+    assert blocker.read_text() == 'x'
+    assert capfd.readouterr().err.count('\n') == 1
+
+
+def test_log_outcome_drops_disallowed_keys_and_values(tmp_path, monkeypatch, capfd):
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(tmp_path))
+    log_outcome({'event': 'save', 'repo': '/r', 'outcome': 'written',
+                 'compact_summary': LONG_SUMMARY, 'body': LONG_SUMMARY,
+                 'trigger': ['auto'], 'ts': 'forged'})
+    line = _log_lines(tmp_path)[0]
+    record = json.loads(line)
+    assert set(record) == {'ts', 'event', 'repo', 'outcome'}
+    assert record['ts'] != 'forged'
+    assert 'conversation text' not in line
+    assert 'conversation text' not in capfd.readouterr().err
+
+
+def test_log_outcome_keeps_non_ascii_unescaped(tmp_path, monkeypatch):
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(tmp_path))
+    log_outcome({'event': 'save', 'repo': '/Users/jürgen/r', 'outcome': 'written'})
+    assert '/Users/jürgen/r' in _log_lines(tmp_path)[0]
+
+
+def test_log_outcome_never_raises_on_bad_event(monkeypatch, capfd):
+    monkeypatch.delenv('CLAUDE_PLUGIN_DATA', raising=False)
+    assert log_outcome(None) is None
+    assert log_outcome({}) is None

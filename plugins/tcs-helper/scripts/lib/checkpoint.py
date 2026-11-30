@@ -1,4 +1,5 @@
-"""Compaction checkpoint core (spec 026): switch, git helpers and checkpoint file model.
+"""Compaction checkpoint core (spec 026): switch, git helpers, checkpoint file model
+and outcome log.
 
 Every public function is exception-safe: on any fault it returns a sentinel
 (False, None) instead of raising, so the hooks built on it fail open. Nothing
@@ -11,8 +12,10 @@ reads strings only; this one reads bare booleans and never raises (SDD ADR-2).
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
 from datetime import datetime, timezone
 from typing import Dict, List, NamedTuple, Optional
 
@@ -334,5 +337,54 @@ def rename_aside(path: Optional[str], kind: str) -> None:
             os.path.dirname(path), '.session-checkpoint.{}-{}.md'.format(kind, stamp)
         )
         os.rename(path, target)
+    except Exception:
+        pass
+
+
+# --- outcome log (ADR-8) ----------------------------------------------------
+
+LOG_FILENAME = 'compaction-checkpoint.jsonl'
+LOG_KEYS = (
+    'event', 'repo', 'outcome', 'trigger', 'source', 'writer', 'age_seconds', 'truncated',
+)
+_LOG_VALUE_TYPES = (str, int, float, bool, type(None))
+STDERR_PREFIX = '[tcs-helper] compaction-checkpoint: '
+
+
+def _allowed_fields(event) -> Dict:
+    try:
+        return {
+            key: event[key] for key in LOG_KEYS
+            if key in event and isinstance(event[key], _LOG_VALUE_TYPES)
+        }
+    except Exception:
+        return {}
+
+
+def log_outcome(event: Dict, note: Optional[str] = None) -> None:
+    """Append one JSON line (``ts`` plus allow-listed keys only, so no
+    conversation text) to ``$CLAUDE_PLUGIN_DATA/compaction-checkpoint.jsonl``
+    and write one stderr line, which carries ``note`` when given.
+
+    The file write is skipped when the variable is unset or empty; the stderr
+    line is written regardless. Every fault is swallowed.
+    """
+    fields = _allowed_fields(event)
+    try:
+        directory = os.environ.get('CLAUDE_PLUGIN_DATA', '')
+        if directory:
+            record = {'ts': datetime.now(timezone.utc).strftime(CREATED_FORMAT)}
+            record.update(fields)
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, LOG_FILENAME), 'a', encoding='utf-8') as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+    except Exception:
+        pass
+    try:
+        line = STDERR_PREFIX + '{} {}'.format(fields.get('event', ''), fields.get('outcome', ''))
+        if note:
+            line += ': ' + str(note)
+        sys.stderr.write(line.replace('\n', ' ') + '\n')
+        sys.stderr.flush()
     except Exception:
         pass
