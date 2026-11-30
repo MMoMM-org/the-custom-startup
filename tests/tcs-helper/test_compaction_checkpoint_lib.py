@@ -247,3 +247,250 @@ def test_current_branch_none_on_detached_head(git_repo):
 
 def test_current_branch_none_outside_git(outside_git):
     assert current_branch(str(outside_git)) is None
+
+
+# --- checkpoint file model (T1.2) -------------------------------------------
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+import lib.checkpoint as checkpoint_module  # noqa: E402
+from lib.checkpoint import (  # noqa: E402
+    INSTRUCTIONS,
+    age_seconds,
+    extract_section,
+    read_checkpoint,
+    rename_aside,
+    render,
+    write_atomic,
+    writer_of,
+)
+
+# Frontmatter as the /context-bridge skill writes it (context-bridge/SKILL.md).
+SKILL_CHECKPOINT = (
+    '---\n'
+    'created: 2026-11-30T10:00:00Z\n'
+    'branch: feat/x\n'
+    'recommendation: compact\n'
+    'recommendation_reason: spec phase done, context noisy\n'
+    '---\n'
+    '\n'
+    '# Session Checkpoint\n'
+    '\n'
+    '## Where I left off\n'
+    'Halfway through T1.2.\n'
+)
+
+NOW = datetime(2026, 11, 30, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _write_cp(tmp_path, text):
+    path = tmp_path / '.session-checkpoint.md'
+    path.write_text(text, encoding='utf-8')
+    return str(path)
+
+
+def _cp_with_created(tmp_path, created):
+    return read_checkpoint(_write_cp(tmp_path, '---\ncreated: {}\n---\nbody\n'.format(created)))
+
+
+def test_read_checkpoint_parses_skill_frontmatter(tmp_path):
+    cp = read_checkpoint(_write_cp(tmp_path, SKILL_CHECKPOINT))
+    assert cp.meta == {
+        'created': '2026-11-30T10:00:00Z',
+        'branch': 'feat/x',
+        'recommendation': 'compact',
+        'recommendation_reason': 'spec phase done, context noisy',
+    }
+    assert cp.body.startswith('\n# Session Checkpoint\n')
+    assert cp.body.endswith('Halfway through T1.2.\n')
+
+
+def test_read_checkpoint_missing_file_is_none(tmp_path):
+    assert read_checkpoint(str(tmp_path / 'absent.md')) is None
+
+
+def test_read_checkpoint_unreadable_path_is_none(tmp_path):
+    assert read_checkpoint(str(tmp_path)) is None
+
+
+def test_read_checkpoint_without_frontmatter_keeps_whole_file_as_body(tmp_path):
+    cp = read_checkpoint(_write_cp(tmp_path, '# body\n'))
+    assert cp.meta == {}
+    assert cp.body == '# body\n'
+
+
+def test_writer_of_hook_only_for_writer_hook(tmp_path):
+    hook = read_checkpoint(_write_cp(tmp_path, '---\nwriter: hook\n---\nx\n'))
+    assert writer_of(hook) == 'hook'
+
+
+@pytest.mark.parametrize('text', [
+    SKILL_CHECKPOINT,
+    '---\nwriter: skill\n---\nx\n',
+    '---\nwriter: other\n---\nx\n',
+    '# no frontmatter\n',
+])
+def test_writer_of_is_skill_for_absent_or_other_writer(tmp_path, text):
+    assert writer_of(read_checkpoint(_write_cp(tmp_path, text))) == 'skill'
+
+
+@pytest.mark.parametrize('created', ['2026-11-30T10:00:00Z', '2026-11-30T10:00:00+00:00'])
+def test_age_seconds_accepts_z_and_offset_forms(tmp_path, created):
+    assert age_seconds(_cp_with_created(tmp_path, created), NOW) == 7200.0
+
+
+def test_age_seconds_reads_what_render_writes(tmp_path):
+    text = render({'writer': 'hook', 'trigger': 'auto', 'branch': 'b', 'section_found': True}, 'x')
+    age = age_seconds(read_checkpoint(_write_cp(tmp_path, text)), datetime.now(timezone.utc))
+    assert age is not None and 0 <= age < 60
+
+
+def test_age_seconds_naive_created_is_treated_as_utc(tmp_path):
+    assert age_seconds(_cp_with_created(tmp_path, '2026-11-30T11:00:00'), NOW) == 3600.0
+
+
+@pytest.mark.parametrize('created', ['garbage', '', '2026-13-45T99:00:00Z'])
+def test_age_seconds_none_for_garbage(tmp_path, created):
+    assert age_seconds(_cp_with_created(tmp_path, created), NOW) is None
+
+
+def test_age_seconds_none_when_created_missing(tmp_path):
+    assert age_seconds(read_checkpoint(_write_cp(tmp_path, '# body\n')), NOW) is None
+
+
+def test_extract_section_takes_last_heading_and_drops_summary_tag():
+    summary = (
+        '<analysis>\nI will end with:\n## Session checkpoint\n- draft\n</analysis>\n'
+        '<summary>\nWork summary.\n\n## Session checkpoint\n- Branch: feat/x\n'
+        '- Next step: run tests\n</summary>\ntrailing junk\n'
+    )
+    assert extract_section(summary) == (
+        '## Session checkpoint\n- Branch: feat/x\n- Next step: run tests'
+    )
+
+
+def test_extract_section_allows_trailing_whitespace_on_heading():
+    assert extract_section('intro\n## Session checkpoint   \n- a\n') == '## Session checkpoint   \n- a'
+
+
+def test_extract_section_ignores_heading_with_other_text():
+    assert extract_section('## Session checkpoints\n- a\n## Session checkpoint notes\n') is None
+
+
+def test_extract_section_none_when_absent():
+    assert extract_section('just a summary\n') is None
+
+
+def _render(section_found=True, body='## Session checkpoint\n- a', branch='feat/x'):
+    meta = {'writer': 'hook', 'trigger': 'manual', 'branch': branch, 'section_found': section_found}
+    return render(meta, body)
+
+
+def test_render_emits_frontmatter_heading_and_body(tmp_path):
+    text = _render()
+    lines = text.split('\n')
+    assert lines[0] == '---'
+    assert lines[1].startswith('created: ')
+    assert lines[1].endswith('Z')
+    datetime.strptime(lines[1][len('created: '):], '%Y-%m-%dT%H:%M:%SZ')
+    assert lines[2:8] == [
+        'branch: feat/x', 'writer: hook', 'trigger: manual',
+        'section_found: true', 'truncated: false', '---',
+    ]
+    assert '\n# Session Checkpoint (automatic)\n\n## Session checkpoint\n- a' in text
+    assert 'Checkpoint section missing' not in text
+    assert 'Truncated' not in text
+    cp = read_checkpoint(_write_cp(tmp_path, text))
+    assert writer_of(cp) == 'hook'
+    assert cp.meta['section_found'] == 'true'
+
+
+def test_render_none_branch_writes_empty_value():
+    assert '\nbranch: \n' in _render(branch=None)
+
+
+def test_render_fallback_note_when_section_missing():
+    text = _render(section_found=False, body='Full summary.')
+    assert 'section_found: false\n' in text
+    assert (
+        '# Session Checkpoint (automatic)\n\n'
+        '_Checkpoint section missing; full compaction summary follows._\n\nFull summary.'
+    ) in text
+
+
+def test_render_caps_body_at_9000_chars_with_note():
+    body = 'a' * 11999 + 'b'
+    text = _render(section_found=False, body=body)
+    assert 'truncated: true\n' in text
+    assert 'a' * 9000 in text
+    assert 'a' * 9001 not in text
+    assert text.rstrip('\n').endswith(
+        '# Session Checkpoint (automatic)\n\n'
+        '_Checkpoint section missing; full compaction summary follows._\n\n'
+        + 'a' * 9000 + '\n\n_Truncated to fit the restore limit._'
+    )
+
+
+def test_render_body_of_exactly_9000_is_not_truncated():
+    text = _render(body='a' * 9000)
+    assert 'truncated: false\n' in text
+    assert 'Truncated' not in text
+
+
+def test_write_atomic_writes_checkpoint(tmp_path):
+    assert write_atomic(str(tmp_path), 'new\n') is True
+    assert (tmp_path / '.claude' / '.session-checkpoint.md').read_bytes() == b'new\n'
+    assert os.listdir(str(tmp_path / '.claude')) == ['.session-checkpoint.md']
+
+
+def test_write_atomic_replace_failure_keeps_old_file(tmp_path, monkeypatch):
+    target = tmp_path / '.claude' / '.session-checkpoint.md'
+    target.parent.mkdir()
+    target.write_bytes(b'old \xc3\xa4\n')
+
+    def failing_replace(src, dst):
+        raise OSError('injected')
+
+    monkeypatch.setattr(checkpoint_module.os, 'replace', failing_replace)
+    assert write_atomic(str(tmp_path), 'new\n') is False
+    assert target.read_bytes() == b'old \xc3\xa4\n'
+    assert os.listdir(str(tmp_path / '.claude')) == ['.session-checkpoint.md']
+
+
+def test_write_atomic_returns_false_when_root_is_a_file(tmp_path):
+    blocker = tmp_path / 'file'
+    blocker.write_text('x')
+    assert write_atomic(str(blocker), 'new\n') is False
+
+
+@pytest.mark.parametrize('kind', ['consumed', 'expired'])
+def test_rename_aside_moves_file_to_timestamped_name(tmp_path, kind):
+    path = _write_cp(tmp_path, 'x\n')
+    assert rename_aside(path, kind) is None
+    names = os.listdir(str(tmp_path))
+    assert len(names) == 1
+    prefix = '.session-checkpoint.{}-'.format(kind)
+    assert names[0].startswith(prefix) and names[0].endswith('.md')
+    datetime.strptime(names[0][len(prefix):-len('.md')], '%Y%m%d-%H%M%S')
+
+
+def test_rename_aside_swallows_errors(tmp_path):
+    assert rename_aside(str(tmp_path / 'absent.md'), 'consumed') is None
+    assert rename_aside(None, 'expired') is None
+
+
+def test_instructions_name_all_six_items():
+    for item in ('Branch', 'Spec', 'Open todos', 'Decisions', 'Active files', 'Next step'):
+        assert item in INSTRUCTIONS
+    assert '## Session checkpoint' in INSTRUCTIONS
+
+
+def test_instructions_state_empty_items_and_are_additional():
+    lowered = INSTRUCTIONS.lower()
+    assert "'none'" in lowered
+    assert 'in addition to any other instructions' in lowered
+
+
+def test_instructions_are_plain_text_under_limit():
+    assert not INSTRUCTIONS.lstrip().startswith('{')
+    assert 0 < len(INSTRUCTIONS) < 10000

@@ -1,4 +1,4 @@
-"""Compaction checkpoint core (spec 026): switch, root resolution and git helpers.
+"""Compaction checkpoint core (spec 026): switch, git helpers and checkpoint file model.
 
 Every public function is exception-safe: on any fault it returns a sentinel
 (False, None) instead of raising, so the hooks built on it fail open. Nothing
@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import Dict, List, NamedTuple, Optional
 
 GIT_TIMEOUT_SECONDS = 5
 SWITCH_SECTION = 'tcs'
@@ -159,3 +160,179 @@ def is_ignored(root: Optional[str], path: Optional[str]) -> bool:
         return result is not None and result.returncode == 0
     except Exception:
         return False
+
+
+# --- checkpoint file model (ADR-3, ADR-5, ADR-6, ADR-9) ---------------------
+
+BODY_CAP_CHARS = 9000
+SECTION_HEADING = '## Session checkpoint'
+HOOK_HEADING = '# Session Checkpoint (automatic)'
+FALLBACK_NOTE = '_Checkpoint section missing; full compaction summary follows._'
+TRUNCATED_NOTE = '_Truncated to fit the restore limit._'
+CREATED_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+ASIDE_TIMESTAMP_FORMAT = '%Y%m%d-%H%M%S'
+ASIDE_KINDS = ('consumed', 'expired')
+
+INSTRUCTIONS = (
+    'In addition to any other instructions for this summary, end it with a '
+    'section headed exactly `## Session checkpoint` containing these bullets:\n'
+    '- Branch: the git branch being worked on\n'
+    '- Spec: the spec id and the phase in flight\n'
+    '- Open todos: the open todos verbatim, not the done ones\n'
+    '- Decisions: each decision taken, with its reason\n'
+    '- Active files: the files being worked on\n'
+    '- Next step: the single next action\n'
+    "If an item has no content, write that item with 'none' rather than "
+    'leaving it out.\n'
+)
+
+
+class Checkpoint(NamedTuple):
+    meta: Dict[str, str]
+    body: str
+
+
+def _parse(text: str) -> Checkpoint:
+    if not text.startswith('---\n'):
+        return Checkpoint({}, text)
+    lines = text.split('\n')
+    for index in range(1, len(lines)):
+        if lines[index].rstrip() == '---':
+            meta = {}
+            for line in lines[1:index]:
+                if ':' not in line:
+                    continue
+                key, _, value = line.partition(':')
+                meta[key.strip()] = value.strip()
+            return Checkpoint(meta, '\n'.join(lines[index + 1:]))
+    return Checkpoint({}, text)
+
+
+def read_checkpoint(path: Optional[str]) -> Optional[Checkpoint]:
+    """Frontmatter and body of the file at ``path``; ``None`` if missing or unreadable.
+
+    A file without a leading ``---`` frontmatter block yields empty meta and the
+    whole file as body.
+    """
+    try:
+        with open(path, encoding='utf-8') as handle:
+            return _parse(handle.read())
+    except Exception:
+        return None
+
+
+def writer_of(cp: Optional[Checkpoint]) -> str:
+    """``'hook'`` only for ``writer: hook``; anything else (absent included) is ``'skill'``."""
+    try:
+        return 'hook' if cp.meta.get('writer') == 'hook' else 'skill'
+    except Exception:
+        return 'skill'
+
+
+def age_seconds(cp: Optional[Checkpoint], now: datetime) -> Optional[float]:
+    """Seconds since the frontmatter ``created``; ``None`` if missing or unparseable.
+
+    ``fromisoformat`` rejects a trailing ``Z`` before Python 3.11, so it is
+    replaced with ``+00:00`` first; a naive timestamp counts as UTC.
+    """
+    try:
+        created = cp.meta.get('created', '').strip()
+        if created.endswith('Z'):
+            created = created[:-1] + '+00:00'
+        stamp = datetime.fromisoformat(created)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return (now - stamp).total_seconds()
+    except Exception:
+        return None
+
+
+def extract_section(summary: Optional[str]) -> Optional[str]:
+    """Text from the last ``## Session checkpoint`` heading line to the end,
+    cut before a following ``</summary>``; ``None`` if there is no heading."""
+    try:
+        lines = summary.split('\n')
+        starts = [i for i, line in enumerate(lines) if line.rstrip() == SECTION_HEADING]
+        if not starts:
+            return None
+        section = '\n'.join(lines[starts[-1]:])
+        closing = section.find('</summary>')
+        if closing >= 0:
+            section = section[:closing]
+        return section.rstrip()
+    except Exception:
+        return None
+
+
+def _flag(value) -> str:
+    return 'true' if value else 'false'
+
+
+def render(meta: Dict, body: str) -> str:
+    """The hook checkpoint file: frontmatter, heading, optional fallback note,
+    body capped at ``BODY_CAP_CHARS`` (only the body counts) and a truncation note."""
+    try:
+        body = body or ''
+        truncated = len(body) > BODY_CAP_CHARS
+        section_found = bool(meta.get('section_found'))
+        branch = meta.get('branch')
+        lines = [
+            '---',
+            'created: ' + datetime.now(timezone.utc).strftime(CREATED_FORMAT),
+            'branch: ' + (branch or ''),
+            'writer: ' + str(meta.get('writer') or 'hook'),
+            'trigger: ' + str(meta.get('trigger') or ''),
+            'section_found: ' + _flag(section_found),
+            'truncated: ' + _flag(truncated),
+            '---',
+            '',
+            HOOK_HEADING,
+            '',
+        ]
+        if not section_found:
+            lines += [FALLBACK_NOTE, '']
+        lines.append(body[:BODY_CAP_CHARS])
+        if truncated:
+            lines += ['', TRUNCATED_NOTE]
+        return '\n'.join(lines) + '\n'
+    except Exception:
+        return ''
+
+
+def write_atomic(root: str, text: str) -> bool:
+    """Write ``text`` to ``checkpoint_path(root)`` through a temp file in
+    ``.claude/`` and ``os.replace``; on any fault remove the temp file and
+    return False, leaving a previous checkpoint untouched."""
+    temp = None
+    try:
+        directory = os.path.join(root, '.claude')
+        os.makedirs(directory, exist_ok=True)
+        temp = os.path.join(directory, '.session-checkpoint.tmp-{}'.format(os.getpid()))
+        with open(temp, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, checkpoint_path(root))
+        return True
+    except Exception:
+        try:
+            if temp and os.path.lexists(temp):
+                os.remove(temp)
+        except Exception:
+            pass
+        return False
+
+
+def rename_aside(path: Optional[str], kind: str) -> None:
+    """Rename ``path`` to ``.session-checkpoint.<kind>-<local timestamp>.md`` in
+    its directory; ``kind`` is ``consumed`` or ``expired``. Errors are swallowed."""
+    try:
+        if kind not in ASIDE_KINDS:
+            return
+        stamp = datetime.now().strftime(ASIDE_TIMESTAMP_FORMAT)
+        target = os.path.join(
+            os.path.dirname(path), '.session-checkpoint.{}-{}.md'.format(kind, stamp)
+        )
+        os.rename(path, target)
+    except Exception:
+        pass
