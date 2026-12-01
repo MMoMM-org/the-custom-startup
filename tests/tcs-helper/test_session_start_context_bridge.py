@@ -132,7 +132,7 @@ SKILL_PREAMBLE = (
 )
 HOOK_PREAMBLE = (
     '**Restored from an automatic compaction checkpoint** (written {created}, '
-    'after a {trigger} compaction). It records where the previous session '
+    'trigger: {trigger}). It records where the previous session '
     "stood; use it when the user's next prompt needs it."
 )
 
