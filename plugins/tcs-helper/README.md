@@ -125,9 +125,9 @@ of checkpoint:
 | Hook checkpoint (`writer: hook`) | after `/clear`, or at the next session start, if at most 3 days old | right after the compaction that wrote it; resume, fork |
 
 A restored checkpoint is renamed `.session-checkpoint.consumed-<ts>.md` (consumed). A hook
-checkpoint older than 3 days is renamed `.session-checkpoint.expired-<ts>.md` (expired) and not
-injected. Restoring does not depend on the switch: a hook checkpoint left behind after you switch
-it off is still restored once or expires.
+checkpoint older than 3 days, or whose `created` time is missing or unreadable, is renamed
+`.session-checkpoint.expired-<ts>.md` (expired) and not injected. Restoring does not depend on the
+switch: a hook checkpoint left behind after you switch it off is still restored once, or expires.
 
 **Why nothing was written.** The capture hook skips the save when:
 

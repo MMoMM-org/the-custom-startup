@@ -58,7 +58,7 @@ State {
 **Never:**
 - Invoke `/clear` or `/compact` yourself — only the user can.
 - Embed full file contents, secrets, env vars, or large code blocks in the checkpoint — use `path:line` references and one-line summaries only.
-- Overwrite without asking an existing checkpoint whose `writer` is not `hook` (a missing `writer` counts as `skill`) and that is younger than 5 minutes — confirm via AskUserQuestion first. A `writer: hook` file is replaced without asking.
+- Overwrite without asking an existing checkpoint whose `writer` is not `hook` (a missing `writer` counts as `skill`) and whose `created` time is less than 5 minutes ago — confirm via AskUserQuestion first. A `writer: hook` file is replaced without asking.
 - Skip writing the file because data feels incomplete — partial state beats no state.
 
 ## Workflow
@@ -94,7 +94,7 @@ Path: `.claude/.session-checkpoint.md` relative to repo root (discover root with
 
 Pre-write checks:
 1. Create `.claude/` directory if missing.
-2. If the file already exists, read its frontmatter `writer`. If it is `hook`, overwrite it without asking. Otherwise (`skill` or absent), if it was written < 5 minutes ago, AskUserQuestion: "Overwrite existing checkpoint?" before proceeding.
+2. If the file already exists, read its frontmatter `writer`. If it is `hook`, overwrite it without asking. Otherwise (`skill` or absent), if it was written < 5 minutes ago (judged by its frontmatter `created` value), AskUserQuestion: "Overwrite existing checkpoint?" before proceeding.
 3. Verify `.claude/.session-checkpoint*` is gitignored (`git check-ignore -q .claude/.session-checkpoint.consumed-x.md` — an older `.claude/.session-checkpoint.md` rule fails this). If not, append the line `.claude/.session-checkpoint*` to `.gitignore` (root) — it also covers the renamed `.consumed-*` and `.expired-*` files — and note it in the final message.
 
 Write the file using this template (Markdown with YAML frontmatter):
