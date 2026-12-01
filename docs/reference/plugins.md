@@ -89,8 +89,11 @@ Optional. Provides skill authoring tools, the **[Memory Bank](../about/concepts.
 |-------|------|---------|
 | `UserPromptSubmit` | `capture_learning.py` | Detect corrections and learnings (English + CJK), queue them |
 | `SessionStart` | `session_start_reminder.py` | Show pending queue count at session open |
+| `SessionStart` | `session_start_context_bridge.py` | Restore the session checkpoint: a `/context-bridge` (skill) checkpoint after `/clear` or compaction; an automatic (hook) checkpoint after `/clear` or at the next session start, at most 3 days old |
 | `SessionStart` | `session_start_observability.py` | Warn when this repo's observability hooks call a bundle missing from this `$HOME` |
 | `PreCompact` | `check_learnings.py` | Back up queue before context compaction |
+| `PreCompact` | `pre_compact_checkpoint.py` | Opt-in (`[tcs] compaction_checkpoint = true` in `.claude/startup.toml`): ask the compaction summary to end with a `## Session checkpoint` section |
+| `PostCompact` | `post_compact_checkpoint.py` | Opt-in: save that section to `.claude/.session-checkpoint.md` (hook checkpoint); see the [tcs-helper README](../../plugins/tcs-helper/README.md#automatic-compaction-checkpoint) for restore and skip rules |
 | `PostToolUse(Bash)` | `post_commit_reminder.py` | Remind to run `/memory-add` after git commit; capture persistent tool errors |
 | `PostToolUse(Write\|Edit\|MultiEdit)` | `authoring_reminder.py` | Point at `/tcs-helper:skill-author` after a `SKILL.md` is written, `/tcs-helper:agent-author` after an `agents/**.md` |
 

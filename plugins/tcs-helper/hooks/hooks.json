@@ -21,7 +21,14 @@
     "PreCompact": [{
       "matcher": "",
       "hooks": [{"type": "command",
-        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/check_learnings.py\""}]
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/check_learnings.py\""},
+        {"type": "command",
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/pre_compact_checkpoint.py\""}]
+    }],
+    "PostCompact": [{
+      "matcher": "",
+      "hooks": [{"type": "command",
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/post_compact_checkpoint.py\""}]
     }],
     "PostToolUse": [{
       "matcher": "Bash",
