@@ -1,4 +1,6 @@
 """Tests for the PostCompact checkpoint capture hook (spec 026 T2.2)."""
+import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -268,3 +270,69 @@ def test_malformed_stdin_exits_zero(tmp_path, raw):
     result = _run(tmp_path, None, raw=raw)
     assert result.returncode == 0
     assert result.stdout == ''
+
+
+def test_unknown_trigger_is_dropped(tmp_path):
+    repo = _make_repo(tmp_path)
+    result = _run(tmp_path, _payload(repo, SUMMARY_WITH_SECTION, 'bogus'))
+    assert result.returncode == 0
+    meta, _ = _meta(_checkpoint(repo).read_text())
+    assert meta['trigger'] == ''
+    event = _single_event(tmp_path)
+    assert event['outcome'] == 'written'
+    assert event['trigger'] is None
+
+
+def _run_in_process(tmp_path, monkeypatch, payload, render):
+    """Run the hook in this process so ``render`` can be replaced; the hook
+    imports it from ``lib.checkpoint`` at call time."""
+    home = tmp_path / 'home'
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('CLAUDE_PLUGIN_DATA', str(tmp_path / 'data'))
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', '/dev/null')
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path))
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(payload)))
+    spec = importlib.util.spec_from_file_location('post_compact_checkpoint_under_test', SCRIPT)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(SCRIPT)))
+    import lib.checkpoint as checkpoint_lib
+    monkeypatch.setattr(checkpoint_lib, 'render', render(checkpoint_lib.render))
+    with pytest.raises(SystemExit) as exited:
+        hook.main()
+    assert exited.value.code == 0
+
+
+def test_skill_checkpoint_appearing_before_write_wins(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    skill = SKILL_FILE.format('2026-12-01T00:00:00Z').encode()
+
+    def skill_writes_during_render(real_render):
+        def fake(meta, body):
+            _checkpoint(repo).write_bytes(skill)
+            return real_render(meta, body)
+        return fake
+
+    _run_in_process(tmp_path, monkeypatch, _payload(repo, SUMMARY_WITH_SECTION),
+                    skill_writes_during_render)
+    assert _checkpoint(repo).read_bytes() == skill
+    assert not [n for n in os.listdir(str(repo / '.claude')) if '.tmp-' in n]
+    assert _single_event(tmp_path)['outcome'] == 'skipped-skill-precedence'
+
+
+@pytest.mark.parametrize('previous', [None, '---\nwriter: hook\n---\n# previous\n'])
+def test_empty_render_writes_nothing_and_fails(tmp_path, monkeypatch, previous):
+    repo = _make_repo(tmp_path)
+    if previous is not None:
+        _checkpoint(repo).write_text(previous)
+    _run_in_process(tmp_path, monkeypatch, _payload(repo, SUMMARY_WITH_SECTION),
+                    lambda real_render: lambda meta, body: '')
+    if previous is None:
+        assert not _checkpoint(repo).exists()
+    else:
+        assert _checkpoint(repo).read_text() == previous
+    assert not [n for n in os.listdir(str(repo / '.claude')) if '.tmp-' in n]
+    assert _single_event(tmp_path)['outcome'] == 'failed'
