@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Skill, Docs and End-to-End Validation"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 3
 ---
@@ -56,6 +56,12 @@ Brings the user-run skill in line with the file contract, documents the feature,
   4. Validate: full `pytest -q -rs` green on the branch; spike transcripts deleted
   5. Success: the primary journey works in a real Claude Code run `[ref: PRD/Primary User Journey]`; `[ref: PRD/AC-2.3]` verified against the live combination behaviour
 
+### T3.1 walkthrough record (2026-12-01)
+
+- Before the edit: (a) `writer: hook` file 1 min old asked the overwrite question: **fail**; (b) skill file 1 min old asked: **pass**; (c) the appended rule `.claude/.session-checkpoint.md` left `.consumed-x.md` and `.expired-x.md` unignored (`git check-ignore -v`): **fail**.
+- After the edit (45481290, aec8da93): (a) hook file replaced without asking, new file carries `writer: skill`: **pass**; (b) question still asked, age judged by `created`: **pass**; (c) `.claude/.session-checkpoint*` matched `.session-checkpoint.md`, `.consumed-x.md` and `.expired-x.md` in a temp repo: **pass**. The ignore probe now checks a renamed-style path so an old narrow rule is detected.
+- skill-author audit checklist applied in T3.1; the later one-clause clarification (age from `created`) was not re-audited. The live cache/marketplace copy with `/reload-plugins` is left to the user.
+
 ### Deviations and findings (T3.3, 2026-12-01, Claude Code 2.1.332)
 
 - **Ran from the repository root, not a temp repo.** In the container a child `claude -p` can persist its transcript only under this repository's project directory; elsewhere `/compact` fails with EROFS. Each scenario ran as one process with stream-json input, since resume does not work across processes. The switch was enabled in `~/.claude/startup.toml` for the run and restored afterwards (cmp identical); the three child transcripts were deleted.
@@ -63,6 +69,6 @@ Brings the user-run skill in line with the file contract, documents the feature,
 - **AC-2.3 resolved:** PreCompact stdout is added to the user's `/compact` instructions, not substituted for them. No `custom_instructions` echo is needed; T2.1's expectation stands.
 - **Hook order observed:** SessionStart(`compact`) fires before PostCompact. The freshly written hook checkpoint is therefore never visible to the post-compaction restore; the `skipped-after-compaction` branch stays as a guard for the opposite order, which the docs do not rule out.
 
-- [ ] **T3.4 Phase Validation** `[activity: validate]` `[ref: SDD/Acceptance Criteria; lines: 661-711]`
+- [x] **T3.4 Phase Validation** `[activity: validate]` `[ref: SDD/Acceptance Criteria; lines: 661-711]`
 
   - Run `pytest -q -rs` and `claude plugin validate plugins/tcs-helper`. Tick each of the 32 SDD acceptance criteria against a named test or the T3.1/T3.3 walkthrough. Confirm no file outside the SDD Directory Map changed.

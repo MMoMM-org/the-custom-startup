@@ -144,7 +144,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 
 - [x] [Phase 1: Checkpoint Core](phase-1.md)
 - [x] [Phase 2: Hooks and Registration](phase-2.md)
-- [ ] [Phase 3: Skill, Docs and End-to-End Validation](phase-3.md)
+- [x] [Phase 3: Skill, Docs and End-to-End Validation](phase-3.md)
 
 ---
 

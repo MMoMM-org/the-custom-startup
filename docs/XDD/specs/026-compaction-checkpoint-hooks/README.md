@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-11-30 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
 | **Last Updated** | 2026-11-30 |
@@ -47,6 +47,8 @@
 | 2026-12-01 | Phase 2 complete: hooks 0c137585, 782b613f+637d3b28, bf04e5b8+341483a1, registration 03da2423; suite 5222 passed, 0 failing | T2.2 code review FAILed once (pre-write precedence re-check untested), fixed with a mutation-proven test, then PASS |
 | 2026-12-01 | Phase 2 drift: none; SDD notes added for empty render (failed) and invalid trigger (stored empty, preamble `unknown`) | Drift check Extras 2 and 3; Extra 1 was a false alarm (`truncated` is in the outcome model) |
 | 2026-12-01 | Hook restore preamble reworded to `(written <created>, trigger: <trigger>)` | Template produced "after a auto compaction"; user chose the neutral form |
+| 2026-12-01 | Phase 3 complete: skill 45481290+aec8da93, docs a18a0801, preamble 840cf7b5, AC-7.3 tests 499238cc; live end-to-end run passed (T3.3); 32/32 ACs evidenced; suite 5225 passed, 0 failing | T3.2 doc review FAILed once (expiry of undated checkpoints unstated), fixed; T3.4 found AC-7.3 untested, closed with a mutation-proven test |
+| 2026-12-01 | Implementation complete | Branch feat/319-compact-checkpoint-hooks; tcs-helper CHANGELOG 4.7.0 (plugin.json bumped by the release workflow on merge); PR pending |
 
 ## Context
 
