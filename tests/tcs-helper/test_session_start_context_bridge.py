@@ -445,3 +445,85 @@ def test_malformed_or_unknown_source_touches_nothing(payload):
             assert handle.read() == text
         assert _claude_files(repo) == ['.session-checkpoint.md']
         assert not os.path.exists(os.path.join(tmp, 'data'))
+
+
+# --- spec 026 AC-7.3: a failing restore step still exits 0 --------------------
+# In-process: the script runs as __main__ via runpy, so `sys.exit(0)` after
+# main() is part of what is checked. The hook reaches lib.checkpoint through
+# `from lib import checkpoint`, i.e. the module cached in sys.modules, so
+# patching attributes on that module object is what the hook sees.
+
+import io  # noqa: E402
+import runpy  # noqa: E402
+
+
+class _Boom:
+    """Callable that records its calls and raises."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, *_args, **_kwargs):
+        self.calls += 1
+        raise OSError('injected restore failure')
+
+
+@pytest.fixture
+def restore_setup(tmp_path, monkeypatch):
+    """Fresh hook checkpoint in an isolated git repo, stdin set to `clear`."""
+    tmp = str(tmp_path)
+    for key, value in _isolated_env(tmp).items():
+        monkeypatch.setenv(key, value)
+    repo = _git_repo(tmp)
+    path = _write_checkpoint(repo, _hook_text(created=_stamp(timedelta(hours=1))))
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps({'source': 'clear', 'cwd': repo})))
+    return {'lib': _checkpoint_lib(), 'path': path}
+
+
+def _run_as_main(init_globals=None):
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(SCRIPT, init_globals=init_globals, run_name='__main__')
+    return exit_info.value.code
+
+
+def test_read_checkpoint_raising_still_exits_0(restore_setup, monkeypatch, capsys):
+    boom = _Boom()
+    monkeypatch.setattr(restore_setup['lib'], 'read_checkpoint', boom)
+    assert _run_as_main() == 0
+    assert boom.calls == 1
+    out = capsys.readouterr().out
+    assert out == ''
+    assert 'Traceback' not in out
+    assert os.path.exists(restore_setup['path'])
+
+
+def test_content_read_failing_still_exits_0(restore_setup, capsys):
+    # Only the hook's own open() of the checkpoint fails; read_checkpoint in
+    # lib.checkpoint keeps the real builtin, so the decision is still 'restored'.
+    target = os.path.realpath(restore_setup['path'])
+    failed = []
+
+    def failing_open(file, *args, **kwargs):
+        if os.path.realpath(str(file)) == target:
+            failed.append(file)
+            raise PermissionError('injected content read failure')
+        return open(file, *args, **kwargs)
+
+    assert _run_as_main(init_globals={'open': failing_open}) == 0
+    assert len(failed) == 1, 'the restore branch must reach the content read'
+    out = capsys.readouterr().out
+    assert out == ''
+    assert 'Traceback' not in out
+    assert os.path.exists(restore_setup['path'])
+
+
+def test_rename_aside_raising_after_print_still_exits_0(restore_setup, monkeypatch, capsys):
+    boom = _Boom()
+    monkeypatch.setattr(restore_setup['lib'], 'rename_aside', boom)
+    assert _run_as_main() == 0
+    assert boom.calls == 1
+    out = capsys.readouterr().out
+    # The preamble and content were printed before the rename failed; that is
+    # acceptable. What matters is the exit code and no traceback.
+    assert out.startswith('**Restored from an automatic compaction checkpoint**')
+    assert 'Traceback' not in out
