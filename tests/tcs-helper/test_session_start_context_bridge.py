@@ -11,12 +11,21 @@ SCRIPT = os.path.join(
 )
 
 
+def _env_with_temp_plugin_data(tmp):
+    """Copy of the environment with CLAUDE_PLUGIN_DATA pointed into ``tmp``,
+    so a restore never appends to the real outcome log."""
+    env = dict(os.environ)
+    env['CLAUDE_PLUGIN_DATA'] = os.path.join(tmp, 'data')
+    return env
+
+
 def _run(stdin_payload, project_path):
     return subprocess.run(
         [sys.executable, SCRIPT],
         input=stdin_payload,
         capture_output=True,
         text=True,
+        env=_env_with_temp_plugin_data(project_path),
     )
 
 
@@ -85,12 +94,14 @@ def test_restores_checkpoint_after_compact():
 
 
 def test_malformed_stdin_does_not_crash():
-    result = subprocess.run(
-        [sys.executable, SCRIPT],
-        input='not-json-at-all',
-        capture_output=True,
-        text=True,
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(
+            [sys.executable, SCRIPT],
+            input='not-json-at-all',
+            capture_output=True,
+            text=True,
+            env=_env_with_temp_plugin_data(tmp),
+        )
     assert result.returncode == 0
     assert result.stdout == ''
 
