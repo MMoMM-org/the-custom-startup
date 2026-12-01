@@ -87,11 +87,61 @@ Hooks are **natively loaded** by Claude Code from `hooks/hooks.json` when the pl
 |-------|--------|---------|
 | `UserPromptSubmit` | `capture_learning.py` | Detect corrections/learnings via regex (English + CJK), queue them |
 | `SessionStart` | `session_start_reminder.py` | Show pending queue count at session open |
-| `SessionStart` | `session_start_context_bridge.py` | Restore `/context-bridge` checkpoint when `source` is `clear` or `compact` |
+| `SessionStart` | `session_start_context_bridge.py` | Restore the session checkpoint: a `/context-bridge` (skill) checkpoint after `/clear` or compaction; an automatic (hook) checkpoint after `/clear` or at the next session start, at most 3 days old |
 | `SessionStart` | `session_start_observability.py` | Warn when this repo's observability hooks call a bundle missing from this `$HOME` |
 | `PreCompact` | `check_learnings.py` | Back up queue before context compaction |
+| `PreCompact` | `pre_compact_checkpoint.py` | When the [automatic compaction checkpoint](#automatic-compaction-checkpoint) is on, ask the compaction summary to end with a `## Session checkpoint` section |
+| `PostCompact` | `post_compact_checkpoint.py` | When it is on, save that section to `.claude/.session-checkpoint.md` (`writer: hook`) |
 | `PostToolUse(Bash)` | `post_commit_reminder.py` | Remind to run `/memory-add` after git commit; capture persistent tool errors |
 | `PostToolUse(Write\|Edit\|MultiEdit)` | `authoring_reminder.py` | Point at `/tcs-helper:skill-author` after a `SKILL.md` is written, `/tcs-helper:agent-author` after an `agents/**.md`, `/tcs-helper:prompt-author` after an `AGENTS.md`, `GEMINI.md`, `*.prompt.md` or `prompts/` file (never `CLAUDE.md`) |
+
+### Automatic compaction checkpoint
+
+Off by default. Switch it on per repository in `.claude/startup.toml`, or for every repository in
+`~/.claude/startup.toml`:
+
+```toml
+[tcs]
+compaction_checkpoint = true
+```
+
+The repository key, when present, overrides the global one. A file that cannot be read, or a value
+other than a bare `true` or `false`, counts as off.
+
+**What is written, and where.** Before any compaction (manual `/compact`, auto-compaction, idle
+compaction), `pre_compact_checkpoint.py` asks the summary to end with a `## Session checkpoint`
+section: branch, spec and phase, open todos, decisions with their reasons, active files, next
+step. After compaction, `post_compact_checkpoint.py` saves only that section to
+`.claude/.session-checkpoint.md` at the git root, as a hook checkpoint (`writer: hook`). If the
+section is missing it saves the full summary with a note saying so. The saved text is capped at
+9,000 characters.
+
+**When it is restored, and when it expires.** `session_start_context_bridge.py` handles both kinds
+of checkpoint:
+
+| Checkpoint | Restored | Not restored |
+|------------|----------|--------------|
+| Skill checkpoint (`/context-bridge`) | after `/clear` and after compaction, as before | at session start (left in place); resume, fork |
+| Hook checkpoint (`writer: hook`) | after `/clear`, or at the next session start, if at most 3 days old | right after the compaction that wrote it; resume, fork |
+
+A restored checkpoint is renamed `.session-checkpoint.consumed-<ts>.md` (consumed). A hook
+checkpoint older than 3 days is renamed `.session-checkpoint.expired-<ts>.md` (expired) and not
+injected. Restoring does not depend on the switch: a hook checkpoint left behind after you switch
+it off is still restored once or expires.
+
+**Why nothing was written.** The capture hook skips the save when:
+
+- the switch is off;
+- the session is not in a git repository;
+- git does not ignore `.claude/.session-checkpoint.md`. One stderr line tells you to add
+  `.claude/.session-checkpoint*` to `.gitignore`; the hook never edits `.gitignore` itself;
+- an unrestored skill checkpoint from `/context-bridge` exists. The skill checkpoint always wins;
+- the compaction summary is empty.
+
+**Outcome log.** Every save and restore decision appends one JSON line to
+`${CLAUDE_PLUGIN_DATA}/compaction-checkpoint.jsonl` (outcome, trigger or source, writer, age; no
+conversation text) and writes one line to stderr. Each hook fails open: a fault means no
+checkpoint, never a blocked compaction.
 
 ### Pattern Detection
 

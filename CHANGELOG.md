@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **tcs-helper can save an automatic checkpoint at every compaction (#319).** Opt-in with
+  `[tcs] compaction_checkpoint = true` in `.claude/startup.toml` or `~/.claude/startup.toml`. The
+  compaction summary ends with a `## Session checkpoint` section, which is saved to
+  `.claude/.session-checkpoint.md` and restored after `/clear` or at the next session start within
+  3 days. A `/context-bridge` checkpoint always wins; nothing is written unless git ignores the
+  file. Decisions are logged to `${CLAUDE_PLUGIN_DATA}/compaction-checkpoint.jsonl`. See the
+  tcs-helper README "Automatic compaction checkpoint".
+
 - **`/security-baseline` audits and sets up Claude Code security settings (#298).** New tcs-helper
   skill. It reads the settings layers on this machine and reports HIGH, MED and LOW findings with
   a coverage block. Profiles: macos-host, linux-native, container. `setup` shows diffs and writes

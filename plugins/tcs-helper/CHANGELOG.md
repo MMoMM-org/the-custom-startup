@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.7.0] - 2026-12-01
+
+### Added
+
+- **An opt-in automatic checkpoint survives every compaction (#319).** With
+  `[tcs] compaction_checkpoint = true` in `.claude/startup.toml` (or `~/.claude/startup.toml`),
+  a new PreCompact hook asks the summary to end with a `## Session checkpoint` section, and a new
+  PostCompact hook saves it to `.claude/.session-checkpoint.md` as a hook checkpoint. It is
+  restored after `/clear` or at the next session start within 3 days, never right after the
+  compaction that wrote it; older ones expire. A `/context-bridge` checkpoint always wins, and
+  nothing is written unless git ignores the file. Each decision is logged to
+  `${CLAUDE_PLUGIN_DATA}/compaction-checkpoint.jsonl`. Off by default; see the README section
+  "Automatic compaction checkpoint".
+
 ## [4.6.1] - 2026-11-29
 
 ### Fixed
