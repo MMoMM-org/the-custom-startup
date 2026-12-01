@@ -44,6 +44,9 @@
 | 2026-11-30 | Spec Ready for implementation | `/tcs-workflow:implement 026` |
 | 2026-12-01 | Phase 1 complete: lib/checkpoint.py (1e614301, 992ab0ac, e01cf561), 77 tests; suite 5134 passed, 0 failing (baseline 0) | All task reviews PASS |
 | 2026-12-01 | Phase 1 drift resolved | Spec updated: log_outcome always writes its stderr line (file write skipped without CLAUDE_PLUGIN_DATA); precedence re-check owned by Capture before write_atomic. Acknowledged: render defaults a missing writer to `hook` (hook-only caller) |
+| 2026-12-01 | Phase 2 complete: hooks 0c137585, 782b613f+637d3b28, bf04e5b8+341483a1, registration 03da2423; suite 5222 passed, 0 failing | T2.2 code review FAILed once (pre-write precedence re-check untested), fixed with a mutation-proven test, then PASS |
+| 2026-12-01 | Phase 2 drift: none; SDD notes added for empty render (failed) and invalid trigger (stored empty, preamble `unknown`) | Drift check Extras 2 and 3; Extra 1 was a false alarm (`truncated` is in the outcome model) |
+| 2026-12-01 | Hook restore preamble reworded to `(written <created>, trigger: <trigger>)` | Template produced "after a auto compaction"; user chose the neutral form |
 
 ## Context
 

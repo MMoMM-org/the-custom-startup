@@ -468,6 +468,8 @@ exit 0
 
 `enabled()` is checked right after root resolution, so repositories that did not opt in pay one `git rev-parse` and the config reads, and nothing more.
 
+Two guards the pseudo-code leaves implicit: if `render` returns an empty string, nothing is written and the outcome is `failed` (a good checkpoint is never replaced by an empty file); a `trigger` other than `manual` or `auto` is stored as empty and logged as `null`, and the restore preamble then shows `trigger: unknown`.
+
 #### Test Examples as Interface Documentation
 
 ```python
@@ -524,7 +526,7 @@ sequenceDiagram
     RST->>F: rename .consumed-<ts>
 ```
 
-Restore preamble for a hook file (factual wording, per the docs' advice): `**Restored from an automatic compaction checkpoint** (written <created>, after a <trigger> compaction). It records where the previous session stood; use it when the user's next prompt needs it.` The skill preamble stays as today.
+Restore preamble for a hook file (factual wording, per the docs' advice): `**Restored from an automatic compaction checkpoint** (written <created>, trigger: <trigger>). It records where the previous session stood; use it when the user's next prompt needs it.` The skill preamble stays as today.
 
 ### Error Handling
 
