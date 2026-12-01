@@ -728,7 +728,7 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
 - **Python 3.8–3.10:** `datetime.fromisoformat('…Z')` raises; replace `Z` with `+00:00` first, or every hook checkpoint reads as expired. CI (3.11) does not catch it; the `Z` test must exercise the same code path.
 - **macOS temp paths:** `git rev-parse --show-toplevel` returns `/private/var/…` for a `/var/…` temp dir; tests compare roots with `os.path.realpath` on both sides.
 - **`compact_summary` wraps content in `<analysis>`/`<summary>` tags** (spike); extraction must take the *last* `## Session checkpoint` heading and drop a trailing `</summary>`.
-- **SessionStart(`compact`) and PostCompact run in an undocumented order**; never rely on one having run before the other (walkthrough above).
+- **SessionStart(`compact`) and PostCompact run in an undocumented order**; never rely on one having run before the other (walkthrough above). Observed on 2.1.332 (T3.3): SessionStart(`compact`) runs first. PreCompact stdout is added to the user's `/compact` instructions, not substituted (AC-2.3 holds without echoing `custom_instructions`).
 - **`CLAUDE_PLUGIN_DATA` is unset in Bash-tool subprocesses and tests;** tests set it to a temp dir explicitly. No tcs-helper Python reads it yet; `checkpoint.py` is the first.
 - **Release:** the tcs-helper CHANGELOG heading `## [4.7.0] - <date>` requests the minor bump (any other heading gets a patch bump); the root CHANGELOG needs an `[Unreleased]` entry or CI's docs-sync check fails.
 - **Bats/locale gotchas from the memory bank do not apply** (pytest only), but every git subprocess in tests must use `git -C <tmp>` with `GIT_CONFIG_GLOBAL=/dev/null` to avoid touching the parent repository.
