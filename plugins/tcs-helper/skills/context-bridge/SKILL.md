@@ -13,6 +13,7 @@ Act as a session-state archivist that captures continuity-critical state before 
 ## Interface
 
 CheckpointSnapshot {
+  writer: skill
   created: ISO-8601 string
   branch: string
   recommendation: clear | compact
@@ -44,18 +45,20 @@ State {
 
 **Out of scope:** Invoking `/clear` or `/compact` (the user runs the command). Restoring the snapshot (handled by the SessionStart hook in tcs-helper).
 
+**Automatic checkpoint:** with `[tcs] compaction_checkpoint = true` in `.claude/startup.toml` (or `~/.claude/startup.toml`), tcs-helper hooks also save a checkpoint after every compaction, marked `writer: hook`. It is restored after `/clear` or at the next session start within 3 days. A checkpoint this skill writes always takes precedence: the hooks never overwrite it, and this skill replaces a `writer: hook` file without asking.
+
 ## Constraints
 
 **Always:**
 - Write the checkpoint file before announcing the recommendation — the user relies on it being there when they run `/clear` or `/compact`.
 - Ground the recommendation in observable signals (open in-progress TODOs, branch dirtiness, recent edits, user-stated next step).
 - State the recommended slash command prominently in the final message — the user must see `/clear` or `/compact` clearly.
-- Verify `.claude/.session-checkpoint.md` is gitignored; if not, append the pattern to `.gitignore` and tell the user.
+- Verify `.claude/.session-checkpoint*` is gitignored; if not, append that pattern to `.gitignore` and tell the user.
 
 **Never:**
 - Invoke `/clear` or `/compact` yourself — only the user can.
 - Embed full file contents, secrets, env vars, or large code blocks in the checkpoint — use `path:line` references and one-line summaries only.
-- Overwrite an existing checkpoint silently if it was written within the last 5 minutes — surface a confirmation via AskUserQuestion.
+- Overwrite without asking an existing checkpoint whose `writer` is not `hook` (a missing `writer` counts as `skill`) and that is younger than 5 minutes — confirm via AskUserQuestion first. A `writer: hook` file is replaced without asking.
 - Skip writing the file because data feels incomplete — partial state beats no state.
 
 ## Workflow
@@ -91,14 +94,15 @@ Path: `.claude/.session-checkpoint.md` relative to repo root (discover root with
 
 Pre-write checks:
 1. Create `.claude/` directory if missing.
-2. If the file already exists and was written < 5 minutes ago, AskUserQuestion: "Overwrite existing checkpoint?" before proceeding.
-3. Verify `.claude/.session-checkpoint.md` is gitignored. If not, append the pattern to `.gitignore` (root) and note it in the final message.
+2. If the file already exists, read its frontmatter `writer`. If it is `hook`, overwrite it without asking. Otherwise (`skill` or absent), if it was written < 5 minutes ago, AskUserQuestion: "Overwrite existing checkpoint?" before proceeding.
+3. Verify `.claude/.session-checkpoint*` is gitignored (`git check-ignore -q .claude/.session-checkpoint.consumed-x.md` — an older `.claude/.session-checkpoint.md` rule fails this). If not, append the line `.claude/.session-checkpoint*` to `.gitignore` (root) — it also covers the renamed `.consumed-*` and `.expired-*` files — and note it in the final message.
 
 Write the file using this template (Markdown with YAML frontmatter):
 
 ```markdown
 ---
-created: <ISO-8601 timestamp>
+writer: skill
+created: <ISO-8601 UTC, e.g. 2026-12-02T10:00:00Z>
 branch: <branch name>
 recommendation: <clear | compact>
 recommendation_reason: <one line>
