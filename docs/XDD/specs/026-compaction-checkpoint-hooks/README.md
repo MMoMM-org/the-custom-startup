@@ -42,6 +42,8 @@
 | 2026-11-30 | Model tier: hard | Classifier recommended hard (novel_pattern=true: writer marker; high_risks=1; adr_count=9). Accepted. |
 | 2026-11-30 | Plan v1.0 written; validation found 3 FAIL / 20 WARN, all fixed in spec text | Root CHANGELOG + registration test added to Directory Map; current_branch() and frontmatter-less read added to Core API; imports inside try; Python 3.8 `Z`/annotation constraints; one stderr line per decision; AC-2.3 allows echoing custom_instructions; Business Impact KPI made measurable (>=80% restored) |
 | 2026-11-30 | Spec Ready for implementation | `/tcs-workflow:implement 026` |
+| 2026-12-01 | Phase 1 complete: lib/checkpoint.py (1e614301, 992ab0ac, e01cf561), 77 tests; suite 5134 passed, 0 failing (baseline 0) | All task reviews PASS |
+| 2026-12-01 | Phase 1 drift resolved | Spec updated: log_outcome always writes its stderr line (file write skipped without CLAUDE_PLUGIN_DATA); precedence re-check owned by Capture before write_atomic. Acknowledged: render defaults a missing writer to `hook` (hook-only caller) |
 
 ## Context
 

@@ -335,7 +335,7 @@ No database. File-level changes:
 | `render(meta, body) -> str` | frontmatter + body, body capped (ADR-6) | sets `created` (now, UTC, `Z`) and `truncated`; `meta` carries `writer`, `trigger`, `branch`, `section_found`. The cap applies to the extracted section or summary text only, not to the heading or notes |
 | `write_atomic(root, text) -> bool` | temp file + `os.replace`; temp removed on failure | ADR-5 |
 | `rename_aside(path, kind) -> None` | rename to `.consumed-<ts>` or `.expired-<ts>` | errors swallowed |
-| `log_outcome(event: dict, note=None) -> None` | appends one JSON line with `ts` (allow-listed keys only); no-op if `CLAUDE_PLUGIN_DATA` unset or not writable; writes exactly one stderr line, which carries `note` when given | ADR-8 |
+| `log_outcome(event: dict, note=None) -> None` | appends one JSON line with `ts` (allow-listed keys only); the file write is skipped if `CLAUDE_PLUGIN_DATA` is unset or not writable; exactly one stderr line is always written, carrying `note` when given | ADR-8 |
 | `INSTRUCTIONS: str` | the PreCompact text | ADR-9 |
 
 #### Application Data Models
@@ -626,7 +626,7 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
   - Trade-offs: restore behaviour changes for sessions whose `cwd` is a subdirectory (they now find the checkpoint); one extra git call in the restore hook.
   - User confirmed: 2026-11-30
 
-- [x] ADR-5 Atomic write: temp file in `.claude/` plus `os.replace`; precedence re-checked immediately before the replace.
+- [x] ADR-5 Atomic write: temp file in `.claude/` plus `os.replace`; precedence re-checked immediately before the replace. The re-check is owned by Checkpoint Capture (`read_checkpoint` + `writer_of` right before calling `write_atomic`); `write_atomic` itself has no precedence logic.
   - Rationale: PRD F7 AC2 (no partial file) and concurrent sessions (one complete checkpoint).
   - Trade-offs: a narrow race remains between the re-check and the replace; a skill write landing in that window can be replaced (accepted; requires the user to run the skill during the compaction's few milliseconds).
   - User confirmed: 2026-11-30
@@ -641,7 +641,7 @@ Not applicable: no UI. The only user-facing text is the PreCompact instructions,
   - Trade-offs: requires git on PATH; no checkpoint outside git repositories.
   - User confirmed: 2026-11-30
 
-- [x] ADR-8 Outcome log: one JSON line per save or restore decision in `${CLAUDE_PLUGIN_DATA}/compaction-checkpoint.jsonl`, plus one stderr line; skipped if the variable is unset.
+- [x] ADR-8 Outcome log: one JSON line per save or restore decision in `${CLAUDE_PLUGIN_DATA}/compaction-checkpoint.jsonl`, plus one stderr line; the file write is skipped if the variable is unset, the stderr line is always written.
   - Rationale: durable, outside git, across repositories, no ignore rule needed; it can record the "not ignored" outcome safely.
   - Trade-offs: log lives in plugin data, not per repository; it grows unbounded (one short line per compaction).
   - User confirmed: 2026-11-30
