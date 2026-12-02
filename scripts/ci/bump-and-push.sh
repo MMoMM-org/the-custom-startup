@@ -30,7 +30,8 @@
 #
 # Exit codes:
 #   0  — pushed, or nothing needed bumping
-#   1  — bump script failed, or the push never succeeded
+#   1  — bump script failed, the push never succeeded, or a branch rule
+#        rejected it (no retry: a rule rejects every attempt alike)
 #
 # Bash 3.2 compatible. shellcheck clean.
 
@@ -79,10 +80,22 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
     exit 0
   fi
 
-  if git push --quiet "$REMOTE" "HEAD:${BRANCH}"; then
+  if push_output=$(git push --quiet "$REMOTE" "HEAD:${BRANCH}" 2>&1); then
     printf 'Pushed on attempt %s.\n' "$attempt"
     exit 0
   fi
+  printf '%s\n' "$push_output" >&2
+
+  # A branch rule (GH013 ruleset, GH006 protected branch) rejects every retry
+  # the same way; reporting it as a race hid the real cause for five runs.
+  case "$push_output" in
+    *GH013*|*GH006*|*"repository rule violations"*|*"protected branch hook declined"*)
+      printf 'bump-and-push: %s/%s rejected the push by a branch rule, not a race; not retrying.\n' \
+        "$REMOTE" "$BRANCH" >&2
+      printf 'The pushing identity needs a bypass on that rule (the release app, see the workflow).\n' >&2
+      exit 1
+      ;;
+  esac
 
   printf '%s/%s moved underneath us; recomputing (attempt %s of %s).\n' \
     "$REMOTE" "$BRANCH" "$attempt" "$MAX_ATTEMPTS" >&2
