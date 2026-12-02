@@ -55,6 +55,9 @@ would plausibly re-propose it, leave it out.
   bug the ruleset was built to fix.
 - **Revisit if:** a GitHub App is created and installed; an `Integration` bypass exempts the bump
   push alone and leaves human merges gated.
+- **⚡ CONDITION MET 2026-12-02** — ruleset `miyo-agent-default-branch-guard` (PRs required) broke
+  the bump from 2026-11-30 (GH013). The workflow now mints a release-app token as obsidian-manabi
+  does; the app needs an `Integration` bypass on that ruleset. Ruleset `22331008` can reuse it.
 
 ### 2026-09-05 — re-enable the `main` ruleset as it stands
 

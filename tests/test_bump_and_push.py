@@ -295,6 +295,33 @@ def test_gives_up_loudly_when_every_push_is_rejected(world):
     assert "could not push after 2 attempts" in r.stderr
 
 
+# What GitHub prints when a ruleset requires pull requests on main.
+HOOK_REJECT_BY_RULESET = """#!/bin/sh
+count=$(cat push-count 2>/dev/null || echo 0)
+printf '%s' "$((count + 1))" > push-count
+echo "error: GH013: Repository rule violations found for refs/heads/main." >&2
+echo "- Changes must be made through a pull request." >&2
+exit 1
+"""
+
+
+def test_a_branch_rule_rejection_stops_without_retrying(world):
+    """GH013 rejects every attempt alike; it must not be reported as a race."""
+    head = _touch_plugin_and_commit(world, "demo", "change demo")
+    _git(world["work"], "push", "--quiet", "origin", "main", env=world["env"])
+
+    hook = world["remote"] / "hooks" / "pre-receive"
+    hook.write_text(HOOK_REJECT_BY_RULESET)
+    hook.chmod(0o755)
+
+    r = _run_bump(world, head)
+    assert r.returncode == 1
+    assert "rejected the push by a branch rule" in r.stderr
+    assert "GH013" in r.stderr, "the remote's own reason must reach the log"
+    assert "recomputing" not in r.stderr
+    assert (world["remote"] / "push-count").read_text() == "1"
+
+
 # ---------------------------------------------------------------------------
 # Classification: touching a manifest is not the same as bumping it (#114/#115)
 # ---------------------------------------------------------------------------

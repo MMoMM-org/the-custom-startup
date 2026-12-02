@@ -29,9 +29,23 @@ jobs:
     if: "github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
     steps:
+      # The main-branch ruleset requires pull requests, which the bump commit
+      # can never have, and the GitHub Actions app cannot be a ruleset bypass
+      # actor. The push therefore runs as our own release GitHub App, which is
+      # an Integration bypass actor: it exempts this push alone, while human
+      # merges stay gated (declined.md, 2026-09-05 PAT entry). Unlike
+      # GITHUB_TOKEN, an app-token push triggers workflows; the commit's
+      # `[skip ci]` and the job guard below keep it from looping.
+      - name: Mint release app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           # Full history: what is owed is read from main's history, back to
           # each plugin's last version raise. A shallow clone is refused.
           fetch-depth: 0
