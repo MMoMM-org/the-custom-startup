@@ -69,6 +69,20 @@ def test_reverse_lines_stops_at_byte_cap_and_drops_the_partial_line(tmp_path):
     assert list(cs.reverse_lines(t, block=16, max_bytes=60)) == list(reversed(lines))[:5]
 
 
+@pytest.mark.parametrize('block', [1, 2, 3])
+def test_reverse_lines_keeps_multibyte_utf8_intact_across_tiny_blocks(tmp_path, block):
+    lines = ['caf\u00e9', '\u20ac 5', '\U0001F600 smile', 'mixed \u00e9\u20ac\U0001F600']
+    t = write_transcript(tmp_path, lines)
+    assert list(cs.reverse_lines(t, block=block)) == list(reversed(lines))
+
+
+def test_latest_usage_finds_newest_usage_with_crlf_line_endings(tmp_path):
+    path = tmp_path / 'crlf.jsonl'
+    lines = [assistant(tokens=100_000), user(), assistant(tokens=150_000), user()]
+    path.write_bytes(('\r\n'.join(lines) + '\r\n').encode('utf-8'))
+    assert cs.latest_usage(str(path)) == (150_000, 'claude-opus-5-5', None)
+
+
 # --- latest_usage: AC-1.7 / AC-1.8 ---
 
 def test_newest_main_chain_usage_wins_over_older_and_sidechain_lines():
@@ -86,6 +100,12 @@ def test_usage_newer_than_compact_boundary_is_used():
 def test_usage_older_than_compact_boundary_is_unknown(tmp_path):
     t = write_transcript(tmp_path, [assistant(tokens=380_000), compact_boundary()])
     assert cs.status_from_transcript(t, env={}, scopes=[])['reason'] == 'after_compaction'
+
+
+def test_sidechain_compact_boundary_does_not_mark_main_chain_stale(tmp_path):
+    boundary = json.dumps({'type': 'system', 'subtype': 'compact_boundary', 'isSidechain': True})
+    t = write_transcript(tmp_path, [assistant(tokens=120_000), boundary])
+    assert cs.latest_usage(t) == (120_000, 'claude-opus-5-5', None)
 
 
 # --- latest_usage: AC-1.9 ---
@@ -239,6 +259,11 @@ def test_find_transcript_defaults_to_home_claude(tmp_path, monkeypatch):
 def test_find_transcript_returns_none_for_missing_or_unsafe_ids(tmp_path, session_id):
     _session_file(tmp_path, '-repo', 'real')
     assert cs.find_transcript(session_id, env={'CLAUDE_CONFIG_DIR': str(tmp_path)}) is None
+
+
+def test_find_transcript_rejects_id_with_trailing_newline(tmp_path):
+    _session_file(tmp_path, '-repo', 'abc\n')
+    assert cs.find_transcript('abc\n', env={'CLAUDE_CONFIG_DIR': str(tmp_path)}) is None
 
 
 # --- format_line / format_percent ---

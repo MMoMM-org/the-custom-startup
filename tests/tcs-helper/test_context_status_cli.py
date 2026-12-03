@@ -132,13 +132,15 @@ def test_unrecognised_model_is_no_model(copy, base_env, tmp_path):
 
 @pytest.mark.parametrize('args', [[], ['--bogus'], ['--session'], ['--session', 'x', '--format', 'xml']])
 def test_bad_arguments_still_exit_0_with_unknown(copy, base_env, args):
-    out, _ = run(copy, args, base_env)
+    out, err = run(copy, args, base_env)
     assert json.loads(out)['status'] == 'unknown'
+    assert err == ''
 
 
 def test_bad_arguments_in_line_format_print_unknown_line(copy, base_env):
-    out, _ = run(copy, ['--format', 'line', '--bogus'], base_env)
+    out, err = run(copy, ['--format', 'line', '--bogus'], base_env)
     assert out == 'Context: unknown (read_error)\n'
+    assert err == ''
 
 
 # --- --log ---

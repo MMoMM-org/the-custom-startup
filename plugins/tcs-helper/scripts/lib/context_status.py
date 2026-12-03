@@ -301,9 +301,11 @@ def latest_usage(path, max_bytes=TRANSCRIPT_MAX_BYTES, block=TRANSCRIPT_BLOCK):
                 continue                         # garbage or a torn line
             if not isinstance(rec, dict):
                 continue
+            if rec.get('isSidechain'):
+                continue                         # a subagent's line says nothing about the main chain
             if rec.get('type') == 'system' and rec.get('subtype') == 'compact_boundary':
                 return None, None, 'after_compaction'
-            if rec.get('type') != 'assistant' or rec.get('isSidechain'):
+            if rec.get('type') != 'assistant':
                 continue
             msg = rec.get('message')
             if not isinstance(msg, dict):
@@ -355,7 +357,7 @@ def find_transcript(session_id, env=None):
     """First ``<config_dir>/projects/*/<session_id>.jsonl``; None when absent or the id is unsafe."""
     try:
         env = os.environ if env is None else env
-        if not isinstance(session_id, str) or not re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', session_id):
+        if not isinstance(session_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', session_id):
             return None
         config_dir = env.get('CLAUDE_CONFIG_DIR') or os.path.join(os.path.expanduser('~'), '.claude')
         matches = sorted(glob.glob(os.path.join(glob.escape(config_dir), 'projects', '*',
