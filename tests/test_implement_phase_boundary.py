@@ -57,7 +57,8 @@ def test_question_text_carries_the_status_line():
 def test_unknown_status_is_named_when_the_skill_is_unavailable():
     step = _step(3)
     assert "`context: unknown`" in step
-    assert re.search(r"unavailable|not installed", step)
+    assert "If the skill is unavailable (tcs-helper not installed)" in step
+    assert "the reply does not start with `Context:`" in step
 
 
 def test_the_four_options_are_defined_exactly_once():
@@ -78,7 +79,7 @@ def test_old_option_lists_are_gone():
 
 def test_step_5_refers_to_the_step_3_question_without_its_own_options():
     step = _step(5)
-    assert "phase-boundary question" in step and "step 3" in step
+    assert "Then step 3 asks the phase-boundary question." in step
     for option in OPTIONS[1:]:
         assert option not in step
 
@@ -87,7 +88,15 @@ def test_checkpoint_invokes_the_bridge_and_stops_with_compact_then_implement():
     branch = _branches()["Checkpoint + /compact"]
     assert "Skill(tcs-helper:context-bridge)" in branch
     assert branch.count("Run /compact, then /implement") == 2
-    assert "stop" in branch
+    assert branch.count("then stop with") == 2
+
+
+def test_checkpoint_bridges_whenever_tcs_helper_is_installed():
+    branch = _branches()["Checkpoint + /compact"]
+    condition = branch[:branch.index("Skill(tcs-helper:context-bridge)")]
+    assert "if tcs-helper is installed" in condition
+    assert "even when the status is unknown" in condition
+    assert "ran" not in condition.split()
 
 
 def test_checkpoint_falls_back_without_tcs_helper():

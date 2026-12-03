@@ -132,7 +132,7 @@ For each phase in phases where phase.status != completed:
 
 match (user choice) {
   "Continue to next phase"  => continue loop
-  "Checkpoint + /compact"   => if the status skill ran (tcs-helper available): Skill(tcs-helper:context-bridge), then stop with "Run /compact, then /implement {target} — it resumes from the next pending phase"; otherwise write no checkpoint and stop with "Run /compact, then /implement {target} — it resumes from the plan's phase status"
+  "Checkpoint + /compact"   => if tcs-helper is installed (even when the status is unknown): Skill(tcs-helper:context-bridge), then stop with "Run /compact, then /implement {target} — it resumes from the next pending phase"; otherwise (tcs-helper not installed) write no checkpoint, then stop with "Run /compact, then /implement {target} — it resumes from the plan's phase status"
   "Pause"                   => break loop (plan is resumable)
   "Review / address issues" => present details, then ask whether to fix: yes => fix, then re-validate current phase; no => re-ask
 }
