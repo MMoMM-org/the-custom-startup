@@ -432,7 +432,7 @@ def log_status_event(status, caller, env=None, nudged=None):
             'percent': _int_or_none(status.get('percent')),
             'nudged': _int_or_none(nudged),
         }
-        line = (json.dumps(record, separators=(',', ':')) + '\n').encode('utf-8')
+        line = (json.dumps(record, separators=(',', ':')) + '\n').encode('utf-8')  # json-ascii: machine-read
         if len(line) >= LOG_MAX_BYTES:
             return False
         os.makedirs(data_dir, exist_ok=True)
@@ -484,7 +484,7 @@ def _render(status, fmt):
         return format_percent(status)
     if fmt == 'line':
         return format_line(status)
-    return json.dumps(status)
+    return json.dumps(status)  # json-ascii: machine-read
 
 
 def _emit(text, stdout):
