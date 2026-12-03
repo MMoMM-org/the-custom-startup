@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Docs, live check and final validation"
-status: pending
+status: in_progress
 version: "1.0"
 phase: 3
 ---
@@ -37,7 +37,7 @@ Documents the feature, proves it end to end in a live Claude Code session, and c
 
   1. Prime: SDD Deployment View (config key, statusline reinstall), Known Technical Issues `[ref: SDD/Deployment View; lines: 607-618]` `[ref: SDD/Risks and Technical Debt; lines: 766-775]`
   2. Test: `tests/test_docs_links.py` and `scripts/ci/check-docs-sync.sh` (via its pytest wrapper) pass; docs mention `[tcs] context_nudge`, `/context-status`, the context % now relative to the auto-compact point, the reinstall step, and the `--autocompact` gap
-  3. Implement: update `plugins/tcs-helper/README.md` (skill table, hook table, config key), `docs/guides/statusline.md` (context % meaning, reinstall, fallback, known gaps), `docs/reference/plugins.md` (skill row, `UserPromptSubmit`/`PostToolBatch` hook rows), root `CHANGELOG.md` (check-docs-sync rule A), `plugins/tcs-helper/CHANGELOG.md` and `plugins/tcs-workflow/CHANGELOG.md` (plugin.json versions are bumped by the release workflow, not by hand); reference #332
+  3. Implement: update `plugins/tcs-helper/README.md` (skill table, hook table, config key), `docs/guides/statusline.md` (context % meaning, reinstall, fallback, known gaps), `docs/reference/plugins.md` (skill row, `UserPromptSubmit`/`PostToolBatch` hook rows), root `CHANGELOG.md` (check-docs-sync rule A), `plugins/tcs-helper/CHANGELOG.md` and `plugins/tcs-workflow/CHANGELOG.md`; add at least one eval case for the new `context-status` skill under `plugins/tcs-helper/evals/` (skill-author rule for new plugin skills: relays the line verbatim; placeholder → `Context: unknown (status not available)`) (plugin.json versions are bumped by the release workflow, not by hand); reference #332
   4. Validate: docs tests green; links resolve
   5. Success: a user can enable the nudge and reinstall the statusline from the docs alone `[ref: PRD/Constraints and Assumptions]`
 

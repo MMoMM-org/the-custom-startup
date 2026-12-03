@@ -50,6 +50,10 @@
 | 2026-12-03 | SDD Error Handling corrected: parseable settings window < 100K is raised to 100K (ADR-4), T3.2 (f) checks it live | Implementer of T1.2 flagged the stale line |
 | 2026-12-03 | Phase 1 complete: tcs_config 0afe375c; resolver 0cef836d; transcript reader + CLI 2b1f9ce8 + a5448674 (review fix); ensure_ascii markers 44485b35. Gate: pytest 5460 passed, 0 failing; bats failures = baseline | T1.3 quality review FAILed once (2 test gaps), fixed and re-reviewed PASS; gate caught a #226 ensure_ascii regression, fixed |
 | 2026-12-03 | Phase 1 drift resolved: spec updated (sidechain lines skipped before the compact_boundary check; DISABLE_1M wins over the unrecognised-id rule, cap applied once in `_status`; settings sources render with scope; minor version ≤ 2 digits and repeated suffix stripping). Acknowledged: session-id charset guard, wrong format/mode combinations → unknown, non-int usage values ignored, digits-only `[tcs]` ints | User chose "update spec" |
+| 2026-12-03 | Phase 2 complete: nudge hook 206a02ff + 0ec6fa14 (public format_k, cheaper cleanup); /context-status skill dd2c5ffd + abb05ef3; statusline 57797474 + 14d58395 (review fix: guarded lib in starship, stale provider removed); implement phase boundary 75a55d97 + 7c587f9d (review fix: bridge whenever tcs-helper is installed). Gate at 7c587f9d: pytest 5546 passed, 0 failing; bats failures = baseline | T2.3 and T2.4 quality reviews FAILed once each, fixed and re-reviewed PASS |
+| 2026-12-03 | Phase 2 drift resolved: spec updated (standard statusline third fallback tier and guarded lib in starship; nudge also silent on foreign events and unsafe session ids; stale nudge state cleaned on the write path only) | User chose "update spec" |
+| 2026-12-03 | Eval case for the new context-status skill added to T3.1 | skill-author rule for new plugin skills; T2.2 had no file scope for it |
+| 2026-12-03 | shellcheck not available in the container or in CI | Statusline scripts checked with `bash -n` and by review only; noted for the PR |
 
 ## Context
 

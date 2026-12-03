@@ -368,7 +368,8 @@ No database. Two new files under `$CLAUDE_PLUGIN_DATA` (tcs-helper's plugin data
 File: context-nudge/<session_id>.json       # per session, rewritten atomically
   nudged: [int]        # thresholds nudged in the current cycle, e.g. [75]
   updated: string      # ISO-8601 UTC "YYYY-MM-DDTHH:MM:SSZ"
-  # Files older than 7 days are deleted opportunistically by the hook.
+  # Files older than 7 days are deleted opportunistically by the hook, on the write path only
+  # (just before a nudge is recorded), so silent invocations stay cheap.
 
 File: context-status.jsonl                  # append-only, one object per line
   ts: string           # ISO-8601 UTC
@@ -609,11 +610,11 @@ sequenceDiagram
 #### Secondary flow: statusline render
 1. Claude Code runs the variant with the payload.
 2. `tcs_context_status` pipes the payload to `the-custom-startup-context-status.py --statusline --format percent` (located next to the lib).
-3. Non-empty output → percent and colour against warn/danger; empty output, missing file or missing `python3` → `used_percentage` (today's behaviour).
+3. Non-empty output → percent and colour against warn/danger; empty output, missing file or missing `python3` → `used_percentage` (today's behaviour). The standard variant has a third tier: with no `used_percentage` either, it computes `current_usage * 100 / context_window_size` (its old formula, without the buffer). The starship variant sources the lib only when present and otherwise uses a no-op `tcs_context_status`.
 
 #### Secondary flow: nudge
 1. UserPromptSubmit or PostToolBatch fires; the hook reads stdin.
-2. Exit silently if `agent_id` is present, `[tcs] context_nudge` is unset/0/invalid, or `CLAUDE_PLUGIN_DATA` is unset.
+2. Exit silently if `agent_id` is present, the event is not UserPromptSubmit or PostToolBatch, `session_id` fails the `[A-Za-z0-9][A-Za-z0-9._-]*` check (it names the state file), `[tcs] context_nudge` is unset/0/invalid, or `CLAUDE_PLUGIN_DATA` is unset.
 3. Compute status from `transcript_path`. Unknown → exit silently.
 4. If `percent < threshold`: remove `threshold` from `nudged` (re-arm, covers "after compaction") and exit.
 5. If `percent >= threshold` and not yet nudged: write state, log a `nudge` event, print one sentence as `additionalContext`, e.g. "Context is at 84% of the auto-compact point (310K of ~367K). If a natural break is near, suggest /context-bridge and /compact to the user."
