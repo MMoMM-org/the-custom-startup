@@ -97,8 +97,8 @@ def _remove_stale_state(directory, now):
 
 def _sentence(status, context_status):
     return SENTENCE.format(percent=status['percent'],
-                           tokens=context_status._k(status['tokens']),
-                           compact_at=context_status._k(status['compact_at']))
+                           tokens=context_status.format_k(status['tokens']),
+                           compact_at=context_status.format_k(status['compact_at']))
 
 
 def main():
@@ -123,7 +123,6 @@ def main():
             return
 
         state_dir = os.path.join(data_dir, STATE_DIR)
-        _remove_stale_state(state_dir, time.time())
 
         transcript = payload.get('transcript_path')
         if not isinstance(transcript, str) or not transcript:
@@ -133,6 +132,9 @@ def main():
             return
 
         state_path = os.path.join(state_dir, session_id + '.json')
+        # Read-modify-write without a lock: two overlapping invocations of one session
+        # may both nudge. Accepted - the sentence is idempotent advice, and each write
+        # is atomic (mkstemp + os.replace), so the file is never torn.
         nudged = _read_nudged(state_path)
         if status['percent'] < threshold:
             if threshold in nudged:
@@ -141,6 +143,7 @@ def main():
         if threshold in nudged:
             return
 
+        _remove_stale_state(state_dir, time.time())
         _write_state(state_path, nudged + [threshold])
         context_status.log_status_event(status, 'nudge', nudged=threshold)
         output = {'hookSpecificOutput': {'hookEventName': event,

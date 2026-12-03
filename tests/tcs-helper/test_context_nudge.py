@@ -143,7 +143,8 @@ def test_threshold_reached_exactly_nudges(tmp_path):
 
 def test_global_startup_toml_switches_the_nudge_on(tmp_path):
     env = Env(tmp_path, where='home')
-    assert env.run().stdout != ''
+    assert json.loads(env.run().stdout) == {
+        'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': SENTENCE}}
 
 
 # --- AC-4.3: once per crossing ---
@@ -212,7 +213,8 @@ def test_corrupt_state_file_is_treated_as_empty(tmp_path):
     env = Env(tmp_path)
     env.state_file.parent.mkdir(parents=True)
     env.state_file.write_text('{broken', encoding='utf-8')
-    assert env.run().stdout != ''
+    assert json.loads(env.run().stdout) == {
+        'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': SENTENCE}}
     assert env.state()['nudged'] == [THRESHOLD]
 
 

@@ -369,7 +369,8 @@ def find_transcript(session_id, env=None):
 
 # --- output formats ---
 
-def _k(n):
+def format_k(n):
+    """Token count as rounded thousands, e.g. 140280 -> '140K'."""
     return '%dK' % ((n + 500) // 1000)
 
 
@@ -385,8 +386,8 @@ def format_line(status):
     if status.get('status') != 'known':
         return 'Context: unknown (%s)' % (status.get('reason') or 'read_error')
     return 'Context: %s of ~%s until auto-compact (%d%%) — limit %s from %s' % (
-        _k(status['tokens']), _k(status['compact_at']), status['percent'],
-        _k(status['window']), _source_label(status))
+        format_k(status['tokens']), format_k(status['compact_at']), status['percent'],
+        format_k(status['window']), _source_label(status))
 
 
 def format_percent(status):
