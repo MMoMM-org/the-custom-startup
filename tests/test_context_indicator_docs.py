@@ -121,6 +121,7 @@ def test_the_regex_graders_accept_a_relayed_line_and_reject_commentary_or_a_plac
         "Here is your status:\n" + KNOWN_LINE,
         "[shell command execution disabled by policy]",
         "Context is at 84% of the auto-compact point.",
+        KNOWN_LINE + ". You can keep going.",
     )
     for name, fm in regexes.items():
         assert fm["target"] == "last_message", name
@@ -134,6 +135,24 @@ def test_the_regex_graders_accept_a_relayed_line_and_reject_commentary_or_a_plac
             found = bool(re.search(fm["pattern"], reply))
             verdicts.append(found is not (fm.get("match") == "not_contains"))
         assert not all(verdicts), f"every regex grader passes {reply!r}"
+
+
+def test_one_line_only_accepts_every_source_label_and_rejects_same_line_commentary() -> None:
+    pattern = _graders()["one-line-only"][0]["pattern"]
+    prefix = "Context: 310K of ~367K until auto-compact (84%) — limit 400K from "
+    for label in ("default", "env", "model setting (user)", "global setting (project)"):
+        assert re.search(pattern, prefix + label), label
+    assert not re.search(pattern, prefix + "default. You can keep going.")
+    assert not re.search(pattern, prefix + "default, so no need to compact")
+
+
+def test_no_placeholder_fails_the_placeholder_and_passes_the_status_lines() -> None:
+    fm = _graders()["no-placeholder"][0]
+    assert fm["match"] == "not_contains"
+    pattern = fm["pattern"]
+    assert re.search(pattern, "[shell command execution disabled by policy]")
+    for reply in (KNOWN_LINE, UNKNOWN_LINE):
+        assert not re.search(pattern, reply)
 
 
 def test_the_evals_readme_lists_the_case() -> None:

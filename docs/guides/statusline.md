@@ -214,11 +214,9 @@ model's window is full. On a model with a native 1M window and the 400K auto-com
 about 367K tokens (the 400K auto-compact window minus a 33K margin).
 
 The figure comes from `the-custom-startup-context-status.py`, a copy of tcs-helper's context-status
-provider that the configurator installs next to the statusline scripts. It resolves the window the
-same way `/tcs-helper:context-status` does: the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` environment
-variable, then `autoCompactWindow` (per model under `modelSettings`, then top level) in the highest
-settings scope that sets it, then the model default. See the
-[tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge) for the full order.
+provider (the script that computes the percent) that the configurator installs next to the statusline scripts. It resolves the window the
+same way `/tcs-helper:context-status` does; the resolution order is in the
+[tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge).
 
 **Reinstall to get it.** An installation made before this change has no provider copy and keeps
 showing the old figure. Re-run the configurator, or `install.sh`, which calls it:
@@ -237,17 +235,11 @@ The default `warn = 70` turns yellow at about 257K on a 1M model with the 400K d
 them in `statusline.toml` if you want the warning earlier or later.
 
 **Above 100%.** The percent can exceed 100; the bar stays full. This happens when Claude Code keeps a
-session above the window the provider resolved, see the known gaps below.
+session above the window the provider resolved.
 
-**Known gaps.**
-
-- A session launched with `--autocompact` uses a window the statusline cannot observe, so the percent
-  may be wrong for it.
-- Not read: the `--settings` launch scope, `env` blocks inside settings files (only the process
-  environment is read), server-managed settings, managed drop-in directories, and the Windows managed
-  settings path.
-- Claude Code keeps some `auto` sessions above 400K (resumed past 400K, a very large system prompt,
-  scheduled and self-hosted runs); these show more than 100%.
+**Known gaps.** Launching with `--autocompact`, unread settings sources and sessions Claude Code keeps
+above 400K can make the percent wrong or exceed 100; the full list is in the
+[tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge) under Known gaps.
 
 ---
 
