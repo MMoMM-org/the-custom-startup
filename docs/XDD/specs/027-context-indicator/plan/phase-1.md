@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Context status provider"
-status: pending
+status: completed
 version: "1.0"
 phase: 1
 ---
@@ -39,7 +39,7 @@ phase: 1
 
 Establishes the single context-status capability (resolver, transcript reader, CLI) and the shared `[tcs]` reader that the surfaces in Phase 2 consume.
 
-- [ ] **T1.1 Shared `[tcs]` reader** `[activity: backend-api]` `[parallel: true]` `[component: tcs-helper]`
+- [x] **T1.1 Shared `[tcs]` reader** `[activity: backend-api]` `[parallel: true]` `[component: tcs-helper]`
 
   1. Prime: SDD ADR-8 and Internal API Changes (`read_tcs_value`, `read_tcs_bool`, `read_tcs_int`) `[ref: SDD/Internal API Changes; lines: 398-404]`; `lib/checkpoint.py` lines 28-87 (reader) and 8-11 (debt note)
   2. Test: repo file wins over global; missing key → None; comments and other sections ignored; `[[array]]` sections ignored; bool accepts only bare `true`/`false`; int rejects non-numeric and out-of-range (1..100 for the nudge); unreadable file → None; existing `test_compaction_checkpoint_lib.py` switch tests pass unchanged against `checkpoint.enabled()`
@@ -47,7 +47,7 @@ Establishes the single context-status capability (resolver, transcript reader, C
   4. Validate: `pytest -q tests/tcs-helper`; no behaviour change in spec 026 tests
   5. Success: one `[tcs]` reader in tcs-helper `[ref: SDD/ADR-8]`; spec 026 switch results identical `[ref: SDD/Implementation Boundaries]`
 
-- [ ] **T1.2 Window resolver and payload status** `[activity: backend-api]` `[parallel: true]` `[component: tcs-helper]`
+- [x] **T1.2 Window resolver and payload status** `[activity: backend-api]` `[parallel: true]` `[component: tcs-helper]`
 
   1. Prime: SDD Example "Window resolution" with its traced walkthrough `[ref: SDD/Implementation Examples; lines: 452-491]`; ContextStatus model `[ref: SDD/Application Data Models; lines: 406-425]`
   2. Test: native-1M default → 400,000 / 367,000 / 100% at 367,000 (PRD/AC-1.1); per-model 1M → 967,000 (AC-1.2); env `200000`, `200k`, `1M` wins over all settings, `50000` is raised to 100,000, garbage falls through to settings (AC-1.3); per-model beats top-level in the same scope, and a higher scope beats a lower one (AC-1.4); 200K model → 200,000 (AC-1.5); `current_usage` sum is the token figure, null/all-zero → unknown `no_usage` (AC-1.6); every known status carries `source` and, for settings, `scope` (AC-1.10); normalisation of `[1m]`, `-YYYYMMDD`, `@YYYYMMDD`, `-v1:0`, `anthropic/`, `us.anthropic.` on model ids and on `modelSettings` keys; native-1M by version (`claude-sonnet-6` and `claude-opus-4-7` yes, `claude-opus-4-6` and legacy `claude-3-7-sonnet` no); unrecognised family without env/settings window → unknown `no_model` in statusline mode too; a scope with only unparseable values is skipped; percent rounds half up (e.g. 50.5 → 51); `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`; value above the window capped; malformed settings file skipped; `CLAUDE_CONFIG_DIR` honoured for the user scope
@@ -55,7 +55,7 @@ Establishes the single context-status capability (resolver, transcript reader, C
   4. Validate: unit tests pass; module imports nothing outside the standard library; no I/O at import time
   5. Success: AC-1.1–1.6 and 1.10 green `[ref: PRD/AC-1.1–1.6, 1.10]`; traced walkthrough values reproduced in tests `[ref: SDD/Implementation Examples]`
 
-- [ ] **T1.3 Transcript reader, session status and CLI** `[activity: backend-api]` `[component: tcs-helper]`
+- [x] **T1.3 Transcript reader, session status and CLI** `[activity: backend-api]` `[component: tcs-helper]`
 
   1. Prime: SDD Example "Transcript reader", session-mode window rule, Internal API Changes (CLI modes and formats), Data Storage Changes (`context-status.jsonl`) `[ref: SDD/Implementation Examples; lines: 493-524]` `[ref: SDD/Internal API Changes; lines: 376-396]` `[ref: SDD/Data Storage Changes; lines: 355-374]`
   2. Test: fixtures in the real line shape (`tests/tcs-helper/fixtures/transcripts/`): newest main-chain usage wins over older and over sidechain lines (AC-1.7); newer `compact_boundary` → `after_compaction` (AC-1.8); missing file, empty file, garbage lines, no usage → unknown with reason, exit 0 (AC-1.9); file larger than one block and than 4 MB cap; model id taken from the usage line; `--session` locates `<config>/projects/*/<id>.jsonl`; `--format line` text (≤ 100 chars, K units rounded half up, `~`) and the unknown text; unrecognised model with no env/settings window → `no_model`; `--format percent` → `"<percent> <source>"` or empty; `--statusline` reads stdin; `--log skill` appends one allow-listed JSON line (single `O_APPEND` write, < 4 KB) only when `CLAUDE_PLUGIN_DATA` is set; any internal exception → unknown output, exit 0
@@ -63,6 +63,6 @@ Establishes the single context-status capability (resolver, transcript reader, C
   4. Validate: unit + CLI subprocess tests pass (`python3 lib/context_status.py ...` from a temp copy outside the plugin, proving self-containment)
   5. Success: AC-1.7–1.9 green `[ref: PRD/AC-1.7–1.9]`; CLI contract as specified `[ref: SDD/Internal API Changes]`; no conversation text in the log `[ref: SDD/System-Wide Patterns]`
 
-- [ ] **T1.4 Phase Validation** `[activity: validate]`
+- [x] **T1.4 Phase Validation** `[activity: validate]`
 
   - Run `pytest -q tests/tcs-helper` and the full `pytest -q -rs` against the baseline. Verify the provider file has no `lib.` imports, uses Python 3.8 syntax only (no `X | Y` type unions, no `match`, no 3.9+ builtins such as `str.removeprefix`), and that spec 026 tests are unchanged and green.

@@ -398,6 +398,7 @@ Command: statusline mode
 Command: session mode
   Args: --session <session_id> | --transcript <path>  [--project-dir <dir>] [--format json|line] [--log <caller>]
   Output (line): "Context: 310K of ~367K until auto-compact (84%) — limit 400K from default"
+                 settings sources render with their scope, e.g. "… — limit 1000K from model setting (user)" or "… from global setting (project)"; env renders as "from env"
                  or "Context: unknown (<reason>)"
   Exit: always 0
 ```
@@ -472,8 +473,8 @@ AUTO_ON_NATIVE_1M = 400_000
 def family_version(key):
     """'claude-opus-4-7' -> ('opus', (4, 7)); 'claude-sonnet-6' -> ('sonnet', (6, 0));
     legacy 'claude-3-7-sonnet' -> ('sonnet', (3, 7)); anything else -> (None, None)."""
-    m = re.match(r'^claude-(fable|sonnet|haiku|opus)-(\d+)(?:-(\d+))?$', key) \
-        or re.match(r'^claude-(\d+)(?:-(\d+))?-(sonnet|haiku|opus)$', key)
+    m = re.match(r'^claude-(fable|sonnet|haiku|opus)-(\d+)(?:-(\d{1,2}))?$', key) \
+        or re.match(r'^claude-(\d+)(?:-(\d{1,2}))?-(sonnet|haiku|opus)$', key)   # minor ≤ 2 digits: a date is never a minor version
     ...
 
 def is_native_1m(key):
@@ -492,7 +493,7 @@ def normalise(model_id):
     m = model_id.lower()
     m = re.sub(r'\[1m\]$', '', m)
     m = re.sub(r'^(?:[a-z0-9-]+/|(?:us|eu|apac|global)\.anthropic\.|anthropic\.)', '', m)
-    m = re.sub(r'(?:-v\d+(?::\d+)?|@\d{8}|-\d{8})$', '', m)
+    m = re.sub(r'(?:-v\d+(?::\d+)?|@\d{8}|-\d{8})$', '', m)   # repeated until stable: Bedrock ids carry -YYYYMMDD-v1:0
     return m
 
 def resolve(model_id, context_window, env, scopes):
@@ -543,9 +544,11 @@ def latest_usage(path, max_bytes=4 * 1024 * 1024, block=64 * 1024):
             rec = json.loads(line)
         except ValueError:
             continue                                   # partial first line of a block, or garbage
+        if rec.get('isSidechain'):
+            continue                                   # subagent lines, including their own compact_boundary
         if rec.get('type') == 'system' and rec.get('subtype') == 'compact_boundary':
             return None, None, 'after_compaction'
-        if rec.get('type') != 'assistant' or rec.get('isSidechain'):
+        if rec.get('type') != 'assistant':
             continue
         msg = rec.get('message') or {}
         u = msg.get('usage') or {}
@@ -560,7 +563,7 @@ Real line shape (verified against this session's transcript, 2026-12-03): `{"typ
 
 Session mode locates the transcript as the first match of `<config_dir>/projects/*/<session_id>.jsonl`, where `config_dir` is `$CLAUDE_CONFIG_DIR` or `~/.claude`. Hook mode uses `transcript_path` directly.
 
-Session mode has no payload, so `context_window` comes from the model: 1,000,000 when the normalised id is native-1M by version or the raw id ends in `[1m]`; 200,000 for another recognised family; `None` for an unrecognised id (then only an env or settings window can yield a known status, uncapped); `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` forces 200,000.
+Session mode has no payload, so `context_window` comes from the model: 1,000,000 when the normalised id is native-1M by version or the raw id ends in `[1m]`; 200,000 for another recognised family; `None` for an unrecognised id (then only an env or settings window can yield a known status, uncapped); `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` forces 200,000 and wins over the `None` rule, so with it set even an unrecognised id gets a 200,000 window and env/settings windows are capped there. The cap is applied in exactly one place (`_status`), so `resolve` expects an already-capped window.
 
 #### Test Examples as Interface Documentation
 
@@ -618,7 +621,7 @@ sequenceDiagram
 ### Error Handling
 
 - Unreadable/malformed settings file: that scope is skipped; resolution continues with the next scope.
-- Out-of-range window (< 100K, non-numeric): treated as unset at that level, as Claude Code ignores it; above the model window: capped.
+- Window values: a parseable value below 100K is raised to 100K (documented for the env var; assumed for settings, checked in T3.2); an unparseable value is treated as unset at that level; above the model window: capped.
 - Missing/unreadable transcript, no usage, usage before the latest compact_boundary: `unknown` with a reason.
 - Unknown model id and no env/settings window: `unknown` (`no_model`) in both modes; the statusline then shows `used_percentage`.
 - Any exception in CLI, hook or adapter: caught at the top level; CLI prints `unknown`/empty and exits 0; hook prints nothing and exits 0; statusline falls back to `used_percentage`.
