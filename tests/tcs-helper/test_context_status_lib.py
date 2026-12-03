@@ -145,6 +145,16 @@ def test_claude_code_disable_1m_context_gives_200000_window():
     assert status(env={'CLAUDE_CODE_DISABLE_1M_CONTEXT': '0'})['window'] == 400_000
 
 
+def test_disable_1m_without_context_window_size_gives_200000_window():
+    s = status(size=None, env={'CLAUDE_CODE_DISABLE_1M_CONTEXT': '1'})
+    assert (s['window'], s['context_window'], s['source']) == (200_000, 200_000, 'default')
+
+
+def test_env_window_above_200k_is_capped_when_1m_is_disabled():
+    s = status(env={'CLAUDE_CODE_DISABLE_1M_CONTEXT': '1', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW': '1M'})
+    assert (s['window'], s['source']) == (200_000, 'env')
+
+
 # --- AC-1.6: tokens from the payload ---
 
 def test_current_usage_sum_is_token_figure():
@@ -381,7 +391,7 @@ def test_module_imports_only_stdlib():
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, 'relative import'
             names.add(node.module.split('.')[0])
-    assert names <= {'__future__', 'json', 'os', 're', 'sys'}
+    assert names <= {'__future__', 'argparse', 'glob', 'json', 'os', 're', 'sys', 'time'}
 
 
 def test_module_imports_standalone_without_io(tmp_path):
