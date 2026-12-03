@@ -49,6 +49,7 @@ IFS= read -r -d '' json_input || true
   read -r output_style
   read -r context_size
   read -r context_used
+  read -r context_used_pct
   read -r session_cost
   read -r session_duration_ms
   read -r lines_added
@@ -65,6 +66,7 @@ IFS= read -r -d '' json_input || true
   ((.context_window.current_usage.input_tokens // 0)
     + (.context_window.current_usage.cache_creation_input_tokens // 0)
     + (.context_window.current_usage.cache_read_input_tokens // 0)),
+  ((.context_window.used_percentage)? // ""),
   ((.cost.total_cost_usd)? // ""),
   ((.cost.total_duration_ms)? // ""),
   ((.cost.total_lines_added)? // ""),
@@ -144,17 +146,28 @@ format_branch() {
   echo "⎇ ${branch}${dirty}"
 }
 
-# Braille-based context bar (5 chars, sub-character precision)
+# Braille-based context bar (5 chars, sub-character precision).
+#
+# Percent of the auto-compact point from the provider; without it, the full
+# window: used_percentage, else current_usage over the window size.
 format_context() {
-  [[ -z "$context_size" || "$context_size" == "null" || "$context_size" -eq 0 ]] && return
+  local percent
+  percent=$(tcs_context_status "$json_input")
+  if [[ -z "$percent" && -n "$context_used_pct" && "$context_used_pct" != "null" ]]; then
+    percent=$(tcs_round_int "$context_used_pct") || percent=0
+  fi
+  if [[ -z "$percent" ]]; then
+    [[ -z "$context_size" || "$context_size" == "null" || "$context_size" -eq 0 ]] && return
+    percent=$(( context_used * 100 / context_size ))
+  fi
 
-  # Include ~45k token compaction buffer
-  local percent=$(( (context_used + 45000) * 100 / context_size ))
-  [[ "$percent" -gt 100 ]] && percent=100
+  # The shown figure may exceed 100; the drawn bar may not.
+  local drawn="$percent"
+  [[ "$drawn" -gt 100 ]] && drawn=100
 
   local bar="" width=5
   local total_units=$(( width * 8 ))
-  local filled_units=$(( percent * total_units / 100 ))
+  local filled_units=$(( drawn * total_units / 100 ))
 
   for (( i = 0; i < width; i++ )); do
     local char_fill=$(( filled_units - (i * 8) ))

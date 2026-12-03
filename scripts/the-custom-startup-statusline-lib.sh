@@ -415,6 +415,29 @@ tcs_block_bar() {
   printf '%b%s%b' "$color" "$bar" "$RESET"
 }
 
+# Context use as a percent of the auto-compact point (spec 027, ADR-2).
+#
+# The resolver lives in one place, the Python provider; this only runs the copy
+# the configurator installs next to this lib and keeps the first field of its
+# "<percent> <source>" answer. Prints an integer (may exceed 100), or nothing
+# when the copy or python3 is missing or the provider cannot tell — e.g. right
+# after /compact, when current_usage is null. Callers then fall back to the
+# payload's used_percentage. Never writes to stderr.
+#
+# Usage: tcs_context_status "<statusline payload json>"
+tcs_context_status() {
+  local lib_path="${BASH_SOURCE[0]}" lib_dir provider out pct
+  lib_dir="${lib_path%/*}"
+  [[ "$lib_dir" == "$lib_path" ]] && lib_dir="."
+  provider="${lib_dir}/the-custom-startup-context-status.py"
+  [[ -f "$provider" ]] || return 0
+  command -v python3 > /dev/null 2>&1 || return 0
+  out=$(printf '%s' "${1:-}" | python3 "$provider" --statusline --format percent 2>/dev/null) || return 0
+  pct="${out%% *}"
+  [[ "$pct" =~ ^[0-9]+$ ]] || return 0
+  printf '%s' "$pct"
+}
+
 # Duration: ms → human-readable
 tcs_format_duration() {
   local ms="$1"

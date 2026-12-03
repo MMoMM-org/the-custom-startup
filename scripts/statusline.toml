@@ -89,9 +89,11 @@ show_extra_usage = false
 # Thresholds
 # ==============================================================================
 
+# Context: % of the auto-compact point (e.g. ~367K on a 1M model with the 400K
+# default), or % of the full window when it cannot be determined.
 [thresholds.context]
-warn   = 70   # % context used — switches to yellow
-danger = 90   # % context used — switches to red
+warn   = 70   # % of the auto-compact point — switches to yellow
+danger = 90   # % of the auto-compact point — switches to red
 
 [thresholds.budget]
 # Applies to both cost bar (%) and token bar (%).
