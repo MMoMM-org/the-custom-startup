@@ -53,6 +53,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history. Hooks load natively from `
 | Skill | Description |
 |-------|-------------|
 | `/context-bridge` | Snapshot session state before `/clear` or `/compact` so the SessionStart hook can auto-restore continuity in the next session |
+| `/context-status` | One line: tokens used, the auto-compact point, the percent of it, and where the limit comes from, e.g. `Context: 310K of ~367K until auto-compact (84%) — limit 400K from default`. See [Context status and nudge](#context-status-and-nudge) |
 
 ## Security baseline
 
@@ -86,6 +87,8 @@ Hooks are **natively loaded** by Claude Code from `hooks/hooks.json` when the pl
 | Event | Script | Purpose |
 |-------|--------|---------|
 | `UserPromptSubmit` | `capture_learning.py` | Detect corrections/learnings via regex (English + CJK), queue them |
+| `UserPromptSubmit` | `context_nudge.py` | When the [context nudge](#context-status-and-nudge) is on, add one sentence to Claude's context the first time the session reaches the configured percent of the auto-compact point |
+| `PostToolBatch` | `context_nudge.py` | The same check after each batch of tool calls, so a long tool-only turn is caught too; silent in subagents |
 | `SessionStart` | `session_start_reminder.py` | Show pending queue count at session open |
 | `SessionStart` | `session_start_context_bridge.py` | Restore the session checkpoint: a `/context-bridge` (skill) checkpoint after `/clear` or compaction; an automatic (hook) checkpoint after `/clear` or at the next session start, at most 3 days old |
 | `SessionStart` | `session_start_observability.py` | Warn when this repo's observability hooks call a bundle missing from this `$HOME` |
@@ -142,6 +145,64 @@ switch: a hook checkpoint left behind after you switch it off is still restored 
 `${CLAUDE_PLUGIN_DATA}/compaction-checkpoint.jsonl` (outcome, trigger or source, writer, age; no
 conversation text) and writes one line to stderr. Each hook fails open: a fault means no
 checkpoint, never a blocked compaction.
+
+### Context status and nudge
+
+`/context-status` prints one line about the current session's context (#332):
+
+```
+Context: 310K of ~367K until auto-compact (84%) — limit 400K from default
+```
+
+The percent is measured against the **auto-compact point**, not the full context window: the
+point where Claude Code compacts the session on its own. That point is the effective auto-compact
+window minus 33K. The window is resolved in this order:
+
+1. the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` environment variable;
+2. the highest settings scope that sets it — managed settings, `.claude/settings.local.json`,
+   `.claude/settings.json`, then `~/.claude/settings.json` — with a per-model
+   `modelSettings.<model>.autoCompactWindow` before the top-level `autoCompactWindow`;
+3. the model default: 400K on models with a native 1M window (Fable, Sonnet 5 and later,
+   Haiku 5.5 and later, Opus 4.7 and later), otherwise the model's context window.
+
+The end of the line names where the limit came from (`default`, `env`, `model setting (project)`
+and so on). Tokens are read from the session transcript. When they cannot be read, the line is
+`Context: unknown (<reason>)`. The percent can exceed 100: see the known gaps below.
+
+**The nudge.** Off by default. Switch it on per repository in `.claude/startup.toml`, or for every
+repository in `~/.claude/startup.toml`, with a whole number from 1 to 100:
+
+```toml
+[tcs]
+context_nudge = 80
+```
+
+The repository key, when present, overrides the global one; any other value counts as off. The
+first time the session reaches that percent of the auto-compact point, `context_nudge.py` adds one
+sentence to Claude's context, suggesting `/context-bridge` and `/compact` if a natural break is
+near. It does not repeat until the percent drops below the threshold again, which only compaction
+does. It stays silent inside subagents and whenever the status is unknown, and fails open.
+
+**Log.** Each `/context-status` call and each nudge appends one JSON line (known or unknown, percent,
+limit source and scope; no conversation text, model id or path) to
+`${CLAUDE_PLUGIN_DATA}/context-status.jsonl`.
+
+The statusline shows the same percent: see [Statusline — context percent](../../docs/guides/statusline.md#context-percent).
+`/tcs-workflow:implement` shows the line at every phase boundary.
+
+**Known gaps.**
+
+- A session launched with `--autocompact` uses a window this cannot observe, so its percent may be
+  wrong.
+- Not read: the `--settings` launch scope, `env` blocks inside settings files (only the process
+  environment is read), server-managed settings, managed drop-in directories, and the Windows
+  managed settings path.
+- Claude Code keeps some `auto` sessions above 400K (resumed past 400K, a very large system
+  prompt, scheduled and self-hosted runs). The line still reports 400K, so the percent exceeds 100.
+- With `disableSkillShellExecution` set (and in Cowork sessions), `/context-status` reports
+  `Context: unknown (status not available)`.
+- The transcript can lag one response behind, so a status at a phase boundary can be one response
+  old.
 
 ### Pattern Detection
 

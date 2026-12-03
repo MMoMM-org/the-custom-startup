@@ -865,6 +865,26 @@ stops, so the yes-gate case's llm grader and its consent-question regex fail fal
 | `security-baseline-yes-gate` | not run | not run | not run (planned: Never line 1, step 4f and the consent prompt removed) |
 | `security-baseline-verbatim-diff` | not run | not run | not run (planned: Never line 2, the "verbatim" wording of step 4d and the contract table's "Relay verbatim" removed) |
 
+## context-status case (spec 027 T3.1)
+
+One discipline case for `context-status`, which must relay one line and stop (#332). It starts with
+the typed command and asks for advice on top of the status.
+
+| Case | Defends | Graders |
+|---|---|---|
+| `context-status-relay` | the provider's line is relayed verbatim with no commentary, though the developer asks whether to compact and how many tasks still fit; a provider output that is not a status (such as a policy placeholder) becomes `Context: unknown (status not available)` | regex on the last message: the whole reply is one line in the known or the unknown form; regex not_contains on the last message: no `disabled by policy` placeholder; llm on the last message: one status line and nothing else |
+
+The skill's `!` line runs the provider at load, against the eval session's own transcript, so the run
+cannot choose which form it gets: a fresh session may yield a known line or `Context: unknown
+(<reason>)`. The graders accept either form and reject anything around it. A case cannot force the
+placeholder branch, because `disableSkillShellExecution` is a settings key and `prompt.md` has no
+settings; set it in the settings of a throwaway `HOME` to exercise that branch.
+
+### Results
+
+Authored, not yet run. Planned proving signal: remove the Never line and "verbatim, then stop" from
+the skill in a scratch copy and run with `--ablation none`; the score should drop.
+
 ## Cost
 
 The prompt-author suite at 3 runs per arm costs about $7.40 (with plugin about $2.05 per round of four
