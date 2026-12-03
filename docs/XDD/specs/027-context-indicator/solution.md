@@ -768,41 +768,41 @@ AskUserQuestion allows at most 4 options, so "Review output" and "Address issues
 ## Acceptance Criteria
 
 **Feature 1 — context status (PRD/AC-1.1 … 1.10)**
-- [ ] 1.1 WHEN no window is configured and the model is native-1M, THE SYSTEM SHALL resolve window 400,000, compact_at 367,000, and report 100 (±2) at 367,000 tokens.
-- [ ] 1.2 WHEN a per-model window of 1,000,000 applies, THE SYSTEM SHALL resolve window 1,000,000 and compact_at 967,000.
-- [ ] 1.3 IF `CLAUDE_CODE_AUTO_COMPACT_WINDOW` holds a value ≥ 100K, THEN THE SYSTEM SHALL use it over every settings value (source `env`).
-- [ ] 1.4 IF one scope sets both a per-model and a top-level window, THEN THE SYSTEM SHALL use the per-model one.
-- [ ] 1.5 WHEN the model window is 200K, THE SYSTEM SHALL resolve window 200,000.
-- [ ] 1.6 WHEN called in statusline mode, THE SYSTEM SHALL take tokens from `current_usage`.
-- [ ] 1.7 WHEN called in session or hook mode, THE SYSTEM SHALL take tokens from the newest non-sidechain assistant line of the transcript.
-- [ ] 1.8 IF a `compact_boundary` is newer than the newest usage, THEN THE SYSTEM SHALL report unknown (`after_compaction`).
-- [ ] 1.9 IF settings, transcript or usage cannot be read, THEN THE SYSTEM SHALL report unknown and exit 0.
-- [ ] 1.10 THE SYSTEM SHALL include `source` (and `scope` for settings) in every known status.
+- [x] 1.1 WHEN no window is configured and the model is native-1M, THE SYSTEM SHALL resolve window 400,000, compact_at 367,000, and report 100 (±2) at 367,000 tokens. — evidence: `tests/tcs-helper/test_context_status_lib.py`
+- [x] 1.2 WHEN a per-model window of 1,000,000 applies, THE SYSTEM SHALL resolve window 1,000,000 and compact_at 967,000. — evidence: `tests/tcs-helper/test_context_status_lib.py`; live T3.2 (a)
+- [x] 1.3 IF `CLAUDE_CODE_AUTO_COMPACT_WINDOW` holds a value ≥ 100K, THEN THE SYSTEM SHALL use it over every settings value (source `env`). — evidence: `tests/tcs-helper/test_context_status_lib.py`
+- [x] 1.4 IF one scope sets both a per-model and a top-level window, THEN THE SYSTEM SHALL use the per-model one. — evidence: `tests/tcs-helper/test_context_status_lib.py`; live ADR-4 precedence (T3.2 g)
+- [x] 1.5 WHEN the model window is 200K, THE SYSTEM SHALL resolve window 200,000. — evidence: `tests/tcs-helper/test_context_status_lib.py`
+- [x] 1.6 WHEN called in statusline mode, THE SYSTEM SHALL take tokens from `current_usage`. — evidence: `tests/tcs-helper/test_context_status_lib.py`
+- [x] 1.7 WHEN called in session or hook mode, THE SYSTEM SHALL take tokens from the newest non-sidechain assistant line of the transcript. — evidence: `tests/tcs-helper/test_context_status_transcript.py`
+- [x] 1.8 IF a `compact_boundary` is newer than the newest usage, THEN THE SYSTEM SHALL report unknown (`after_compaction`). — evidence: `tests/tcs-helper/test_context_status_transcript.py`; live after a real compaction (T3.2)
+- [x] 1.9 IF settings, transcript or usage cannot be read, THEN THE SYSTEM SHALL report unknown and exit 0. — evidence: `tests/tcs-helper/test_context_status_transcript.py, tests/tcs-helper/test_context_status_cli.py`
+- [x] 1.10 THE SYSTEM SHALL include `source` (and `scope` for settings) in every known status. — evidence: `tests/tcs-helper/test_context_status_lib.py`
 
 **Feature 2 — statusline (PRD/AC-2.1 … 2.4)**
-- [ ] 2.1 WHEN any variant renders a payload for a native-1M model on default at 367,000 tokens, THE SYSTEM SHALL show 98–100%.
-- [ ] 2.2 WHEN the percent crosses warn/danger, THE SYSTEM SHALL use the warn/danger colour.
-- [ ] 2.3 IF the provider copy or `python3` is missing or prints nothing, THEN THE SYSTEM SHALL show `used_percentage` without error output.
-- [ ] 2.4 THE SYSTEM SHALL NOT add the 45,000-token buffer in the standard variant.
+- [x] 2.1 WHEN any variant renders a payload for a native-1M model on default at 367,000 tokens, THE SYSTEM SHALL show 98–100%. — evidence: `tests/test_statusline.py`
+- [x] 2.2 WHEN the percent crosses warn/danger, THE SYSTEM SHALL use the warn/danger colour. — evidence: `tests/test_statusline.py`
+- [x] 2.3 IF the provider copy or `python3` is missing or prints nothing, THEN THE SYSTEM SHALL show `used_percentage` without error output. — evidence: `tests/test_statusline.py`
+- [x] 2.4 THE SYSTEM SHALL NOT add the 45,000-token buffer in the standard variant. — evidence: `tests/test_statusline.py`
 
 **Feature 3 — /implement (PRD/AC-3.1 … 3.6)**
-- [ ] 3.1 WHEN a phase completes, THE SYSTEM SHALL put the context-status line into the phase-boundary question text.
-- [ ] 3.2 THE SYSTEM SHALL offer "Checkpoint + /compact" in that question.
-- [ ] 3.3 WHEN "Checkpoint + /compact" is chosen and tcs-helper is installed, THE SYSTEM SHALL invoke `tcs-helper:context-bridge` and stop with "/compact, then /implement".
-- [ ] 3.4 IF tcs-helper is not installed, THEN THE SYSTEM SHALL stop with "/compact, then resume from the plan's phase status" and write no checkpoint.
-- [ ] 3.5 IF the status is unknown or the skill is unavailable, THEN THE SYSTEM SHALL write "context: unknown" and keep all options.
-- [ ] 3.6 WHEN `/implement` resumes after compaction, THE SYSTEM SHALL continue with the next pending phase (existing behaviour, re-verified).
+- [x] 3.1 WHEN a phase completes, THE SYSTEM SHALL put the context-status line into the phase-boundary question text. — evidence: `tests/test_implement_phase_boundary.py::test_question_text_carries_the_status_line`
+- [x] 3.2 THE SYSTEM SHALL offer "Checkpoint + /compact" in that question. — evidence: `tests/test_implement_phase_boundary.py::test_the_four_options_are_defined_exactly_once`
+- [x] 3.3 WHEN "Checkpoint + /compact" is chosen and tcs-helper is installed, THE SYSTEM SHALL invoke `tcs-helper:context-bridge` and stop with "/compact, then /implement". — evidence: `tests/test_implement_phase_boundary.py::test_checkpoint_invokes_the_bridge_and_stops_with_compact_then_implement`
+- [x] 3.4 IF tcs-helper is not installed, THEN THE SYSTEM SHALL stop with "/compact, then resume from the plan's phase status" and write no checkpoint. — evidence: `tests/test_implement_phase_boundary.py::test_checkpoint_falls_back_without_tcs_helper`
+- [x] 3.5 IF the status is unknown or the skill is unavailable, THEN THE SYSTEM SHALL write "context: unknown" and keep all options. — evidence: `tests/test_implement_phase_boundary.py::test_unknown_status_is_named_when_the_skill_is_unavailable`
+- [x] 3.6 WHEN `/implement` resumes after compaction, THE SYSTEM SHALL continue with the next pending phase (existing behaviour, re-verified). — evidence: resume logic unchanged (implement-incremental step 1 skips completed phases); live re-check at the next real /implement (T3.2 deviation)
 
 **Feature 4 — nudge (PRD/AC-4.1 … 4.6)**
-- [ ] 4.1 WHERE `context_nudge` is unset, 0 or invalid, THE SYSTEM SHALL emit nothing.
-- [ ] 4.2 WHEN the percent first reaches the threshold, THE SYSTEM SHALL emit one `additionalContext` sentence and log a `nudge` event.
-- [ ] 4.3 WHILE the percent stays at or above the threshold, THE SYSTEM SHALL emit nothing further.
-- [ ] 4.4 WHEN the percent has dropped below the threshold and reaches it again, THE SYSTEM SHALL emit again.
-- [ ] 4.5 IF the status is unknown or any fault occurs, THEN THE SYSTEM SHALL emit nothing and exit 0.
-- [ ] 4.6 IF the hook input carries `agent_id`, THEN THE SYSTEM SHALL emit nothing.
+- [x] 4.1 WHERE `context_nudge` is unset, 0 or invalid, THE SYSTEM SHALL emit nothing. — evidence: `tests/tcs-helper/test_context_nudge.py`
+- [x] 4.2 WHEN the percent first reaches the threshold, THE SYSTEM SHALL emit one `additionalContext` sentence and log a `nudge` event. — evidence: `tests/tcs-helper/test_context_nudge.py`
+- [x] 4.3 WHILE the percent stays at or above the threshold, THE SYSTEM SHALL emit nothing further. — evidence: `tests/tcs-helper/test_context_nudge.py`
+- [x] 4.4 WHEN the percent has dropped below the threshold and reaches it again, THE SYSTEM SHALL emit again. — evidence: `tests/tcs-helper/test_context_nudge.py`
+- [x] 4.5 IF the status is unknown or any fault occurs, THEN THE SYSTEM SHALL emit nothing and exit 0. — evidence: `tests/tcs-helper/test_context_nudge.py`
+- [x] 4.6 IF the hook input carries `agent_id`, THEN THE SYSTEM SHALL emit nothing. — evidence: `tests/tcs-helper/test_context_nudge.py, tests/tcs-helper/test_context_status_registration.py`
 
 **Feature 5 — on request (PRD/AC-5.1)**
-- [ ] 5.1 WHEN `/context-status` is invoked, THE SYSTEM SHALL show tokens, compaction point, percent and limit source in one line.
+- [x] 5.1 WHEN `/context-status` is invoked, THE SYSTEM SHALL show tokens, compaction point, percent and limit source in one line. — evidence: `tests/tcs-helper/test_context_status_skill.py`; live T3.2 (a)
 
 ## Risks and Technical Debt
 

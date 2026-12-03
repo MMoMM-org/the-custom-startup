@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-03 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
 | **Last Updated** | 2026-12-03 |
@@ -59,6 +59,9 @@
 | 2026-12-03 | T3.2 (g) open: `autoCompactWindow: 800000` added to `.claude/settings.local.json` mid-session; `/autocompact` still reported 1m (from settings). `/autocompact 800k` then applied at once (writes user `modelSettings`) | Either settings.local is not re-read live, or a user per-model value beats a local top-level value (contradicts ADR-4). Restart test with user per-model reset to 1M decides |
 | 2026-12-03 | T3.2 (g)/ADR-4 precedence confirmed: after `/autocompact 1M` reset the user per-model value, Claude Code reported "set to 1m tokens, but a higher-priority override is active (800k tokens)" — the local top-level value beats the user per-model value, as the resolver assumes. Same session, no restart | Live reload of settings.local still unclear: the first `/autocompact` may have run before the file was saved. Remaining: one more edit (800000 → 600000) + `/autocompact` without restart |
 | 2026-12-03 | T3.2 (g) result: settings files are read at session start only. After a restart `/autocompact` reported 800k (local); changing the local value to 600000 mid-session left `/autocompact` at 800k. Only `/autocompact <value>` changes the window live (persisted per model in user settings). No follow-up issue for a phase-dependent window | Known gap: the provider reads settings on every call, so after a mid-session settings edit it reports the new value until the next restart, while Claude Code keeps the old one. Accepted, not fixed |
+| 2026-12-03 | T3.2 deviations (user-approved): (b) nudge + margin and (f) unparseable/low settings window not run live — a second Claude session in the container is not practical (partly read-only environment); covered by unit tests (`test_context_nudge.py`, `test_context_status_lib.py`). (c) phase-boundary question checked at the next real /implement. (d) statusline render checked when the user reinstalls the Docker statusline. (e) 400K margin: documented ~367K kept; historical auto compactions (378K–1M) are mostly idle compactions and say nothing about the margin — this session's own compaction at 530K on a 1M window was one. KPI ≥ 98% not measured live | Live evidence obtained: (a), AC-1.8, ADR-4 precedence, (g) |
+| 2026-12-03 | Phase 3 complete: docs f41cc862 + 8f0b2f30; live results 2d247d41. Final gate (`./scripts/dev/test.sh`): pytest 5559 passed, 0 failing; bats 0 failing — the two baseline failures now pass. SDD AC 1.1–5.1 ticked with evidence; 3.6 by unchanged resume logic, live re-check at the next real /implement | Phase 3 drift: one spec update (settings read only at session start → Known Technical Issues), no code change |
+| 2026-12-03 | Implementation complete | Branch feat/332-context-indicator (issue #332), PR pending: provider lib/context_status.py, lib/tcs_config.py, context_nudge hook (UserPromptSubmit + PostToolBatch), /context-status skill, statusline variants relative to the auto-compact point, implement phase-boundary question with Checkpoint + /compact; tcs-helper 4.8.0, tcs-workflow 4.4.28 (versions set by the release workflow) |
 
 ## Context
 

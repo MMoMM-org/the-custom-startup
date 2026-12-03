@@ -145,7 +145,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 
 - [x] [Phase 1: Context status provider](phase-1.md)
 - [x] [Phase 2: Surfaces — hook, skill, statusline, implement](phase-2.md)
-- [ ] [Phase 3: Docs, live check and final validation](phase-3.md)
+- [x] [Phase 3: Docs, live check and final validation](phase-3.md)
 
 ---
 
