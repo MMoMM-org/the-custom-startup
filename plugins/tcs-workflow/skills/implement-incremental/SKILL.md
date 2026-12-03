@@ -126,13 +126,15 @@ For each phase in phases where phase.status != completed:
 1. Mark phase status as in_progress (call step 6).
 2. Execute the phase (step 4).
 3. Validate the phase (step 5).
-4. AskUserQuestion after validation:
+4. Ask the phase-boundary question:
+   - Invoke `Skill(tcs-helper:context-status)`; its one-line reply starting `Context:` is the status. If the skill is unavailable (tcs-helper not installed) or the reply does not start with `Context:`, the status is `context: unknown`.
+   - AskUserQuestion "Phase {N} complete. {status}. How do you want to continue?" with the options Continue to next phase | Checkpoint + /compact | Pause | Review / address issues
 
 match (user choice) {
-  "Continue to next phase" => continue loop
-  "Pause"                  => break loop (plan is resumable)
-  "Review output"          => present details, then re-ask
-  "Address issues"         => fix, then re-validate current phase
+  "Continue to next phase"  => continue loop
+  "Checkpoint + /compact"   => if the status skill ran (tcs-helper available): Skill(tcs-helper:context-bridge), then stop with "Run /compact, then /implement {target} — it resumes from the next pending phase"; otherwise write no checkpoint and stop with "Run /compact, then /implement {target} — it resumes from the plan's phase status"
+  "Pause"                   => break loop (plan is resumable)
+  "Review / address issues" => present details, then ask whether to fix: yes => fix, then re-validate current phase; no => re-ask
 }
 
 After the loop:
@@ -292,7 +294,7 @@ Drift types: Scope Creep, Missing, Contradicts, Extra.
 When drift is detected: AskUserQuestion — Acknowledge | Update impl | Update spec | Defer
 
 Read reference/output-format.md and present the phase summary accordingly.
-AskUserQuestion: Continue to next phase | Review output | Pause | Address issues
+Then step 3 asks the phase-boundary question.
 
 ### 6. Update Phase Status
 
