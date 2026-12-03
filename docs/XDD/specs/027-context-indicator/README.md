@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-03 |
-| **Current Phase** | SDD |
+| **Current Phase** | PLAN |
 | **Decomposition tier** | {{DECOMPOSITION_TIER}} |
 | **Model tier** | {{MODEL_TIER}} |
 | **Last Updated** | 2026-12-03 |
@@ -15,7 +15,7 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | v1.0: 5 features (3 Must, 1 Should, 1 Could), 27 acceptance criteria |
-| solution.md | pending | |
+| solution.md | completed | v1.0: 7 components, 10 ADRs (all confirmed), 27 PRD ACs traced 1:1 |
 | plan/ | pending | |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -37,6 +37,9 @@
 | 2026-12-03 | /implement calls `Skill(tcs-helper:context-bridge)` when tcs-helper is installed, otherwise names `/compact` and the phase status as resume point | User choice; first cross-plugin skill call |
 | 2026-12-03 | PRD v1.0 drafted in one pass (brainstorm and per-section review skipped) | Same as spec 026: research and six user decisions already covered problem, scope and success criteria; whole PRD presented for one review |
 | 2026-12-03 | PRD v1.0 approved | |
+| 2026-12-03 | SDD research: no extra specialist agents | Two research agents (repo, Claude Code docs) plus direct doc checks (skill substitutions, PostToolBatch, agent_id) already covered the design questions |
+| 2026-12-03 | SDD ADR-1..10 confirmed: single provider file (lib/context_status.py, importable + CLI); statusline gets an installed copy; /implement via new skill tcs-helper:context-status (`!` command, also Feature 5); documented window precedence with id normalisation; compaction point = window − 33K; transcript tail read with compact_boundary staleness; nudge on UserPromptSubmit + PostToolBatch, re-armed below threshold; shared lib/tcs_config.py; statusline and phase choice not logged; Review + Address options merged | See solution.md Architecture Decisions |
+| 2026-12-03 | SDD v1.0 approved | |
 
 ## Context
 
