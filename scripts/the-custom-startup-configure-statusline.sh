@@ -156,6 +156,9 @@ readonly PROVIDER_REPO_PATH="plugins/tcs-helper/scripts/lib/context_status.py"
 fetch_provider() {
   local dest="$1/$PROVIDER_NAME"
 
+  # A failed refetch must not leave an older copy behind: without one the
+  # statusline falls back to the full-window figure.
+  rm -f "$dest"
   if [[ "$SOURCE_MODE" == "local" ]]; then
     cp "$SCRIPT_DIR/../$PROVIDER_REPO_PATH" "$dest" 2>/dev/null || return 1
   else

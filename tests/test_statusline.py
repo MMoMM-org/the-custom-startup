@@ -874,14 +874,20 @@ def _ctx_payload(tmp_path, tokens=COMPACT_AT, used_percentage=42.0):
     }
 
 
-def _install_variant(tmp_path, variant, provider=True):
-    """Copy one variant, the lib and (optionally) the provider into a fresh dir."""
+def _install_variant(tmp_path, variant, provider=True, lib=True):
+    """Copy one variant and, optionally, the lib and the provider into a fresh dir.
+
+    `provider` may also be the source text of a stand-in provider.
+    """
     dest = tmp_path / f"install-{variant}"
     dest.mkdir()
     script = dest / f"the-custom-startup-statusline-{variant}.sh"
     shutil.copy(SCRIPTS / script.name, script)
-    shutil.copy(LIB, dest / LIB.name)
-    if provider:
+    if lib:
+        shutil.copy(LIB, dest / LIB.name)
+    if isinstance(provider, str):
+        (dest / PROVIDER_NAME).write_text(provider)
+    elif provider:
         shutil.copy(PROVIDER_SRC, dest / PROVIDER_NAME)
     return script
 
@@ -1005,6 +1011,30 @@ def test_context_falls_back_to_used_percentage_without_noise(case, variant, tmp_
     assert r.stderr == "", r.stderr
 
 
+# Stand-in providers that answer badly: neither answer may reach the statusline.
+BAD_PROVIDERS = {
+    "garbage": 'print("garbage")\n',
+    "exits_1": 'import sys\nprint("77 %")\nprint("boom", file=sys.stderr)\nsys.exit(1)\n',
+}
+
+
+@pytest.mark.parametrize("variant", ("standard", "enhanced"))
+@pytest.mark.parametrize("answer", sorted(BAD_PROVIDERS))
+def test_a_bad_provider_answer_falls_back_without_noise(answer, variant, tmp_path):
+    script = _install_variant(tmp_path, variant, provider=BAD_PROVIDERS[answer])
+    r = _render_variant(script, _ctx_payload(tmp_path), tmp_path)
+    assert _shown_percent(r.stdout) == 42, (r.stdout, r.stderr)
+    assert r.stderr == "", r.stderr
+
+
+def test_starship_without_the_lib_falls_back_without_noise(tmp_path):
+    """The bridge must not print source/command-not-found errors on every render."""
+    script = _install_variant(tmp_path, "starship", provider=False, lib=False)
+    r = _render_variant(script, _ctx_payload(tmp_path), tmp_path)
+    assert _shown_percent(r.stdout) == 42, (r.stdout, r.stderr)
+    assert r.stderr == "", r.stderr
+
+
 def test_standard_adds_no_fixed_buffer(tmp_path):
     """AC-2.4: 100K of 1M is 10 %, not the 14 % the old +45000 made of it."""
     script = _install_variant(tmp_path, "standard", provider=False)
@@ -1029,6 +1059,7 @@ done
 printf '%s\\n' "$url" >> "$CURL_LOG"
 case "$url" in
   *the-custom-startup-statusline-lib.sh) cp "$REAL_LIB" "$out" ;;
+  *context_status.py) [ -n "$FAIL_PROVIDER" ] && exit 22; printf 'remote %s\\n' "$url" > "$out" ;;
   *) printf 'remote %s\\n' "$url" > "$out" ;;
 esac
 """
@@ -1104,5 +1135,38 @@ def test_configure_installs_without_the_provider_when_it_is_unavailable(tmp_path
     copy = _configure_copy(tmp_path / "repo" / "scripts", with_lib=True)
     r, dest = _run_install(copy, tmp_path)
     assert r.returncode == 0, r.stderr
+    assert not (dest / PROVIDER_NAME).exists()
+    assert (dest / "the-custom-startup-statusline-starship.sh").is_file()
+
+
+def test_configure_survives_a_failed_provider_download_in_remote_mode(tmp_path):
+    """curl fails for the provider only: install goes on, warns, and leaves no copy.
+
+    An older copy from an earlier install is removed too, so the statusline falls
+    back to the full-window figure instead of running a stale provider.
+    """
+    copy = _configure_copy(tmp_path / "dl", with_lib=False)
+    stubs = tmp_path / "curlstub"
+    stubs.mkdir()
+    curl = stubs / "curl"
+    curl.write_text(CURL_STUB)
+    curl.chmod(0o755)
+    stale = tmp_path / "home" / ".config" / "the-custom-startup" / PROVIDER_NAME
+    stale.parent.mkdir(parents=True)
+    stale.write_text("# older provider\n")
+
+    r, dest = _run_install(
+        copy, tmp_path,
+        extra_env={
+            "SOURCE_URL": "https://example.invalid/org/repo/main/scripts",
+            "CURL_LOG": str(tmp_path / "curl.log"),
+            "REAL_LIB": str(LIB),
+            "FAIL_PROVIDER": "1",
+        },
+        path_prefix=f"{stubs}:",
+    )
+
+    assert r.returncode == 0, r.stderr
+    assert "Context provider not installed" in r.stderr, r.stderr
     assert not (dest / PROVIDER_NAME).exists()
     assert (dest / "the-custom-startup-statusline-starship.sh").is_file()

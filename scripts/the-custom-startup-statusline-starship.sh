@@ -59,7 +59,14 @@ STARSHIP_CONFIG_FILE=""
 # Shared library (tcs_context_status)
 # ==============================================================================
 
-source "$(dirname "${BASH_SOURCE[0]}")/the-custom-startup-statusline-lib.sh"
+# Guarded: without the lib the bridge still renders (full-window percentage)
+# instead of printing source and command-not-found errors on every render.
+TCS_STATUSLINE_LIB="$(dirname "${BASH_SOURCE[0]}")/the-custom-startup-statusline-lib.sh"
+if [[ -f "$TCS_STATUSLINE_LIB" ]]; then
+  source "$TCS_STATUSLINE_LIB"
+else
+  tcs_context_status() { :; }
+fi
 
 # ==============================================================================
 # Read input
