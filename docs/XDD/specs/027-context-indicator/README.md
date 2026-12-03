@@ -1,0 +1,46 @@
+# Specification: 027-context-indicator
+
+## Status
+
+| Field | Value |
+|-------|-------|
+| **Created** | 2026-12-03 |
+| **Current Phase** | SDD |
+| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
+| **Model tier** | {{MODEL_TIER}} |
+| **Last Updated** | 2026-12-03 |
+
+## Documents
+
+| Document | Status | Notes |
+|----------|--------|-------|
+| requirements.md | completed | v1.0: 5 features (3 Must, 1 Should, 1 Could), 27 acceptance criteria |
+| solution.md | pending | |
+| plan/ | pending | |
+
+**Status values**: `pending` | `in_progress` | `completed` | `skipped`
+
+**Decomposition tier**: `Direct` (no plan) | `Incremental` (phase plan). Set by the classifier at the decomposition step and confirmed by the user; leave the placeholder until then. Read back by `spec.py --read`, which treats anything it does not recognise as absent.
+
+**Model tier**: `routine` | `hard` | `frontier`. The classifier recommends it at the decomposition step and the user confirms it; leave the placeholder until then. `spec.py --read` treats anything it does not recognise as absent.
+
+## Decisions Log
+
+| Date | Decision | Rationale |
+|------|----------|-----------|
+| 2026-12-03 | Spec created from #332 | Follow-up to #319 / spec 026: autocompact `auto` = 400K on 1M models makes `used_percentage` read ~37% at compaction; AskUserQuestion hides the status line at /implement decision points |
+| 2026-12-03 | PRD first, Standard research mode | User choice |
+| 2026-12-03 | In-conversation context source: the session transcript (via `CLAUDE_CODE_SESSION_ID`), not a statusline state file | User choice: works without the TCS statusline; accepts the undocumented transcript format |
+| 2026-12-03 | One provider supplies tokens, effective window and percent to both the statusline and /implement (and the hook) | User request: "einen task … der die werte für beide zur verfügung stellt"; statusline passes its stdin payload, session callers pass the session id |
+| 2026-12-03 | Hook nudge included: opt-in, one line per crossed threshold, silent until the next compaction | User choice; honours declined.md 2026-09-05 (do not fill the context needlessly) |
+| 2026-12-03 | All three statusline variants (standard, enhanced, starship) measure against the auto-compact window; standard's +45000 buffer goes | User choice; the Docker copy outside the repo is updated by the user |
+| 2026-12-03 | /implement calls `Skill(tcs-helper:context-bridge)` when tcs-helper is installed, otherwise names `/compact` and the phase status as resume point | User choice; first cross-plugin skill call |
+| 2026-12-03 | PRD v1.0 drafted in one pass (brainstorm and per-section review skipped) | Same as spec 026: research and six user decisions already covered problem, scope and success criteria; whole PRD presented for one review |
+| 2026-12-03 | PRD v1.0 approved | |
+
+## Context
+
+Issue #332. Claude Code 2.1.334 changed the per-model `auto` auto-compact window to ~400K on native 1M models (compaction at ~367K); the status line's `context_window.used_percentage` still counts against the full window. AskUserQuestion hides the status line, so the bridge/compact/continue decision at /implement phase boundaries has no context indicator. Idle compaction (2.1.299) compacts ≥200K conversations after ~54 idle minutes regardless of the window. Hooks get `transcript_path` but no context usage; the status line payload has no auto-compact window field. Research notes from the triage session are in the #332 body.
+
+---
+*This file is managed by the xdd-meta skill.*
