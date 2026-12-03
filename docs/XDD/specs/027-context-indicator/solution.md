@@ -92,7 +92,7 @@ CON-7 tcs-workflow and tcs-helper are separately installable plugins; tcs-workfl
 ```yaml
 - file: plugins/tcs-helper/scripts/lib/checkpoint.py
   relevance: HIGH
-  why: "_read_switch/enabled (lines 30-87) move to lib/tcs_config.py; log_outcome pattern"
+  why: "switch reader and enabled() (lines 28-87) move to lib/tcs_config.py; debt note (lines 8-11) updated; log_outcome pattern"
 
 - file: plugins/tcs-helper/scripts/session_start_context_bridge.py
   relevance: MEDIUM
@@ -149,7 +149,7 @@ CON-7 tcs-workflow and tcs-helper are separately installable plugins; tcs-workfl
 
 ### Implementation Boundaries
 
-- **Must Preserve**: context-bridge skill behaviour and checkpoint format; spec 026 hook behaviour (`compaction_checkpoint` semantics, outcome log file and fields); statusline output layout and `statusline.toml` keys; `implement-incremental` resume-from-phase-status behaviour; existing AskUserQuestion choices' semantics.
+- **Must Preserve**: context-bridge skill behaviour and checkpoint format; spec 026 hook behaviour (`compaction_checkpoint` semantics, outcome log file and fields); statusline output layout and `statusline.toml` keys; `implement-incremental` resume-from-phase-status behaviour; the semantics of the Continue and Pause choices (Review output and Address issues merge into one option per ADR-10).
 - **Can Modify**: `lib/checkpoint.py` switch reader (moves to `lib/tcs_config.py`, `enabled()` keeps its signature and results); statusline context computation in all three variants; the phase-boundary question text and options in `implement-incremental`.
 - **Must Not Touch**: `.githooks/`, `.github/workflows/`, `implement-direct`, `implement` router, statusline copies outside the repo (e.g. `~/.claude/the-custom-startup-statusline-docker.sh`).
 
@@ -318,6 +318,14 @@ plugins/tcs-workflow/skills/implement-incremental/SKILL.md  # MODIFY: phase-boun
 plugins/tcs-workflow/CHANGELOG.md                           # MODIFY: entry
 ```
 
+**Component**: repo docs and inventories
+```
+AGENTS.md                      # MODIFY: context-status/ in the skill tree (tests/test_agents_md_tree.py)
+CHANGELOG.md                   # MODIFY: root entry (check-docs-sync rule A)
+scripts/statusline.toml        # MODIFY: context threshold comment — % of the auto-compact point (docs-map)
+docs/reference/plugins.md      # MODIFY: skill row, UserPromptSubmit/PostToolBatch hook rows
+```
+
 **Component**: tests
 ```
 tests/tcs-helper/test_context_status_lib.py      # NEW: resolver, transcript reader, formatting
@@ -371,6 +379,8 @@ File: context-status.jsonl                  # append-only, one object per line
   percent: int | null
   nudged: int | null   # threshold, nudge events only
   # No conversation text, no paths, no model output.
+  # Each line is written with one os.write on an O_APPEND descriptor and stays under 4 KB,
+  # so concurrent sessions never interleave partial lines.
 ```
 
 #### Internal API Changes
@@ -394,7 +404,7 @@ Command: session mode
 
 Skill `tcs-helper:context-status`: body contains
 `` !`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/context_status.py" --session "${CLAUDE_SESSION_ID}" --format line --log skill` ``
-and `allowed-tools` holds the matching `Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/context_status.py" *)` rule. The skill tells Claude to relay the line verbatim and stop.
+and `allowed-tools` holds the matching `Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/context_status.py" *)` rule. The skill tells Claude to relay the line verbatim and stop. Output that does not start with `Context:` (for example the policy placeholder `[shell command execution disabled by policy]`, or nothing) is relayed as `Context: unknown (status not available)`.
 
 `lib/tcs_config.py`:
 ```yaml
@@ -414,7 +424,7 @@ ENTITY: ContextStatus (NEW, provider output)
     window: int | null             # effective auto-compact window (capped at context_window)
     context_window: int | null     # model's full window
     compact_at: int | null         # window - COMPACT_MARGIN
-    percent: int | null            # round(tokens * 100 / compact_at); may exceed 100
+    percent: int | null            # half-up integer of tokens * 100 / compact_at; may exceed 100
     source: "env" | "model_setting" | "global_setting" | "default" | null
     scope: "managed" | "local" | "project" | "user" | null
     model: string | null           # raw model id
@@ -456,9 +466,27 @@ Claude_Code:
 ```python
 COMPACT_MARGIN = 33_000          # ~367K at 400K, ~967K at 1M (model-config docs)
 MIN_WINDOW = 100_000
-NATIVE_1M = ('claude-fable-', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-4-7',
-             'claude-opus-4-8', 'claude-opus-5')   # prefixes of normalised ids; one place to maintain
+NATIVE_1M_FROM = {'fable': (0, 0), 'sonnet': (5, 0), 'haiku': (5, 5), 'opus': (4, 7)}  # family -> first native-1M version; one place to maintain
 AUTO_ON_NATIVE_1M = 400_000
+
+def family_version(key):
+    """'claude-opus-4-7' -> ('opus', (4, 7)); 'claude-sonnet-6' -> ('sonnet', (6, 0));
+    legacy 'claude-3-7-sonnet' -> ('sonnet', (3, 7)); anything else -> (None, None)."""
+    m = re.match(r'^claude-(fable|sonnet|haiku|opus)-(\d+)(?:-(\d+))?$', key) \
+        or re.match(r'^claude-(\d+)(?:-(\d+))?-(sonnet|haiku|opus)$', key)
+    ...
+
+def is_native_1m(key):
+    family, version = family_version(key)
+    return family is not None and version >= NATIVE_1M_FROM.get(family, (99, 0))
+
+def parse_size(value):
+    """int, or a string like '200000', '200k', '1M' -> int; anything else (bool, float,
+    negative, garbage) -> None."""
+
+def clamp(v, context_window):
+    # Claude Code raises a too-small value to the 100K minimum and caps at the model window
+    return min(max(v, MIN_WINDOW), context_window) if context_window else max(v, MIN_WINDOW)
 
 def normalise(model_id):
     m = model_id.lower()
@@ -469,26 +497,37 @@ def normalise(model_id):
 
 def resolve(model_id, context_window, env, scopes):
     # scopes: ordered [('managed', d), ('local', d), ('project', d), ('user', d)], missing files skipped
-    v = parse_size(env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))   # accepts 200000, 200k, 1M
-    if v is not None and v >= MIN_WINDOW:
-        return min(v, context_window), 'env', None
+    # context_window may be None in session mode for an unrecognised model
+    v = parse_size(env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))   # 200000, 200k, 1M
+    if v is not None and v > 0:                                  # usable: raised to 100K, capped
+        return clamp(v, context_window), 'env', None
     key = normalise(model_id)
-    for scope, data in scopes:                                   # highest scope that sets any window wins
-        per_model = lookup_model_setting(data.get('modelSettings'), key)
-        if valid(per_model):
-            return min(per_model, context_window), 'model_setting', scope
-        top = data.get('autoCompactWindow')
-        if valid(top):
-            return min(top, context_window), 'global_setting', scope
-    default = AUTO_ON_NATIVE_1M if context_window >= 1_000_000 and key.startswith(NATIVE_1M) else context_window
-    return default, 'default', None
+    for scope, data in scopes:                                   # highest scope with a parseable window wins
+        per_model = parse_size(lookup_model_setting(data.get('modelSettings'), key))  # keys normalised too
+        if per_model is not None and per_model > 0:
+            return clamp(per_model, context_window), 'model_setting', scope
+        top = parse_size(data.get('autoCompactWindow'))
+        if top is not None and top > 0:
+            return clamp(top, context_window), 'global_setting', scope
+        # a scope holding only unparseable values is skipped (assumption, checked in T3.2)
+    family, _ = family_version(key)
+    if family is None or context_window is None:
+        return None, None, None                                  # -> unknown(no_model)
+    if context_window >= 1_000_000 and is_native_1m(key):
+        return AUTO_ON_NATIVE_1M, 'default', None
+    return context_window, 'default', None
 ```
 
 Traced walkthrough (this machine, 2026-12-03): model `claude-opus-5-5`, payload `context_window_size` 1,000,000, no env var, user `modelSettings["claude-opus-5-5"].autoCompactWindow = 1000000`.
 - env: unset → skip. managed/local/project: no file or no key → skip. user: per-model 1,000,000 → `window=1,000,000, source=model_setting, scope=user`.
 - `compact_at = 967,000`; at 129,000 tokens `percent = 13`.
-Same model with the user entry removed: no scope sets a window → `default`: 1M window and native-1M prefix → `window=400,000`, `compact_at=367,000`; at 310,000 tokens `percent = 84`; at 367,000 → 100.
+Same model with the user entry removed: no scope sets a window → `default`: 1M window and native-1M version (opus 5.5 ≥ 4.7) → `window=400,000`, `compact_at=367,000`; at 310,000 tokens `percent = 84`; at 367,000 → 100.
 Model `claude-sonnet-4-6` (200K): default → `window=200,000`, `compact_at=167,000`.
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=50000` on `claude-opus-5-5`: parsed 50,000 → raised to 100,000 → `window=100,000, source=env`, `compact_at=67,000`.
+Model `claude-sonnet-6` with no settings: native-1M by version (6 ≥ 5) → `window=400,000`.
+Model `gateway-custom-model` with no env or settings window: family unknown → `unknown(no_model)` in both modes; the status line falls back to `used_percentage`.
+
+**Numeric rules (all surfaces):** `percent = (tokens * 100 + compact_at // 2) // compact_at` (half up); K values `= (n + 500) // 1000`; a threshold is reached when `percent >= threshold` (statusline warn/danger and the nudge alike).
 
 #### Example: Transcript reader
 
@@ -521,7 +560,7 @@ Real line shape (verified against this session's transcript, 2026-12-03): `{"typ
 
 Session mode locates the transcript as the first match of `<config_dir>/projects/*/<session_id>.jsonl`, where `config_dir` is `$CLAUDE_CONFIG_DIR` or `~/.claude`. Hook mode uses `transcript_path` directly.
 
-Session mode has no payload, so `context_window` comes from the model: 1,000,000 when the normalised id has a native-1M prefix or the raw id ends in `[1m]`, otherwise 200,000; `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` forces 200,000.
+Session mode has no payload, so `context_window` comes from the model: 1,000,000 when the normalised id is native-1M by version or the raw id ends in `[1m]`; 200,000 for another recognised family; `None` for an unrecognised id (then only an env or settings window can yield a known status, uncapped); `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` forces 200,000.
 
 #### Test Examples as Interface Documentation
 
@@ -581,7 +620,7 @@ sequenceDiagram
 - Unreadable/malformed settings file: that scope is skipped; resolution continues with the next scope.
 - Out-of-range window (< 100K, non-numeric): treated as unset at that level, as Claude Code ignores it; above the model window: capped.
 - Missing/unreadable transcript, no usage, usage before the latest compact_boundary: `unknown` with a reason.
-- Unknown model id and no env/settings window: `unknown` (`no_model`) in session mode; in statusline mode the payload's `context_window_size` is the window (`default`).
+- Unknown model id and no env/settings window: `unknown` (`no_model`) in both modes; the statusline then shows `used_percentage`.
 - Any exception in CLI, hook or adapter: caught at the top level; CLI prints `unknown`/empty and exits 0; hook prints nothing and exits 0; statusline falls back to `used_percentage`.
 - tcs-helper not installed: `Skill(tcs-helper:context-status)` fails → `/implement` writes "context: unknown"; "Checkpoint + /compact" skips the bridge and says to run `/compact` and resume from phase status.
 
@@ -596,9 +635,9 @@ OUTPUT: ContextStatus
    payload    -> current_usage input+cache_creation+cache_read; null/all zero -> unknown(no_usage);
                  model.id; context_window_size
    transcript -> latest_usage(); model from that line; context_window from model table
-2. window, source, scope = resolve(model, context_window, env, scopes)   # see example
+2. window, source, scope = resolve(model, context_window, env, scopes)   # see example; None -> unknown(no_model)
 3. compact_at = max(window - COMPACT_MARGIN, 1)
-4. percent = round(tokens * 100 / compact_at)
+4. percent = (tokens * 100 + compact_at // 2) // compact_at   # half up
 5. return known status (percent may exceed 100; renderers cap the bar at 100)
 ```
 
@@ -680,7 +719,7 @@ AskUserQuestion allows at most 4 options, so "Review output" and "Address issues
   - Trade-offs: a new skill to maintain and audit; `disableSkillShellExecution` turns the line into a placeholder → treated as unknown.
   - User confirmed: 2026-12-03
 
-- [x] ADR-4 Window resolution: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` → highest settings scope that sets any window (managed → `.claude/settings.local.json` → `.claude/settings.json` → user `settings.json` under `$CLAUDE_CONFIG_DIR` or `~/.claude`), per-model key before top-level key within a scope → model default (400K on native-1M families, else the model window). Ids normalised (`[1m]`, date/version suffix, provider prefix). Values < 100K ignored, values > window capped. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` → 200K window. Managed paths: `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS), `/etc/claude-code/managed-settings.json` (Linux).
+- [x] ADR-4 Window resolution: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (a parseable value is raised to 100K and capped, as Claude Code does) → highest settings scope that sets a parseable window (managed → `.claude/settings.local.json` → `.claude/settings.json` → user `settings.json` under `$CLAUDE_CONFIG_DIR` or `~/.claude`), per-model key before top-level key within a scope → model default (400K on native-1M models, else the model window). Ids normalised on both sides (`[1m]`, date/version suffix, provider prefix); native-1M decided by family and version (fable any, sonnet ≥ 5, haiku ≥ 5.5, opus ≥ 4.7); unrecognised family → unknown. Values < 100K raised to 100K, values > window capped. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` → 200K window. Managed paths: `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS), `/etc/claude-code/managed-settings.json` (Linux).
   - Rationale: mirrors the documented precedence.
   - Trade-offs: `--autocompact` invisible; managed drop-in directories and server-managed settings not read; the native-1M prefix table needs updates for new families.
   - User confirmed: 2026-12-03
@@ -766,10 +805,13 @@ AskUserQuestion allows at most 4 options, so "Review output" and "Address issues
 ### Known Technical Issues
 - `--autocompact` flag is invisible: the indicator may be wrong for sessions launched with it.
 - Transcript may lag by one response; status at a phase boundary can be one response old.
-- `disableSkillShellExecution` disables the skill's `!` line → unknown.
+- `disableSkillShellExecution` (and Cowork sessions) replace the skill's `!` line with `[shell command execution disabled by policy]` → unknown.
+- Claude Code keeps some `auto` sessions above 400K (resumed past 400K, system prompt above ~180K tokens, scheduled and self-hosted runs); the resolver still reports 400K, so the percentage exceeds 100.
+- Not read: the `--settings` launch scope, an `env` block inside settings files (only the process environment is read), server-managed settings, managed drop-in directories, and the Windows managed path (Windows is out of scope).
 
 ### Technical Debt
-- Native-1M prefix table and the 33K margin are maintained by hand.
+- The native-1M version table (`NATIVE_1M_FROM`) and the 33K margin are maintained by hand.
+- `lib/tcs_config.py` replaces checkpoint's reader, but `skills/prompt-author/scripts/prompt_eval.py` keeps its own `[tcs]` reader; the debt note in `checkpoint.py` moves to `tcs_config.py` and names it.
 - `~/.claude/the-custom-startup-statusline-docker.sh` is an untracked fork of enhanced (legacy `the-agentic-startup` config path); it does not get this change.
 - `TODO.md:189` claims "/usage matches I+O only", contradicting the input-only formula documented for `used_percentage`; this spec follows the documentation.
 

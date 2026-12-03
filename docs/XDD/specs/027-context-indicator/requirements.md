@@ -83,7 +83,7 @@ Consequence: automatic compaction, or idle compaction after about 54 idle minute
 
 #### Recovery: the limit cannot be determined
 1. The settings cannot be read, or the session has had no response yet.
-2. The status line shows no context percentage (or the previous full-window figure, clearly labelled); `/implement` shows "context: unknown" and still offers all options. Nothing fails or blocks.
+2. The status line shows Claude Code's own full-window percentage, as it does today; `/implement` shows "context: unknown" and still offers all options. Nothing fails or blocks.
 
 ## Feature Requirements
 
@@ -93,7 +93,7 @@ Consequence: automatic compaction, or idle compaction after about 54 idle minute
 - **User Story:** As a spec-driven developer, I want one reliable answer to "how many tokens am I using, what limit triggers compaction, and how close am I" so that every TCS surface shows the same, correct number.
 - **Acceptance Criteria (Gherkin Format):**
   - [ ] Given no auto-compact setting and a model with a native 1M window, When the status is requested, Then the effective limit is the 400K default and the status reaches 100% at the point where Claude Code compacts (about 367K tokens), within 2 percentage points
-  - [ ] Given a per-model saved limit of 1M for the session's model, When the status is requested, Then the effective limit is 1M and 100% corresponds to about 967K tokens
+  - [ ] Given a per-model saved limit of 1M for the session's model, When the status is requested, Then the effective limit is 1M and the status reaches 100% at 967K tokens, within 2 percentage points
   - [ ] Given the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` environment variable is set to a usable value, When the status is requested, Then that value wins over every settings-file value
   - [ ] Given a per-model limit and a different all-models limit in the same settings file, When the status is requested, Then the per-model limit wins
   - [ ] Given a model with a 200K window, When the status is requested, Then the effective limit is 200K
@@ -115,7 +115,7 @@ Consequence: automatic compaction, or idle compaction after about 54 idle minute
 - **User Story:** As a spec-driven developer, I want the phase-boundary question to show the context status and offer checkpoint-and-compact so that I can decide there without the status line.
 - **Acceptance Criteria (Gherkin Format):**
   - [ ] Given a phase completed in `/implement` (incremental tier), When the phase-boundary question appears, Then its text contains the token use, the auto-compact point, and the percentage
-  - [ ] Given the same question, When it appears, Then it offers a "Checkpoint + /compact" option alongside the existing options
+  - [ ] Given the same question, When it appears, Then it offers exactly four options: Continue to next phase, Checkpoint + /compact, Pause, and Review / address issues (reviewing and addressing issues share one option, because the question allows at most four)
   - [ ] Given tcs-helper is installed, When the user chooses "Checkpoint + /compact", Then the context bridge writes its checkpoint and `/implement` stops with the instruction to run `/compact` and then `/implement` to resume
   - [ ] Given tcs-helper is not installed, When the user chooses "Checkpoint + /compact", Then `/implement` stops with the instruction to run `/compact` and resume from the plan's phase status, and writes no checkpoint
   - [ ] Given the status is unknown, When the question appears, Then its text says "context: unknown" and all options remain available
@@ -169,9 +169,9 @@ Consequence: automatic compaction, or idle compaction after about 54 idle minute
 - Rule 6: The capability never blocks or fails its caller; uncertainty is reported as "unknown".
 
 **Edge Cases:**
-- Model ID with an alias, date suffix, `[1m]` tag or gateway prefix → Expected: matched to the same per-model setting Claude Code would use.
-- Unrecognised model ID → Expected: limit "unknown" unless an environment or all-models value applies.
-- Session resumed above 400K on the default (Claude Code keeps it on 1M until it compacts) → Expected: percentage may exceed 100%; shown as is, capped in bar rendering.
+- Model ID with a date or version suffix, `[1m]` tag or gateway prefix → Expected: matched to the same per-model setting Claude Code would use. Short aliases such as `opus` are not resolved; Claude Code reports full model IDs to the status line and the session record.
+- Unrecognised model ID → Expected: limit "unknown" unless an environment or all-models value applies, in every surface alike; the status line then shows Claude Code's full-window percentage.
+- Session that Claude Code keeps above 400K on the default (resumed past 400K, a very large system prompt, scheduled or self-hosted runs) → Expected: percentage may exceed 100%; shown as is, capped in bar rendering. Known limitation.
 - Usage reported as zero right after compaction → Expected: "unknown".
 - `--autocompact` flag in use → Expected: the reported limit may be wrong; documented gap.
 
@@ -181,16 +181,16 @@ Consequence: automatic compaction, or idle compaction after about 54 idle minute
 
 - **Adoption:** The TCS statusline variants and `/implement` use the new status in the release that ships this spec; the nudge is switched on in the maintainer's environments within one week.
 - **Engagement:** Every `/implement` incremental phase boundary shows a context status (known or "unknown") — 100% of boundaries.
-- **Quality:** In a live check at an automatic compaction, the shown percentage is ≥ 98%; zero turns blocked by the nudge or the status capability; "unknown" in fewer than 5% of status requests after the session's first response.
+- **Quality:** In a live check at an automatic compaction, the shown percentage is ≥ 98%; zero turns blocked by the nudge or the status capability; "unknown" in fewer than 5% of logged status requests (on-request and nudge) after the session's first response.
 - **Business Impact:** No unplanned compaction during a maintainer `/implement` run without a checkpoint (skill-written or hook-written) in the four weeks after release.
 
 ### Tracking Requirements
 
 | Event | Properties | Purpose |
 |-------|------------|---------|
-| Status requested | caller (statusline, implement, nudge), result (known/unknown), limit source | Measures the "unknown" rate and which sources occur |
+| Status requested | caller (on-request skill, nudge), result (known/unknown), limit source | Measures the "unknown" rate and which sources occur. Status line requests are not logged (SDD ADR-9: one write per render) |
 | Nudge given | threshold, percentage, session | Confirms one nudge per threshold per compaction cycle |
-| Phase-boundary choice | option chosen, percentage shown | Shows whether "Checkpoint + /compact" is used near the limit |
+| Phase-boundary choice | option chosen, percentage shown | Deferred (SDD ADR-9): `/implement` has no logging path; observed in the live check instead |
 | Compaction occurred | trigger (manual/auto), checkpoint present (skill/hook/none) | Business-impact metric |
 
 ---
@@ -201,7 +201,8 @@ Consequence: automatic compaction, or idle compaction after about 54 idle minute
 - TCS plugin conventions: hooks fail open and never block on benign input (ADR-10); Python hooks use the standard library only and run on Python 3.8+; status line scripts stay compatible with bash 3.2.
 - Context in the main session is precious (declined.md 2026-09-05): anything added to Claude's context is one sentence at most, and only when switched on.
 - The session record Claude Code writes is not an officially documented format and can lag the live conversation by one response.
-- The `--autocompact` flag value is not observable.
+- The `--autocompact` flag value is not observable, nor are the `--settings` launch scope and server-managed settings.
+- Windows is out of scope (the TCS statusline is bash-based).
 - `/implement` lives in tcs-workflow, the context bridge in tcs-helper; either may be installed without the other.
 
 ### Assumptions

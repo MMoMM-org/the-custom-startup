@@ -5,9 +5,9 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-03 |
-| **Current Phase** | PLAN |
-| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
-| **Model tier** | {{MODEL_TIER}} |
+| **Current Phase** | Ready |
+| **Decomposition tier** | Incremental |
+| **Model tier** | hard |
 | **Last Updated** | 2026-12-03 |
 
 ## Documents
@@ -16,7 +16,7 @@
 |----------|--------|-------|
 | requirements.md | completed | v1.0: 5 features (3 Must, 1 Should, 1 Could), 27 acceptance criteria |
 | solution.md | completed | v1.0: 7 components, 10 ADRs (all confirmed), 27 PRD ACs traced 1:1 |
-| plan/ | pending | |
+| plan/ | completed | v1.0: 3 phases, 12 tasks (5 parallel); all 27 ACs traced |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -40,6 +40,10 @@
 | 2026-12-03 | SDD research: no extra specialist agents | Two research agents (repo, Claude Code docs) plus direct doc checks (skill substitutions, PostToolBatch, agent_id) already covered the design questions |
 | 2026-12-03 | SDD ADR-1..10 confirmed: single provider file (lib/context_status.py, importable + CLI); statusline gets an installed copy; /implement via new skill tcs-helper:context-status (`!` command, also Feature 5); documented window precedence with id normalisation; compaction point = window − 33K; transcript tail read with compact_boundary staleness; nudge on UserPromptSubmit + PostToolBatch, re-armed below threshold; shared lib/tcs_config.py; statusline and phase choice not logged; Review + Address options merged | See solution.md Architecture Decisions |
 | 2026-12-03 | SDD v1.0 approved | |
+| 2026-12-03 | Decomposition tier: Incremental | Classifier recommended Incremental (3 Must features; 4 new components: provider, tcs_config, nudge hook, context-status skill; no parallel work flagged). Accepted. |
+| 2026-12-03 | Model tier: hard | Classifier recommended hard (novel_pattern=true: skill `!` command with ${CLAUDE_PLUGIN_ROOT} + allowed-tools rule; adr_count=10; high_risks=0). Accepted. |
+| 2026-12-03 | Plan v1.0 written; validation found 5 FAIL / 21 WARN, all fixed in spec text | Env value < 100K is raised to 100K, not ignored; native-1M decided by family + version (sonnet ≥ 5, opus ≥ 4.7, haiku ≥ 5.5, fable); unrecognised model → unknown in both modes; AGENTS.md, root CHANGELOG, statusline.toml, plugins.md added; half-up rounding and `>=` thresholds defined; placeholder handling specified; runs past 400K, `--settings`, settings `env` block, Windows listed as known gaps; PRD AC-3.2 names the four options; untracked metrics marked deferred |
+| 2026-12-03 | Spec Ready for implementation | `/tcs-workflow:implement 027` |
 
 ## Context
 
