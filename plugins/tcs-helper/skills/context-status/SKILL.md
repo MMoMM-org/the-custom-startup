@@ -1,6 +1,6 @@
 ---
 name: context-status
-description: Use when the user asks how full the session context is, or at a phase boundary before deciding whether to continue, checkpoint or compact. Covers tokens used, the auto-compact point, percent and where the limit comes from. Triggers on "/context-status", "how full is the context", "how much context is left", "when will it auto-compact", "context usage".
+description: Use when the user asks how full the session context is, or at a phase boundary before deciding whether to continue, checkpoint or compact. Covers tokens used, the auto-compact point, percent and where the limit comes from. Triggers on "/context-status", "how full is the context", "how much context is left", "when will it auto-compact", "context window usage".
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/context_status.py" *)
 ---
 

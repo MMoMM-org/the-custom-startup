@@ -57,6 +57,7 @@ def test_allowed_tools_is_exactly_the_provider_rule():
 
 
 def test_allow_rule_matches_the_command():
+    # Literal-text sanity check only: it does not prove Claude Code grants the permission.
     pattern = ALLOW_RULE[len("Bash("):-1]
     assert fnmatch.fnmatchcase(COMMAND, pattern)
 
@@ -68,7 +69,9 @@ def test_body_runs_the_provider_on_its_own_line():
 
 def test_command_targets_the_provider_that_exists():
     assert PROVIDER.is_file()
-    assert "/scripts/lib/context_status.py" in COMMAND
+    quoted = COMMAND.split('"')[1]
+    plugin_dir = PROVIDER.parents[2]
+    assert quoted.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin_dir)) == str(PROVIDER)
 
 
 def test_body_says_to_relay_the_line_verbatim_and_stop():
@@ -82,7 +85,7 @@ def test_body_names_the_fallback_for_other_output():
     _, body = _split()
     assert FALLBACK in body
     assert "[shell command execution disabled by policy]" in body
-    assert re.search(r"empty|nothing", body, re.I)
+    assert "(empty, or a placeholder" in body
 
 
 def test_agents_md_lists_the_skill():
