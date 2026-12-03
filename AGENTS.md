@@ -68,6 +68,7 @@ the-custom-startup/
 │   │       ├── memory-promote/   # Promote domain patterns to reusable skills
 │   │       ├── memory-claude-md-optimize/ # Audit, score, migrate CLAUDE.md → Memory Bank
 │   │       ├── context-bridge/   # Checkpoint a session before /clear or /compact
+│   │       ├── context-status/   # One-line context fill: tokens, compaction point, percent
 │   │       ├── observability-setup/ # Turn session recording on or off per repo
 │   │       ├── security-baseline/ # Audit and set up a Claude Code security baseline
 │   │       ├── claude-docs/      # Fetch and cache current Claude Code docs
