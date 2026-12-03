@@ -809,6 +809,7 @@ AskUserQuestion allows at most 4 options, so "Review output" and "Address issues
 ### Known Technical Issues
 - `--autocompact` flag is invisible: the indicator may be wrong for sessions launched with it.
 - Transcript may lag by one response; status at a phase boundary can be one response old.
+- Claude Code reads settings-file windows only at session start (T3.2 (g), live); the resolver reads them on every call, so a mid-session settings edit shows the new window until restart. `/autocompact <value>` applies live and is persisted to user settings, so it stays in step.
 - `disableSkillShellExecution` (and Cowork sessions) replace the skill's `!` line with `[shell command execution disabled by policy]` → unknown.
 - Claude Code keeps some `auto` sessions above 400K (resumed past 400K, system prompt above ~180K tokens, scheduled and self-hosted runs); the resolver still reports 400K, so the percentage exceeds 100.
 - Not read: the `--settings` launch scope, an `env` block inside settings files (only the process environment is read), server-managed settings, managed drop-in directories, and the Windows managed path (Windows is out of scope).

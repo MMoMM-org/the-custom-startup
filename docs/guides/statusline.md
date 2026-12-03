@@ -237,7 +237,8 @@ them in `statusline.toml` if you want the warning earlier or later.
 **Above 100%.** The percent can exceed 100; the bar stays full. This happens when Claude Code keeps a
 session above the window the provider resolved.
 
-**Known gaps.** Launching with `--autocompact`, unread settings sources and sessions Claude Code keeps
+**Known gaps.** Launching with `--autocompact`, unread settings sources, a settings file edited mid-session
+(Claude Code reads it only at start) and sessions Claude Code keeps
 above 400K can make the percent wrong or exceed 100; the full list is in the
 [tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge) under Known gaps.
 

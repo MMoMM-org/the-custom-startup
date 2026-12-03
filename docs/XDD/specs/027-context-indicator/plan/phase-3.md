@@ -33,7 +33,7 @@ phase: 3
 
 Documents the feature, proves it end to end in a live Claude Code session, and closes the AC trace.
 
-- [ ] **T3.1 User and maintainer docs** `[activity: documentation]` `[parallel: true]`
+- [x] **T3.1 User and maintainer docs** `[activity: documentation]` `[parallel: true]`
 
   1. Prime: SDD Deployment View (config key, statusline reinstall), Known Technical Issues `[ref: SDD/Deployment View; lines: 607-618]` `[ref: SDD/Risks and Technical Debt; lines: 766-775]`
   2. Test: `tests/test_docs_links.py` and `scripts/ci/check-docs-sync.sh` (via its pytest wrapper) pass; docs mention `[tcs] context_nudge`, `/context-status`, the context % now relative to the auto-compact point, the reinstall step, and the `--autocompact` gap

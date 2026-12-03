@@ -203,6 +203,9 @@ The statusline shows the same percent: see [Statusline — context percent](../.
   `Context: unknown (status not available)`.
 - The transcript can lag one response behind, so a status at a phase boundary can be one response
   old.
+- Claude Code reads `autoCompactWindow` from settings files only at session start; the line reads
+  them on every call. After editing a settings file mid-session the line shows the new window until
+  you restart. `/autocompact <value>` changes the window live and keeps both in step.
 
 ### Pattern Detection
 
