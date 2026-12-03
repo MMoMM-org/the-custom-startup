@@ -44,6 +44,7 @@
 | 2026-12-03 | Model tier: hard | Classifier recommended hard (novel_pattern=true: skill `!` command with ${CLAUDE_PLUGIN_ROOT} + allowed-tools rule; adr_count=10; high_risks=0). Accepted. |
 | 2026-12-03 | Plan v1.0 written; validation found 5 FAIL / 21 WARN, all fixed in spec text | Env value < 100K is raised to 100K, not ignored; native-1M decided by family + version (sonnet ≥ 5, opus ≥ 4.7, haiku ≥ 5.5, fable); unrecognised model → unknown in both modes; AGENTS.md, root CHANGELOG, statusline.toml, plugins.md added; half-up rounding and `>=` thresholds defined; placeholder handling specified; runs past 400K, `--settings`, settings `env` block, Windows listed as known gaps; PRD AC-3.2 names the four options; untracked metrics marked deferred |
 | 2026-12-03 | Spec Ready for implementation | `/tcs-workflow:implement 027` |
+| 2026-12-03 | T3.2 gains exploratory item (g): does a live change of `autoCompactWindow` in `.claude/settings.local.json` apply without restart? | User request; result decides a follow-up issue for a phase-dependent window (xdd high, implement lower). No AC, not in scope of 027 |
 
 ## Context
 
