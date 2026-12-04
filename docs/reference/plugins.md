@@ -83,11 +83,19 @@ Optional. Provides skill authoring tools, the **[Memory Bank](../about/concepts.
 | `/finish-branch` | Branch completion workflow — merge, PR, keep, or discard |
 | `/docs` | Fetch and cache current Claude Code documentation on demand |
 
+**Session context:**
+
+| Skill | What it does |
+|-------|-------------|
+| `/context-status` | One line on the session's context: tokens used, the auto-compact point, the percent of it and where the limit comes from, e.g. `Context: 310K of ~367K until auto-compact (84%) — limit 400K from default`; see the [tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge) |
+
 **Hooks (natively loaded from `hooks/hooks.json` when plugin is enabled):**
 
 | Event | Hook | Purpose |
 |-------|------|---------|
 | `UserPromptSubmit` | `capture_learning.py` | Detect corrections and learnings (English + CJK), queue them |
+| `UserPromptSubmit` | `context_nudge.py` | Opt-in (`[tcs] context_nudge = <1..100>` in `.claude/startup.toml`): add one sentence to Claude's context the first time the session reaches that percent of the auto-compact point; re-armed after compaction |
+| `PostToolBatch` | `context_nudge.py` | The same check after each batch of tool calls; silent in subagents |
 | `SessionStart` | `session_start_reminder.py` | Show pending queue count at session open |
 | `SessionStart` | `session_start_context_bridge.py` | Restore the session checkpoint: a `/context-bridge` (skill) checkpoint after `/clear` or compaction; an automatic (hook) checkpoint after `/clear` or at the next session start, at most 3 days old |
 | `SessionStart` | `session_start_observability.py` | Warn when this repo's observability hooks call a bundle missing from this `$HOME` |

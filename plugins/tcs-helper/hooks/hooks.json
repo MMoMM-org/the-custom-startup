@@ -5,7 +5,14 @@
       "hooks": [{"type": "command",
         "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/capture_learning.py\""},
         {"type": "command",
-        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intercept_rule_recurrence.py\""}]
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intercept_rule_recurrence.py\""},
+        {"type": "command",
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/context_nudge.py\""}]
+    }],
+    "PostToolBatch": [{
+      "matcher": "",
+      "hooks": [{"type": "command",
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/context_nudge.py\""}]
     }],
     "SessionStart": [{
       "matcher": "",

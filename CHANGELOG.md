@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The statusline and `/context-status` measure context against the auto-compact point (#332).**
+  New tcs-helper skill `/context-status` prints one line, e.g. `Context: 310K of ~367K until
+  auto-compact (84%) — limit 400K from default`. The limit is resolved from
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow` in settings, then the model default
+  (400K on native-1M models). An opt-in nudge, `[tcs] context_nudge = <1..100>` in
+  `.claude/startup.toml` or `~/.claude/startup.toml`, adds one sentence to Claude's context when the
+  session reaches that percent. All three statusline variants now show the percent of the
+  auto-compact point, and `[thresholds.context]` means that percent; re-run
+  `./scripts/the-custom-startup-configure-statusline.sh` (or `install.sh`) to install the provider
+  copy, without which the statusline keeps the full-window figure. `/tcs-workflow:implement` shows
+  the line at each phase boundary and offers Checkpoint + /compact. Known gap: a session launched
+  with `--autocompact` is not detected. See docs/guides/statusline.md "Context percent".
+
 - **tcs-helper can save an automatic checkpoint at every compaction (#319).** Opt-in with
   `[tcs] compaction_checkpoint = true` in `.claude/startup.toml` or `~/.claude/startup.toml`. The
   compaction summary ends with a `## Session checkpoint` section, which is saved to

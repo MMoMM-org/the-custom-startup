@@ -1,5 +1,23 @@
 # Changelog
 
+## [4.8.0] - 2026-12-03
+
+### Added
+
+- **`/context-status` shows how close the session is to auto-compaction (#332).** One line, e.g.
+  `Context: 310K of ~367K until auto-compact (84%) — limit 400K from default`. The provider
+  `scripts/lib/context_status.py` resolves the auto-compact window from
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then the highest settings scope's
+  `modelSettings.<model>.autoCompactWindow` or `autoCompactWindow`, then the model default (400K on
+  native-1M models); the compaction point is that window minus 33K. When the status cannot be read,
+  the line is `Context: unknown (<reason>)`.
+- **An opt-in context nudge (#332).** With `[tcs] context_nudge = <1..100>` in
+  `.claude/startup.toml` (or `~/.claude/startup.toml`), a `UserPromptSubmit` and `PostToolBatch`
+  hook adds one sentence to Claude's context when the session first reaches that percent of the
+  auto-compact point, and again only after compaction. Silent in subagents. Calls and nudges are
+  logged to `${CLAUDE_PLUGIN_DATA}/context-status.jsonl`. See the README section "Context status
+  and nudge", including its known gaps (`--autocompact` is not detected).
+
 ## [4.7.0] - 2026-12-01
 
 ### Added

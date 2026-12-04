@@ -5,10 +5,7 @@ Every public function is exception-safe: on any fault it returns a sentinel
 (False, None) instead of raising, so the hooks built on it fail open. Nothing
 runs at import time; every git call has a 5 s timeout. Stdlib only, Python 3.8+.
 
-Known debt: this module carries a second minimal ``[tcs]`` reader for
-``startup.toml`` next to the string reader in
-``skills/prompt-author/scripts/prompt_eval.py``. That one raises on bad input and
-reads strings only; this one reads bare booleans and never raises (SDD ADR-2).
+The ``[tcs]`` switch is read through ``tcs_config`` (spec 027 ADR-8).
 """
 from __future__ import annotations
 
@@ -19,47 +16,13 @@ import sys
 from datetime import datetime, timezone
 from typing import Dict, List, NamedTuple, Optional
 
+from .tcs_config import read_tcs_bool
+
 GIT_TIMEOUT_SECONDS = 5
-SWITCH_SECTION = 'tcs'
 SWITCH_KEY = 'compaction_checkpoint'
-_ABSENT = object()
 
 
 # --- switch (ADR-2) ---------------------------------------------------------
-
-def _strip_comment(line: str) -> str:
-    return line.split('#', 1)[0].strip()
-
-
-def _read_switch(path: str):
-    """``True``/``False`` for a bare boolean, ``_ABSENT`` if the key is missing,
-    ``None`` for any read, decode or value fault."""
-    try:
-        with open(path, encoding='utf-8') as handle:
-            lines = handle.read().splitlines()
-    except Exception:
-        return None
-    section = None
-    for raw in lines:
-        line = _strip_comment(raw)
-        if not line:
-            continue
-        if line.startswith('['):
-            section = line.strip('[]').strip() if not line.startswith('[[') else None
-            continue
-        if section != SWITCH_SECTION or '=' not in line:
-            continue
-        key, value = line.split('=', 1)
-        if key.strip() != SWITCH_KEY:
-            continue
-        value = value.strip()
-        if value == 'true':
-            return True
-        if value == 'false':
-            return False
-        return None
-    return _ABSENT
-
 
 def enabled(root: Optional[str]) -> bool:
     """The opt-in switch: repo ``.claude/startup.toml`` overrides the global one.
@@ -68,18 +31,7 @@ def enabled(root: Optional[str]) -> bool:
     value other than bare ``true``/``false`` means off.
     """
     try:
-        files = []
-        if root:
-            files.append(os.path.join(root, '.claude', 'startup.toml'))
-        files.append(os.path.join(os.path.expanduser('~'), '.claude', 'startup.toml'))
-        for path in files:
-            if not os.path.lexists(path):
-                continue
-            value = _read_switch(path)
-            if value is _ABSENT:
-                continue
-            return value is True
-        return False
+        return read_tcs_bool(root, SWITCH_KEY) is True
     except Exception:
         return False
 

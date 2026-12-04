@@ -66,7 +66,12 @@ read_input() {
   [ "$DURATION_MS" = "-" ] && DURATION_MS=""
   [ "$SESSION_COST" = "-" ] && SESSION_COST=""
 
-  CTX_PCT=$(tcs_round_int "$CTX_RAW") || CTX_PCT=0
+  # Percent of the auto-compact point; the full-window used_percentage when the
+  # provider cannot tell.
+  CTX_PCT=$(tcs_context_status "$JSON_INPUT")
+  if [ -z "$CTX_PCT" ]; then
+    CTX_PCT=$(tcs_round_int "$CTX_RAW") || CTX_PCT=0
+  fi
 }
 
 # Time until an epoch-seconds deadline, as "2h 14m" / "43m". Empty when the

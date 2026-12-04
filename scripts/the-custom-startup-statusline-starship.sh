@@ -8,7 +8,8 @@
 #
 # See docs/statusline-starship-reddit.md for full setup guide.
 #
-# Dependencies: starship, jq
+# Dependencies: starship, jq, the-custom-startup-statusline-lib.sh next to this
+#               script; python3 for the auto-compact percent (optional)
 # Input:        JSON from Claude Code via stdin
 # Output:       Starship prompt output (raw ANSI, no shell escape wrappers)
 #
@@ -55,6 +56,19 @@
 STARSHIP_CONFIG_FILE=""
 
 # ==============================================================================
+# Shared library (tcs_context_status)
+# ==============================================================================
+
+# Guarded: without the lib the bridge still renders (full-window percentage)
+# instead of printing source and command-not-found errors on every render.
+TCS_STATUSLINE_LIB="$(dirname "${BASH_SOURCE[0]}")/the-custom-startup-statusline-lib.sh"
+if [[ -f "$TCS_STATUSLINE_LIB" ]]; then
+  source "$TCS_STATUSLINE_LIB"
+else
+  tcs_context_status() { :; }
+fi
+
+# ==============================================================================
 # Read input
 # ==============================================================================
 
@@ -67,9 +81,14 @@ input=$(cat)
 export CLAUDE_MODEL
 CLAUDE_MODEL=$(echo "$input" | jq -r '.model.display_name // "?"')
 
-# Context window percentage (integer)
+# Context percentage (integer) of the auto-compact point; the full-window
+# used_percentage when the provider cannot tell.
 export CLAUDE_CONTEXT
-CLAUDE_CONTEXT=$(printf '%s%%' "$(echo "$input" | jq -r '.context_window.used_percentage // 0' | cut -d. -f1)")
+CLAUDE_CONTEXT=$(tcs_context_status "$input")
+if [[ -z "$CLAUDE_CONTEXT" ]]; then
+  CLAUDE_CONTEXT=$(echo "$input" | jq -r '.context_window.used_percentage // 0' | cut -d. -f1)
+fi
+CLAUDE_CONTEXT="${CLAUDE_CONTEXT}%"
 
 # Session name (prefers /rename name, falls back to first 8 chars of session ID)
 export CLAUDE_SESSION

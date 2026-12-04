@@ -2,7 +2,7 @@
 
 Claude Code supports a custom status line — a bar at the bottom of the terminal that updates after each assistant message. This project ships four variants and an interactive configurator.
 
-Jump to: [Standard](#standard) · [Enhanced](#enhanced) · [Configuration](#configuration) · [Starship](#starship)
+Jump to: [Standard](#standard) · [Enhanced](#enhanced) · [Context percent](#context-percent) · [Configuration](#configuration) · [Starship](#starship)
 
 ## Quick setup
 
@@ -49,7 +49,7 @@ Available placeholders:
 | `<path>` | Abbreviated directory | `📁 ~/C/p/project` |
 | `<branch>` | Git branch, `*` if dirty | `⎇ main*` |
 | `<model>` | Model and output style | `🤖 Opus 4.6 (The Startup)` |
-| `<context>` | Braille context bar + % | `🧠 ⣿⣿⡇⠀⠀ 50%` |
+| `<context>` | Braille context bar + % of the [auto-compact point](#context-percent) | `🧠 ⣿⣿⡇⠀⠀ 50%` |
 | `<session>` | Duration and cost | `🕐 14m  💰 $1.23` |
 | `<lines>` | Lines added/removed | `+156/-23` |
 | `<spec>` | Active spec ID | `📋 005` |
@@ -83,7 +83,7 @@ budget bar, which is not used when `rate_limits` is present.
 
 | Segment | Description |
 |---|---|
-| `🧠 ██████░░░░ 62%` | Context window usage bar |
+| `🧠 ██████░░░░ 62%` | Context use as % of the [auto-compact point](#context-percent) |
 | `⏱ 14m 30s` | Session duration |
 | `🎫 ██░░░░░░░░ 24% 5h · 41% 7d` | Subscription usage, 5-hour and 7-day windows |
 | `⏳ 2h 14m left` | Time until the 5-hour window resets |
@@ -206,6 +206,44 @@ the exponent and a real `percent` — then the flatter `extra_usage`, whose
 
 ---
 
+## Context percent
+
+All three variants show context use as a percent of the **auto-compact point**: the token count at
+which Claude Code compacts the session on its own (#332). 100% means compaction is due, not that the
+model's window is full. On a model with a native 1M window and the 400K auto-compact default, 100% is
+about 367K tokens (the 400K auto-compact window minus a 33K margin).
+
+The figure comes from `the-custom-startup-context-status.py`, a copy of tcs-helper's context-status
+provider (the script that computes the percent) that the configurator installs next to the statusline scripts. It resolves the window the
+same way `/tcs-helper:context-status` does; the resolution order is in the
+[tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge).
+
+**Reinstall to get it.** An installation made before this change has no provider copy and keeps
+showing the old figure. Re-run the configurator, or `install.sh`, which calls it:
+
+```bash
+./scripts/the-custom-startup-configure-statusline.sh          # global
+./scripts/the-custom-startup-configure-statusline.sh --repo   # per-repo installation
+```
+
+**Fallback.** When the provider copy or `python3` is missing, or the status is unknown (for example
+right after `/compact`, until the next response), the statusline shows Claude Code's
+`used_percentage` instead: the percent of the full context window.
+
+**Thresholds.** `[thresholds.context]` `warn` and `danger` are percents of the auto-compact point.
+The default `warn = 70` turns yellow at about 257K on a 1M model with the 400K default. Raise or lower
+them in `statusline.toml` if you want the warning earlier or later.
+
+**Above 100%.** The percent can exceed 100; the bar stays full. This happens when Claude Code keeps a
+session above the window the provider resolved.
+
+**Known gaps.** Launching with `--autocompact`, unread settings sources, a settings file edited mid-session
+(Claude Code reads it only at start) and sessions Claude Code keeps
+above 400K can make the percent wrong or exceed 100; the full list is in the
+[tcs-helper README](../../plugins/tcs-helper/README.md#context-status-and-nudge) under Known gaps.
+
+---
+
 ## Configuration
 
 All variants share a single config file: `statusline.toml`.
@@ -267,8 +305,8 @@ show_remote_url  = true
 show_extra_usage = false
 
 [thresholds.context]
-warn   = 70   # % — yellow
-danger = 90   # % — red
+warn   = 70   # % of the auto-compact point — yellow
+danger = 90   # % of the auto-compact point — red
 
 [thresholds.budget]
 warn   = 70   # % — yellow
@@ -404,7 +442,7 @@ The same `starship.toml` powers both your shell prompt and your Claude Code stat
 | Variable | Content | Example |
 |---|---|---|
 | `CLAUDE_MODEL` | Model display name | `Opus 4.6` |
-| `CLAUDE_CONTEXT` | Context usage percentage | `42%` |
+| `CLAUDE_CONTEXT` | Context use as % of the [auto-compact point](#context-percent) | `42%` |
 | `CLAUDE_SESSION` | Session name or ID prefix | `my-session` |
 | `CLAUDE_COST` | Session cost | `$1.23` |
 | `CLAUDE_DURATION` | Session duration | `14m 30s` |

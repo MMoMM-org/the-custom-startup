@@ -146,6 +146,26 @@ fetch_lib() {
   fi
 }
 
+# Fetch the context-status provider (spec 027, ADR-2) next to the lib, where
+# tcs_context_status looks for it. It lives in the tcs-helper plugin, not in
+# scripts/, so both sources reach one level up. Not fatal: without it the
+# statusline shows the full-window percentage.
+readonly PROVIDER_NAME="the-custom-startup-context-status.py"
+readonly PROVIDER_REPO_PATH="plugins/tcs-helper/scripts/lib/context_status.py"
+
+fetch_provider() {
+  local dest="$1/$PROVIDER_NAME"
+
+  # A failed refetch must not leave an older copy behind: without one the
+  # statusline falls back to the full-window figure.
+  rm -f "$dest"
+  if [[ "$SOURCE_MODE" == "local" ]]; then
+    cp "$SCRIPT_DIR/../$PROVIDER_REPO_PATH" "$dest" 2>/dev/null || return 1
+  else
+    curl -fsSL "${SOURCE_URL%/scripts}/$PROVIDER_REPO_PATH" -o "$dest" 2>/dev/null || return 1
+  fi
+}
+
 # Resolve repo root: explicit path → git auto-detect → cwd
 resolve_repo_root() {
   if [[ -n "$REPO_PATH" ]]; then
@@ -488,6 +508,13 @@ _install_variant() {
   info "Fetching the-custom-startup-statusline-lib.sh..."
   fetch_lib "$DEST_DIR"
   success "Library installed: $DEST_DIR/the-custom-startup-statusline-lib.sh"
+
+  info "Fetching $PROVIDER_NAME..."
+  if fetch_provider "$DEST_DIR"; then
+    success "Context provider installed: $DEST_DIR/$PROVIDER_NAME"
+  else
+    warn "Context provider not installed — context shows % of the full window"
+  fi
 
   if [[ "$needs_toml" == "true" ]]; then
     if [[ -f "$TOML_DEST" ]]; then

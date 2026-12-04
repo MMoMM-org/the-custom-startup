@@ -8,6 +8,16 @@ Add one when a change is worth a reader's attention. The top entry must never
 name a version `plugin.json` does not carry — `scripts/ci/check-changelog-version-sync.sh`
 enforces that on every merge.
 
+## [4.4.28] - 2026-12-03
+
+### Changed
+
+- **The implement phase boundary shows the context status (#332).** Before asking how to go on,
+  `implement-incremental` shows the `/tcs-helper:context-status` line and offers Continue to next
+  phase, Checkpoint + /compact, Pause, or Review / address issues (the former "Review output" and
+  "Address issues" options are merged). Checkpoint runs `tcs-helper:context-bridge` when tcs-helper
+  is installed; otherwise it tells you to run `/compact` and then `/implement`.
+
 ## [4.4.27] - 2026-11-25
 
 ### Changed

@@ -24,6 +24,7 @@ nothing, and this defect is too easy to reintroduce.
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -830,3 +831,345 @@ def test_bounded_still_applies_a_ceiling_with_no_timeout_installed(tmp_path):
 
     assert "done" in r.stdout, f"{r.stdout!r} (stderr: {r.stderr})"
     assert elapsed < 10, f"the emulated ceiling did not apply: {elapsed:.1f}s"
+
+
+# ---------------------------------------------------------------------------
+# 9. Context against the auto-compact point (spec 027, #332)
+# ---------------------------------------------------------------------------
+#
+# Each variant is copied into its own directory with the lib and, when the case
+# wants it, the provider copy the configurator installs next to the lib. HOME and
+# CLAUDE_CONFIG_DIR point at empty temp dirs and the environment is built from
+# scratch, so neither the user's modelSettings nor CLAUDE_CODE_AUTO_COMPACT_WINDOW
+# can move the 400K default the numbers below rely on.
+
+PROVIDER_SRC = REPO_ROOT / "plugins" / "tcs-helper" / "scripts" / "lib" / "context_status.py"
+PROVIDER_NAME = "the-custom-startup-context-status.py"
+CONFIGURE = SCRIPTS / "the-custom-startup-configure-statusline.sh"
+VARIANTS = ("standard", "enhanced", "starship")
+COMPACT_AT = 367_000  # 400K default window minus the 33K margin
+
+STARSHIP_STUB = '#!/bin/bash\nprintf "CTX=%s\\n" "$CLAUDE_CONTEXT"\n'
+
+
+def _ctx_payload(tmp_path, tokens=COMPACT_AT, used_percentage=42.0):
+    project = tmp_path / "project"
+    project.mkdir(exist_ok=True)
+    usage = None if tokens is None else {
+        "input_tokens": tokens,
+        "output_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+    }
+    window = {"context_window_size": 1000000, "current_usage": usage}
+    if used_percentage is not None:
+        window["used_percentage"] = used_percentage
+    return {
+        "session_id": "test",
+        "cwd": str(project),
+        "model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"},
+        "workspace": {"current_dir": str(project), "project_dir": str(project)},
+        "context_window": window,
+        "rate_limits": {"five_hour": {"used_percentage": 10.0, "resets_at": 4102444800}},
+    }
+
+
+def _install_variant(tmp_path, variant, provider=True, lib=True):
+    """Copy one variant and, optionally, the lib and the provider into a fresh dir.
+
+    `provider` may also be the source text of a stand-in provider.
+    """
+    dest = tmp_path / f"install-{variant}"
+    dest.mkdir()
+    script = dest / f"the-custom-startup-statusline-{variant}.sh"
+    shutil.copy(SCRIPTS / script.name, script)
+    if lib:
+        shutil.copy(LIB, dest / LIB.name)
+    if isinstance(provider, str):
+        (dest / PROVIDER_NAME).write_text(provider)
+    elif provider:
+        shutil.copy(PROVIDER_SRC, dest / PROVIDER_NAME)
+    return script
+
+
+def _stub_bin(tmp_path):
+    """A bin dir with a `starship` that prints what the bridge exported."""
+    bindir = tmp_path / "stubs"
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / "starship"
+    stub.write_text(STARSHIP_STUB)
+    stub.chmod(0o755)
+    return bindir
+
+
+def _path_without_python(tmp_path):
+    """Every tool of the system PATH except the python interpreters."""
+    bindir = tmp_path / "nopython"
+    bindir.mkdir()
+    for src in ("/usr/local/bin", "/usr/bin", "/bin"):
+        base = Path(src)
+        if not base.is_dir():
+            continue
+        for tool in base.iterdir():
+            link = bindir / tool.name
+            # is_symlink, not exists: exists() follows the link, so a dangling
+            # system link (grub-ntldr-img on GitHub runners) was linked twice.
+            if tool.name.startswith("python") or link.is_symlink():
+                continue
+            link.symlink_to(tool)
+    return str(bindir)
+
+
+def _render_variant(script, payload, tmp_path, path=None):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True, exist_ok=True)
+    env = {
+        "PATH": f"{_stub_bin(tmp_path)}:{path or '/usr/bin:/bin:/usr/local/bin'}",
+        "HOME": str(home),
+        "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+    }
+    return subprocess.run(
+        ["bash", str(script)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        cwd=str(tmp_path),
+    )
+
+
+def _context_segment(out):
+    """The context part as rendered, colour codes kept: from 🧠/CTX= to the %."""
+    m = re.search(r"(?:🧠 |CTX=)(.*?%)", out)
+    assert m, f"no context segment in {out!r}"
+    return m.group(1)
+
+
+def _shown_percent(out):
+    m = re.search(r"(\d+)%$", ANSI.sub("", _context_segment(out)))
+    assert m, f"no percentage in {out!r}"
+    return int(m.group(1))
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_context_reads_full_near_the_compaction_point(variant, tmp_path):
+    """AC-2.1: 367K on a native-1M model with the 400K default is ~100%, not 37%."""
+    script = _install_variant(tmp_path, variant)
+    r = _render_variant(script, _ctx_payload(tmp_path), tmp_path)
+    assert 98 <= _shown_percent(r.stdout) <= 100, (r.stdout, r.stderr)
+
+
+@pytest.mark.parametrize(
+    "variant,colours",
+    [
+        ("standard", ("\x1b[38;2;250;250;250m", "\x1b[0;33m", "\x1b[0;31m")),
+        ("enhanced", ("\x1b[0;32m", "\x1b[0;33m", "\x1b[0;31m")),
+    ],
+)
+@pytest.mark.parametrize("level,share", [(0, 0.69), (1, 0.70), (2, 0.90)])
+def test_context_colour_follows_the_compaction_point(variant, colours, level, share, tmp_path):
+    """AC-2.2: warn at >= 70 %, danger at >= 90 % of the compaction point.
+
+    used_percentage stays low, so only the provider's figure can change the colour.
+    """
+    script = _install_variant(tmp_path, variant)
+    payload = _ctx_payload(tmp_path, tokens=round(COMPACT_AT * share), used_percentage=10.0)
+    r = _render_variant(script, payload, tmp_path)
+    segment = _context_segment(r.stdout.replace("\\033", "\x1b"))
+    assert _shown_percent(r.stdout) == round(share * 100), r.stdout
+    assert segment.startswith(colours[level]), repr(segment)
+
+
+@pytest.mark.parametrize("variant", ("standard", "enhanced"))
+def test_context_above_the_compaction_point_keeps_the_bar_full_width(variant, tmp_path):
+    """The figure may exceed 100; the bar is capped and keeps its width."""
+    script = _install_variant(tmp_path, variant)
+    r = _render_variant(script, _ctx_payload(tmp_path, tokens=400_000), tmp_path)
+    assert _shown_percent(r.stdout) == 109, r.stdout
+    bar = ANSI.sub("", _context_segment(r.stdout)).split(" ")[0]
+    if variant == "enhanced":
+        assert bar == "█" * 10, bar
+    else:
+        assert bar == "⣿" * 5, bar
+
+
+def _fallback_case(case, variant, tmp_path):
+    if case == "copy_missing":
+        return _install_variant(tmp_path, variant, provider=False), _ctx_payload(tmp_path), None
+    if case == "python_missing":
+        return _install_variant(tmp_path, variant), _ctx_payload(tmp_path), _path_without_python(tmp_path)
+    # After /compact current_usage is null: the provider prints nothing.
+    return _install_variant(tmp_path, variant), _ctx_payload(tmp_path, tokens=None), None
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+@pytest.mark.parametrize("case", ("copy_missing", "python_missing", "provider_silent"))
+def test_context_falls_back_to_used_percentage_without_noise(case, variant, tmp_path):
+    """AC-2.3: no provider answer -> the payload's full-window figure, no stderr."""
+    script, payload, path = _fallback_case(case, variant, tmp_path)
+    r = _render_variant(script, payload, tmp_path, path=path)
+    assert _shown_percent(r.stdout) == 42, (r.stdout, r.stderr)
+    assert r.stderr == "", r.stderr
+
+
+# Stand-in providers that answer badly: neither answer may reach the statusline.
+BAD_PROVIDERS = {
+    "garbage": 'print("garbage")\n',
+    "exits_1": 'import sys\nprint("77 %")\nprint("boom", file=sys.stderr)\nsys.exit(1)\n',
+}
+
+
+@pytest.mark.parametrize("variant", ("standard", "enhanced"))
+@pytest.mark.parametrize("answer", sorted(BAD_PROVIDERS))
+def test_a_bad_provider_answer_falls_back_without_noise(answer, variant, tmp_path):
+    script = _install_variant(tmp_path, variant, provider=BAD_PROVIDERS[answer])
+    r = _render_variant(script, _ctx_payload(tmp_path), tmp_path)
+    assert _shown_percent(r.stdout) == 42, (r.stdout, r.stderr)
+    assert r.stderr == "", r.stderr
+
+
+def test_starship_without_the_lib_falls_back_without_noise(tmp_path):
+    """The bridge must not print source/command-not-found errors on every render."""
+    script = _install_variant(tmp_path, "starship", provider=False, lib=False)
+    r = _render_variant(script, _ctx_payload(tmp_path), tmp_path)
+    assert _shown_percent(r.stdout) == 42, (r.stdout, r.stderr)
+    assert r.stderr == "", r.stderr
+
+
+def test_standard_adds_no_fixed_buffer(tmp_path):
+    """AC-2.4: 100K of 1M is 10 %, not the 14 % the old +45000 made of it."""
+    script = _install_variant(tmp_path, "standard", provider=False)
+    payload = _ctx_payload(tmp_path, tokens=100_000, used_percentage=None)
+    r = _render_variant(script, payload, tmp_path)
+    assert _shown_percent(r.stdout) == 10, r.stdout
+    assert "45000" not in (SCRIPTS / "the-custom-startup-statusline-standard.sh").read_text()
+
+
+# --- configurator: provider copy (ADR-2) ---
+
+CURL_STUB = """#!/bin/bash
+url="" out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+printf '%s\\n' "$url" >> "$CURL_LOG"
+case "$url" in
+  *the-custom-startup-statusline-lib.sh) cp "$REAL_LIB" "$out" ;;
+  *context_status.py) [ -n "$FAIL_PROVIDER" ] && exit 22; printf 'remote %s\\n' "$url" > "$out" ;;
+  *) printf 'remote %s\\n' "$url" > "$out" ;;
+esac
+"""
+
+
+def _configure_copy(scripts_dir, with_lib):
+    """The configurator without its trailing `main "$@"`, so a test can call one step."""
+    scripts_dir.mkdir(parents=True)
+    body = CONFIGURE.read_text()
+    head, sep, tail = body.rpartition('main "$@"')
+    assert sep and not tail.strip(), "configurator no longer ends with main"
+    copy = scripts_dir / CONFIGURE.name
+    copy.write_text(head)
+    if with_lib:
+        shutil.copy(LIB, scripts_dir / LIB.name)
+        starship = "the-custom-startup-statusline-starship.sh"
+        shutil.copy(SCRIPTS / starship, scripts_dir / starship)
+    return copy
+
+
+def _run_install(copy, tmp_path, extra_env=None, path_prefix=""):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {"PATH": f"{path_prefix}/usr/bin:/bin:/usr/local/bin", "HOME": str(home)}
+    env.update(extra_env or {})
+    r = subprocess.run(
+        ["bash", "-c",
+         f'source "{copy}"; SCOPE=global; '
+         '_install_variant the-custom-startup-statusline-starship.sh false'],
+        capture_output=True, text=True, env=env, cwd=str(tmp_path),
+    )
+    return r, home / ".config" / "the-custom-startup"
+
+
+def test_configure_copies_the_provider_in_local_mode(tmp_path):
+    repo = tmp_path / "repo"
+    copy = _configure_copy(repo / "scripts", with_lib=True)
+    provider = repo / "plugins" / "tcs-helper" / "scripts" / "lib" / "context_status.py"
+    provider.parent.mkdir(parents=True)
+    provider.write_text("# local provider\n")
+
+    r, dest = _run_install(copy, tmp_path)
+
+    assert r.returncode == 0, r.stderr
+    assert (dest / PROVIDER_NAME).read_text() == "# local provider\n"
+    assert (dest / LIB.name).is_file()
+
+
+def test_configure_fetches_the_provider_from_the_plugin_path_in_remote_mode(tmp_path):
+    copy = _configure_copy(tmp_path / "dl", with_lib=False)
+    stubs = tmp_path / "curlstub"
+    stubs.mkdir()
+    curl = stubs / "curl"
+    curl.write_text(CURL_STUB)
+    curl.chmod(0o755)
+    log = tmp_path / "curl.log"
+    base = "https://example.invalid/org/repo/main"
+
+    r, dest = _run_install(
+        copy, tmp_path,
+        extra_env={"SOURCE_URL": f"{base}/scripts", "CURL_LOG": str(log), "REAL_LIB": str(LIB)},
+        path_prefix=f"{stubs}:",
+    )
+
+    assert r.returncode == 0, r.stderr
+    provider_url = f"{base}/plugins/tcs-helper/scripts/lib/context_status.py"
+    assert provider_url in log.read_text().splitlines(), log.read_text()
+    assert (dest / PROVIDER_NAME).read_text() == f"remote {provider_url}\n"
+
+
+def test_configure_installs_without_the_provider_when_it_is_unavailable(tmp_path):
+    """Not fatal: the statusline then shows the full-window figure."""
+    copy = _configure_copy(tmp_path / "repo" / "scripts", with_lib=True)
+    r, dest = _run_install(copy, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert not (dest / PROVIDER_NAME).exists()
+    assert (dest / "the-custom-startup-statusline-starship.sh").is_file()
+
+
+def test_configure_survives_a_failed_provider_download_in_remote_mode(tmp_path):
+    """curl fails for the provider only: install goes on, warns, and leaves no copy.
+
+    An older copy from an earlier install is removed too, so the statusline falls
+    back to the full-window figure instead of running a stale provider.
+    """
+    copy = _configure_copy(tmp_path / "dl", with_lib=False)
+    stubs = tmp_path / "curlstub"
+    stubs.mkdir()
+    curl = stubs / "curl"
+    curl.write_text(CURL_STUB)
+    curl.chmod(0o755)
+    stale = tmp_path / "home" / ".config" / "the-custom-startup" / PROVIDER_NAME
+    stale.parent.mkdir(parents=True)
+    stale.write_text("# older provider\n")
+
+    r, dest = _run_install(
+        copy, tmp_path,
+        extra_env={
+            "SOURCE_URL": "https://example.invalid/org/repo/main/scripts",
+            "CURL_LOG": str(tmp_path / "curl.log"),
+            "REAL_LIB": str(LIB),
+            "FAIL_PROVIDER": "1",
+        },
+        path_prefix=f"{stubs}:",
+    )
+
+    assert r.returncode == 0, r.stderr
+    assert "Context provider not installed" in r.stderr, r.stderr
+    assert not (dest / PROVIDER_NAME).exists()
+    assert (dest / "the-custom-startup-statusline-starship.sh").is_file()
