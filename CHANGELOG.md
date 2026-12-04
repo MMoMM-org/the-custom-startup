@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] — prompt-author
 
+### Changed
+
+- **The statusline configurator no longer asks for a plan and token budget for the enhanced variant (#336).**
+  Its budget bar reads `rate_limits` from the payload, so the plan only drives the fallback bar
+  without `rate_limits`; the configurator writes `plan = "auto"`. The standard variant keeps one
+  plan question, worded as the session-cost colours it sets. New `--plan pro|max5x|max20x|api`
+  skips the question. `ccusage` is reported as optional instead of "token budget bar unavailable".
+
 ### Added
 
 - **The statusline and `/context-status` measure context against the auto-compact point (#332).**
