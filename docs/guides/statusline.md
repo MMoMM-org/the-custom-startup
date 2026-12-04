@@ -12,7 +12,7 @@ Jump to: [Standard](#standard) · [Enhanced](#enhanced) · [Context percent](#co
 ./scripts/the-custom-startup-configure-statusline.sh
 ```
 
-The wizard checks your environment, lets you pick a variant and installation scope (global or per-repo), and writes the config.
+The wizard checks your environment, lets you pick a variant and installation scope (global or per-repo), and writes the config. It asks for your plan only for the standard variant, where the plan sets the session-cost colours; the enhanced budget bar reads `rate_limits` and needs no plan. `--plan pro|max5x|max20x|api` answers that question in advance, and for the enhanced variant sets the plan of the [fallback bar](#fallback-the-ccusage-token-bar). `ccusage` is optional: only that fallback bar uses it.
 
 **Or install directly from GitHub:**
 
@@ -139,10 +139,11 @@ in `statusline.toml` if you rely on this path:
 token_limit = 28450
 ```
 
-Set your plan in `statusline.toml`:
+The configurator writes `plan = "auto"` for the enhanced variant, which resolves to `fallback_plan` (default `pro`). Set the plan this path uses in `statusline.toml`, or with `--plan` at install:
 
 ```toml
-plan = "pro"   # pro | max5x | max20x | api | auto
+plan          = "auto"   # pro | max5x | max20x | api | auto
+fallback_plan = "max20x" # used when plan = "auto"
 ```
 
 `budget_mode = "cost"` scales session cost against the plan threshold instead —
@@ -270,7 +271,8 @@ The per-repo file only needs the keys you want to override — everything else f
 ### Full reference
 
 ```toml
-# Subscription plan — drives token limit and cost thresholds
+# Subscription plan — the standard variant's cost colours and the enhanced
+# fallback bar (only without rate_limits); the enhanced budget bar needs none.
 # auto | pro | max5x | max20x | api
 plan          = "auto"
 fallback_plan = "pro"
@@ -280,9 +282,9 @@ fallback_plan = "pro"
 # Calibrate: raw_tokens / (/usage percent / 100)  e.g. 9388 / 0.33 = 28450
 # token_limit = 28450
 
-# Budget bar mode
-# "token" — tokens used vs plan limit  (enhanced default)
-# "cost"  — session cost vs threshold  (standard default)
+# Enhanced fallback bar mode, used only when rate_limits is absent
+# "token" — ccusage tokens vs plan limit  (default)
+# "cost"  — session cost vs threshold
 budget_mode = "token"
 
 # Format string (standard variant only)

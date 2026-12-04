@@ -15,6 +15,7 @@
 #   --global              Install globally (~/.config/the-custom-startup/)
 #   --repo                Install per-repo (auto-detect git root)
 #   --repo-path <path>    Install per-repo at a specific path
+#   --plan <plan>         pro | max5x | max20x | api — skips the plan question
 #   --source-url <url>    Override download base URL (default: GitHub raw)
 #   --help
 
@@ -88,9 +89,7 @@ header()  { tcs_header  "$@"; }
 SCOPE=""          # global | repo
 VARIANT=""        # enhanced | starship | standard
 REPO_PATH=""      # explicit repo root (--repo-path) or auto-detected
-PLAN="pro"
-PLAN_CUSTOM_LIMIT=""
-BUDGET_MODE="token"
+PLAN=""          # --plan, or the standard variant's plan question
 CCUSAGE_OK=false
 STARSHIP_OK=false
 
@@ -207,7 +206,7 @@ update_settings_json() {
 }
 
 generate_toml() {
-  local toml_path="$1" plan="${2:-pro}" token_limit="${3:-}" budget_mode="${4:-token}"
+  local toml_path="$1" plan="${2:-auto}" fallback_plan="${3:-pro}"
 
   cat > "$toml_path" << EOF
 # The Custom Startup — Statusline Configuration
@@ -217,24 +216,18 @@ generate_toml() {
 # Global:   ~/.config/the-custom-startup/statusline.toml
 # Per-repo: <repo>/.claude/statusline.toml  (overrides global, partial is fine)
 
-# Claude subscription plan
-# Options: auto | pro | max5x | max20x | api
+# Claude subscription plan: auto | pro | max5x | max20x | api
+# The enhanced budget bar reads the payload's rate_limits and needs no plan.
+# The plan sets the standard variant's session-cost colours and the enhanced
+# fallback bar (ccusage tokens vs an estimated per-plan limit) that renders
+# only when rate_limits is absent (API key, before the first response).
+# "auto" falls back to fallback_plan when the plan cannot be detected.
 plan          = "${plan}"
-fallback_plan = "pro"
-EOF
+fallback_plan = "${fallback_plan}"
 
-  if [[ -n "$token_limit" ]]; then
-    cat >> "$toml_path" << EOF
-
-# Manual token limit override (overrides plan default)
-token_limit = ${token_limit}
-EOF
-  fi
-
-  cat >> "$toml_path" << EOF
-
-# Budget bar mode: "token" (enhanced default) | "cost" (standard default)
-budget_mode = "${budget_mode}"
+# Enhanced fallback bar when rate_limits is absent: "token" (ccusage) | "cost"
+# token_limit = 28450   # optional override of the per-plan token estimate
+budget_mode = "token"
 
 # Format string (standard statusline only)
 format = "<path> <branch>  <model>  <context>  <session>  <help>"
@@ -306,19 +299,16 @@ check_dependencies() {
   fi
 }
 
+# Optional: ccusage only feeds the enhanced fallback bar when the payload has no
+# rate_limits (API-key auth, before the first response).
 check_ccusage() {
-  if ! command_exists bun; then
-    warn "bun not found — token budget bar unavailable"
-    echo "  Install: curl -fsSL https://bun.sh/install | bash"
-    CCUSAGE_OK=false; return 1
+  if command_exists bun && bun x ccusage --version > /dev/null 2>&1; then
+    success "ccusage available (fallback budget bar)"
+    CCUSAGE_OK=true
+  else
+    info "ccusage not found — optional, only for the fallback budget bar without rate_limits"
+    CCUSAGE_OK=false
   fi
-  if ! bun x ccusage --version > /dev/null 2>&1; then
-    warn "ccusage not found — token budget bar unavailable"
-    echo "  Install: bun x ccusage"
-    CCUSAGE_OK=false; return 1
-  fi
-  success "ccusage available"
-  CCUSAGE_OK=true
 }
 
 check_starship() {
@@ -335,12 +325,12 @@ check_starship() {
 check_all_requirements() {
   header "Checking requirements"
   check_dependencies
-  check_ccusage
+  check_ccusage || true
   check_starship
   echo ""
   local src_note=""
   [[ "$SOURCE_MODE" == "remote" ]] && src_note="  ${DIM}(remote — files will be downloaded from ${SOURCE_URL})${RESET}"
-  echo -e "  Enhanced : $( [[ "$CCUSAGE_OK"  == "true" ]] && echo "✓ ready" || echo "⚠ ready (token bar disabled)")"
+  echo    "  Enhanced : ✓ ready"
   echo -e "  Starship : $( [[ "$STARSHIP_OK" == "true" ]] && echo "✓ ready" || echo "✗ unavailable (install starship first)")"
   echo    "  Standard : ✓ ready"
   echo -e "${src_note}"
@@ -387,11 +377,10 @@ select_location() {
 select_variant() {
   header "Choose statusline variant"
 
-  local ccusage_note="" starship_note=""
-  [[ "$CCUSAGE_OK"  != "true" ]] && ccusage_note=" ${YELLOW}(token bar disabled)${RESET}"
+  local starship_note=""
   [[ "$STARSHIP_OK" != "true" ]] && starship_note=" ${RED}(unavailable)${RESET}"
 
-  echo -e "  ${CYAN}1)${RESET} Enhanced  — Two-line: git, context + token budget bars, OSC 8 links${ccusage_note}"
+  echo -e "  ${CYAN}1)${RESET} Enhanced  — Two-line: git, context + subscription usage bars, OSC 8 links"
   echo ""
   echo -e "  ${CYAN}2)${RESET} Starship  — Your Starship prompt extended with Claude data${starship_note}"
   echo ""
@@ -419,48 +408,30 @@ select_variant() {
   esac
 }
 
+# Standard variant only: the plan sets the session-cost colour thresholds.
 select_plan() {
   header "Claude subscription plan"
-  echo "  Sets the token budget limit for the budget bar."
-  echo "  All limits are estimates — override via token_limit in statusline.toml if needed."
+  echo "  Sets the session-cost colour thresholds (warn / danger in USD)."
   echo ""
-  echo -e "  ${CYAN}1)${RESET} Pro     (\$20/mo)  — ~28,450 tokens / 5h window  (measured)"
-  echo -e "  ${CYAN}2)${RESET} Max 5x  (\$100/mo) — ~57,000 tokens / 5h window  (estimated)"
-  echo -e "  ${CYAN}3)${RESET} Max 20x (\$200/mo) — ~142,500 tokens / 5h window (estimated)"
-  echo -e "  ${CYAN}4)${RESET} Custom  — enter limit manually"
+  local i=1 p label
+  for p in pro max5x max20x api; do
+    case "$p" in
+      pro) label="Pro    " ;; max5x) label="Max 5x " ;; max20x) label="Max 20x" ;; api) label="API    " ;;
+    esac
+    echo -e "  ${CYAN}${i})${RESET} ${label} — \$$(_tcs_plan_cost_warn "$p") / \$$(_tcs_plan_cost_danger "$p")"
+    i=$((i + 1))
+  done
   echo ""
 
-  ask "Select plan [1-4]:"
+  ask "Select plan [1-4, default: 1]:"
   local choice
   read -r choice </dev/tty
 
-  PLAN_CUSTOM_LIMIT=""
   case "$choice" in
-    1) PLAN="pro" ;;
     2) PLAN="max5x" ;;
     3) PLAN="max20x" ;;
-    4)
-      PLAN="pro"
-      ask "Enter token limit (e.g. 44000):"
-      read -r PLAN_CUSTOM_LIMIT </dev/tty
-      ;;
-    *)
-      warn "Invalid choice, defaulting to Pro"
-      PLAN="pro"
-      ;;
-  esac
-
-  echo ""
-  echo "  Budget bar display mode:"
-  echo -e "  ${CYAN}1)${RESET} token — tokens used vs plan limit  (recommended for Enhanced)"
-  echo -e "  ${CYAN}2)${RESET} cost  — session USD vs threshold   (standard default)"
-  echo ""
-  ask "Select mode [1-2, default: 1]:"
-  local mode_choice
-  read -r mode_choice </dev/tty
-  case "$mode_choice" in
-    2) BUDGET_MODE="cost" ;;
-    *) BUDGET_MODE="token" ;;
+    4) PLAN="api" ;;
+    *) PLAN="pro" ;;
   esac
 }
 
@@ -494,6 +465,15 @@ _resolve_destinations() {
   SCRIPT_DEST="$DEST_DIR/$variant_filename"
 }
 
+# Enhanced: plan "auto", --plan only picks the fallback. Standard: the chosen plan.
+_write_toml() {
+  if [[ "$VARIANT" == "standard" ]]; then
+    generate_toml "$TOML_DEST" "${PLAN:-pro}" "${PLAN:-pro}"
+  else
+    generate_toml "$TOML_DEST" "auto" "${PLAN:-pro}"
+  fi
+}
+
 # Install a variant: fetch script + lib, write toml if needed, update settings.
 _install_variant() {
   local variant_filename="$1"
@@ -519,12 +499,12 @@ _install_variant() {
   if [[ "$needs_toml" == "true" ]]; then
     if [[ -f "$TOML_DEST" ]]; then
       if prompt_yn "Config already exists at $TOML_DEST — overwrite?" "n"; then
-        generate_toml "$TOML_DEST" "$PLAN" "$PLAN_CUSTOM_LIMIT" "$BUDGET_MODE"
+        _write_toml
       else
         info "Preserving existing config"
       fi
     else
-      generate_toml "$TOML_DEST" "$PLAN" "$PLAN_CUSTOM_LIMIT" "$BUDGET_MODE"
+      _write_toml
     fi
   fi
 
@@ -538,8 +518,6 @@ _install_variant() {
 
 install_enhanced() {
   header "Installing Enhanced Statusline"
-  [[ "$CCUSAGE_OK" != "true" ]] && warn "Token budget bar disabled until ccusage is installed"
-  select_plan
   _install_variant "the-custom-startup-statusline-enhanced.sh" "true"
 }
 
@@ -557,7 +535,7 @@ install_starship() {
 
 install_standard() {
   header "Installing Standard Statusline"
-  select_plan
+  [[ -z "$PLAN" ]] && select_plan
   _install_variant "the-custom-startup-statusline-standard.sh" "true"
 }
 
@@ -578,6 +556,14 @@ parse_args() {
         REPO_PATH="${REPO_PATH/#\~/$HOME}"
         shift
         ;;
+      --plan)
+        PLAN="${2:?--plan requires pro, max5x, max20x or api}"
+        case "$PLAN" in
+          pro|max5x|max20x|api) ;;
+          *) error "Unknown plan: $PLAN (pro | max5x | max20x | api)"; exit 1 ;;
+        esac
+        shift
+        ;;
       --source-url)
         # Already consumed in pre-parse above; skip value here
         shift
@@ -596,6 +582,8 @@ Options:
   --global              Install for all sessions
   --repo                Install for current git repo
   --repo-path <path>    Install for repo at given path
+  --plan <plan>         pro | max5x | max20x | api (standard: cost colours;
+                        enhanced: fallback bar only, otherwise not needed)
   --source-url <url>    Download scripts from this base URL
                         (default: $SOURCE_URL)
   --help                Show this help

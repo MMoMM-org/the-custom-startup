@@ -1173,3 +1173,90 @@ def test_configure_survives_a_failed_provider_download_in_remote_mode(tmp_path):
     assert "Context provider not installed" in r.stderr, r.stderr
     assert not (dest / PROVIDER_NAME).exists()
     assert (dest / "the-custom-startup-statusline-starship.sh").is_file()
+
+
+# --- configurator: plan questions (#336) --------------------------------------
+# The enhanced budget bar reads rate_limits, so the configurator asks no plan for
+# it; the standard variant keeps one question because the plan sets its
+# session-cost colours. Every run below has no TTY: a prompt would fail the run.
+
+
+def _configure_variant(tmp_path, variant, plan="", args=""):
+    scripts_dir = tmp_path / "repo" / "scripts"
+    copy = _configure_copy(scripts_dir, with_lib=True)
+    script = f"the-custom-startup-statusline-{variant}.sh"
+    shutil.copy(SCRIPTS / script, scripts_dir / script)
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(home)}
+    r = subprocess.run(
+        ["bash", "-c",
+         f'source "{copy}"; parse_args {args}; SCOPE=global; VARIANT={variant}; '
+         f'{"PLAN=" + plan + "; " if plan else ""}install_{variant}'],
+        capture_output=True, text=True, env=env, cwd=str(tmp_path), stdin=subprocess.DEVNULL,
+    )
+    toml = home / ".config" / "the-custom-startup" / "statusline.toml"
+    return r, toml
+
+
+def _toml_value(toml, key):
+    r = subprocess.run(
+        ["bash", "-c", f'source "{LIB}"; tcs_toml_get "{toml}" {key}'],
+        capture_output=True, text=True,
+    )
+    return r.stdout.strip()
+
+
+def test_configure_enhanced_asks_no_plan_and_writes_auto(tmp_path):
+    r, toml = _configure_variant(tmp_path, "enhanced")
+    assert r.returncode == 0, r.stderr
+    assert "Claude subscription plan" not in r.stdout + r.stderr
+    assert _toml_value(toml, "plan") == "auto"
+    assert _toml_value(toml, "fallback_plan") == "pro"
+    assert "token_limit = " not in toml.read_text().replace("# token_limit = ", "")
+
+
+def test_configure_enhanced_plan_flag_sets_only_the_fallback(tmp_path):
+    r, toml = _configure_variant(tmp_path, "enhanced", args="--plan max20x")
+    assert r.returncode == 0, r.stderr
+    assert _toml_value(toml, "plan") == "auto"
+    assert _toml_value(toml, "fallback_plan") == "max20x"
+
+
+def test_configure_standard_with_a_preset_plan_skips_the_question(tmp_path):
+    r, toml = _configure_variant(tmp_path, "standard", args="--plan max5x")
+    assert r.returncode == 0, r.stderr
+    assert "Claude subscription plan" not in r.stdout + r.stderr
+    assert _toml_value(toml, "plan") == "max5x"
+
+
+def test_configure_rejects_an_unknown_plan(tmp_path):
+    r, _ = _configure_variant(tmp_path, "enhanced", args="--plan gold")
+    assert r.returncode == 1
+    assert "Unknown plan: gold" in r.stdout + r.stderr
+
+
+def test_configure_reports_ccusage_as_optional(tmp_path):
+    copy = _configure_copy(tmp_path / "repo" / "scripts", with_lib=True)
+    r = subprocess.run(
+        ["bash", "-c", f'source "{copy}"; check_ccusage; echo "rc=$? ok=$CCUSAGE_OK"'],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        env={"PATH": str(tmp_path / "empty") + ":/usr/bin:/bin", "HOME": str(tmp_path)},
+    )
+    out = r.stdout + r.stderr
+    if "ccusage available" not in out:
+        assert "optional" in out, out
+        assert "unavailable" not in out, out
+    assert "rc=0" in out, out
+
+
+def test_configure_plan_menu_shows_the_lib_cost_thresholds(tmp_path):
+    copy = _configure_copy(tmp_path / "repo" / "scripts", with_lib=True)
+    r = subprocess.run(
+        ["bash", "-c", f'source "{copy}"; select_plan; echo "plan=$PLAN"'],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+    )
+    out = r.stdout + r.stderr
+    assert "$10.00 / $30.00" in out, out   # max20x, from _tcs_plan_cost_warn/danger
+    assert "$2.00 / $10.00" in out, out    # api
