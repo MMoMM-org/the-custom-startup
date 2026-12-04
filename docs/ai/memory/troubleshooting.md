@@ -19,3 +19,7 @@ This container has only C.utf8/de_DE.utf8: a new bash warns on stderr (no-stderr
 ## A `@dataclass` module loaded via `spec_from_file_location` crashes on Python 3.11 — Status: resolved
 <!-- 2026-11-27 -->
 With `from __future__ import annotations`, `exec_module` raises because dataclasses looks up `sys.modules[cls.__module__]`. → Set `sys.modules[name] = module` before `spec.loader.exec_module(module)`.
+
+## A test helper that symlinks system tools fails only in CI — Status: resolved
+<!-- 2026-12-04 -->
+`Path.exists()` follows the link, so a dangling system link found in both `/usr/bin` and `/bin` is linked twice → `FileExistsError` on GitHub runners, green locally. → Check `is_symlink()` for links you create.

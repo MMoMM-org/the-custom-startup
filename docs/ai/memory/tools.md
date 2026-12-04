@@ -100,3 +100,5 @@
 <!-- 2026-11-30 -->
 - **The Docker container mounts `.githooks/` and `.git/hooks` read-only** — writes fail with `Read-only file system` even with `dangerouslyDisableSandbox` or `!`. → Run `git-setup` from a host terminal; after a hook PR merges, `git branch -f main origin/main` before switching.
 - **In the container a child `claude -p` persists transcripts only under this repo's project dir** — `--resume` says "No conversation found"; `/compact` fails with EROFS. → Run the child with the repo root as cwd; delete its transcript after.
+<!-- 2026-12-04 -->
+- **Claude Code reads `autoCompactWindow` from settings files only at session start** — a mid-session edit leaves `/autocompact` on the old value. → Use `/autocompact <value>` to change it live (persists per model in user settings).
