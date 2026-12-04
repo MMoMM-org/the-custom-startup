@@ -911,9 +911,12 @@ def _path_without_python(tmp_path):
         if not base.is_dir():
             continue
         for tool in base.iterdir():
-            if tool.name.startswith("python") or (bindir / tool.name).exists():
+            link = bindir / tool.name
+            # is_symlink, not exists: exists() follows the link, so a dangling
+            # system link (grub-ntldr-img on GitHub runners) was linked twice.
+            if tool.name.startswith("python") or link.is_symlink():
                 continue
-            (bindir / tool.name).symlink_to(tool)
+            link.symlink_to(tool)
     return str(bindir)
 
 
