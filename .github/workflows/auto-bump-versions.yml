@@ -28,6 +28,7 @@ jobs:
     # ref guard keeps a dispatch from another branch from pushing to main.
     if: "github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
+    environment: release
     steps:
       # The main-branch ruleset requires pull requests, which the bump commit
       # can never have, and the GitHub Actions app cannot be a ruleset bypass
