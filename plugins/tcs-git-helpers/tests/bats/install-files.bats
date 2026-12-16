@@ -24,6 +24,8 @@
 
 bats_require_minimum_version 1.5.0
 
+load 'lib/helpers'
+
 # ---------------------------------------------------------------------------
 # Setup
 # ---------------------------------------------------------------------------
@@ -240,4 +242,106 @@ _run_install() {
   [ "$status" -eq 0 ]
   grep -qxF "agent-memory-local/" "$REPO/.claude/.gitignore"
   [ "$(grep -cxF "settings.local.json" "$REPO/.claude/.gitignore")" -eq 1 ]
+}
+
+# ---------------------------------------------------------------------------
+# IF6: spec-028 T2.1 — post-checkout, lib-harness.sh, harness-paths.example
+# and the integrity manifest (ADR-6)
+# ---------------------------------------------------------------------------
+
+_MANIFEST_ENTRIES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
+
+# Absolute git common dir of the repo at $1.
+_common_dir() {
+  local d
+  d="$(git -C "$1" rev-parse --git-common-dir)"
+  case "$d" in
+    /*) printf '%s' "$d" ;;
+    *)  (cd "$1/$d" && pwd) ;;
+  esac
+}
+
+@test "IF6 installs five hooks executable incl post-checkout" {
+  _run_install
+  [ "$status" -eq 0 ]
+  local h
+  for h in pre-commit pre-push commit-msg post-merge post-checkout; do
+    [ -f "$REPO/.githooks/$h" ] || { echo "missing hook: $h"; return 1; }
+    [ -x "$REPO/.githooks/$h" ] || { echo "not executable: $h"; return 1; }
+  done
+}
+
+@test "IF6 lib-harness.sh is byte-equal to template" {
+  _run_install
+  [ "$status" -eq 0 ]
+  run cmp "$TEMPLATES/lib-harness.sh" "$REPO/.githooks/lib-harness.sh"
+  [ "$status" -eq 0 ]
+}
+
+@test "IF6 harness-paths.example installed" {
+  _run_install
+  [ "$status" -eq 0 ]
+  [ -f "$REPO/.githooks/harness-paths.example" ]
+  # Inert by default: only the example ships, the live file is never written.
+  [ ! -e "$REPO/.githooks/harness-paths" ]
+  _lacks "$(cat "$REPO/.githooks/harness-paths.example")" "__TCS_GIT_HELPERS_VERSION__"
+}
+
+@test "IF6 manifest written under git common dir with 9 entries" {
+  _run_install
+  [ "$status" -eq 0 ]
+  local manifest
+  manifest="$(_common_dir "$REPO")/tcs-git-helpers/hooks.manifest"
+  [ -f "$manifest" ]
+  [ "$(wc -l < "$manifest" | tr -d ' ')" -eq 9 ]
+  # Every line is "<40-hex blob id> <name>", nothing else (no comments).
+  [ "$(grep -cvE '^[0-9a-f]{40} [A-Za-z0-9._-]+$' "$manifest")" -eq 0 ]
+  local names expected
+  names="$(cut -d' ' -f2 "$manifest" | sort | tr '\n' ' ')"
+  expected="$(printf '%s\n' $_MANIFEST_ENTRIES | sort | tr '\n' ' ')"
+  [ "$names" = "$expected" ]
+}
+
+@test "IF6 manifest ids equal git hash-object --no-filters of installed bytes" {
+  _run_install
+  [ "$status" -eq 0 ]
+  local manifest id name want
+  manifest="$(_common_dir "$REPO")/tcs-git-helpers/hooks.manifest"
+  [ -f "$manifest" ]
+  while IFS=' ' read -r id name; do
+    want="$(git -C "$REPO" hash-object --no-filters ".githooks/$name")"
+    [ "$id" = "$want" ] || { echo "mismatch for $name: $id != $want"; return 1; }
+  done < "$manifest"
+}
+
+@test "IF6 manifest written under common dir when run from a linked worktree" {
+  local wt="$TEST_DIR/wt"
+  git -C "$REPO" worktree add -q -b feat/wt "$wt"
+  run env CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" bash -c "cd '$wt' && '$INSTALL_SCRIPT'"
+  [ "$status" -eq 0 ]
+  local manifest
+  manifest="$(_common_dir "$REPO")/tcs-git-helpers/hooks.manifest"
+  [ -f "$manifest" ]
+  [ "$(_common_dir "$wt")" = "$(_common_dir "$REPO")" ]
+  # Nothing under the worktree's private git dir.
+  [ ! -e "$(git -C "$wt" rev-parse --absolute-git-dir)/tcs-git-helpers" ]
+  # Ids describe the bytes installed into the worktree.
+  local id name
+  while IFS=' ' read -r id name; do
+    [ "$id" = "$(git -C "$wt" hash-object --no-filters ".githooks/$name")" ] \
+      || { echo "mismatch for $name"; return 1; }
+  done < "$manifest"
+}
+
+@test "IF6 re-run is idempotent (manifest unchanged, no .tmp left)" {
+  _run_install
+  [ "$status" -eq 0 ]
+  local dir first
+  dir="$(_common_dir "$REPO")/tcs-git-helpers"
+  first="$(cat "$dir/hooks.manifest")"
+  _run_install
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dir/hooks.manifest")" = "$first" ]
+  [ "$(find "$dir" -name '*.tmp' | wc -l | tr -d ' ')" -eq 0 ]
+  [ "$(find "$REPO/.githooks" -name '*.tmp' | wc -l | tr -d ' ')" -eq 0 ]
 }

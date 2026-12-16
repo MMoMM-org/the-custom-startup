@@ -191,7 +191,7 @@ if [ -n "$_githooks_has_real_content" ]; then
   # and bare `<semver>` (legacy banners written by v2.0.0..v2.2.1 installs).
   # Comparison below normalizes the leading v? before equality.
   marker_line=""
-  for h in .githooks/pre-commit .githooks/commit-msg .githooks/pre-push .githooks/post-merge; do
+  for h in .githooks/pre-commit .githooks/commit-msg .githooks/pre-push .githooks/post-merge .githooks/post-checkout; do
     if [ -f "$h" ]; then
       marker_line="$(head -3 "$h" 2>/dev/null | grep -E '^#[[:space:]]*tcs-git-helpers:[[:space:]]*v?[0-9]' | head -1 || true)"
       [ -n "$marker_line" ] && break

@@ -3,12 +3,19 @@
 # skills/git-setup/lib/install_files.sh — Copy templates into target repo.
 #
 # Performs the actual filesystem writes for /tcs-git-helpers:git-setup:
-#   1. Copies templates/githooks/{pre-commit,pre-push,commit-msg,post-merge}
-#      to <repo>/.githooks/ (preserving the version banner).
-#   2. Copies .config.example, exclude-paths.example and ask-guard.conf.example.
-#   3. chmod +x on hook scripts.
-#   4. Sets `core.hooksPath = .githooks` in repo's .git/config.
-#   5. Does NOT auto-commit (M10 AC5).
+#   1. Copies templates/githooks/{pre-commit,pre-push,commit-msg,post-merge,
+#      post-checkout} to <repo>/.githooks/ (preserving the version banner).
+#   2. Copies lib-bundle.sh, lib-config-parser.sh and lib-harness.sh verbatim.
+#   3. Copies .config.example, exclude-paths.example, ask-guard.conf.example
+#      and harness-paths.example.
+#   4. chmod +x on hook scripts.
+#   5. Writes the integrity manifest
+#      $(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest
+#      (spec-028 ADR-6): one "<blob-id> <file>" line per installed hook, lib
+#      and version file, blob-id = `git hash-object --no-filters` of the
+#      installed bytes, <file> relative to .githooks/.
+#   6. Sets `core.hooksPath = .githooks` in repo's .git/config.
+#   7. Does NOT auto-commit (M10 AC5).
 #
 # All file writes happen INSIDE a subshell that exports
 # TCS_GIT_HELPERS_SETUP_ACTIVE=1 (ADR-11). The subshell exit ensures the
@@ -35,8 +42,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
 
 TEMPLATES="$PLUGIN_ROOT/templates/githooks"
-HOOK_FILES="pre-commit pre-push commit-msg post-merge"
-EXAMPLE_FILES=".config.example exclude-paths.example ask-guard.conf.example"
+HOOK_FILES="pre-commit pre-push commit-msg post-merge post-checkout"
+# Libraries are copied byte-equal: substitution must NOT apply to them.
+LIB_FILES="lib-bundle.sh lib-config-parser.sh lib-harness.sh"
+EXAMPLE_FILES=".config.example exclude-paths.example ask-guard.conf.example harness-paths.example"
+# Files the integrity manifest records, in manifest order (spec-028 SDD
+# §Data Storage Changes). The post-merge/post-checkout gate reads it.
+MANIFEST_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
 
 # Read the plugin's semantic version from .claude-plugin/plugin.json so the
 # version banner stamped into installed hooks always matches plugin.json. This
@@ -127,17 +139,14 @@ ROOT="$(_repo_root)"
     fi
   done
 
-  # Copy lib-bundle.sh verbatim (byte-equal; substitution must NOT apply).
-  if [ -f "$TEMPLATES/lib-bundle.sh" ]; then
-    cp "$TEMPLATES/lib-bundle.sh" "$ROOT/.githooks/lib-bundle.sh"
-  fi
-
-  # Copy lib-config-parser.sh verbatim (byte-equal; substitution must NOT apply).
-  # Installed as lib-config-parser.sh so hooks can source it without any
-  # env-var dependency (CON-2 + ADR-1 sibling layout).
-  if [ -f "$TEMPLATES/lib-config-parser.sh" ]; then
-    cp "$TEMPLATES/lib-config-parser.sh" "$ROOT/.githooks/lib-config-parser.sh"
-  fi
+  # Copy the libraries verbatim (byte-equal; substitution must NOT apply).
+  # Installed as siblings so hooks source them without any env-var
+  # dependency (CON-2 + ADR-1 sibling layout).
+  for lib in $LIB_FILES; do
+    if [ -f "$TEMPLATES/$lib" ]; then
+      cp "$TEMPLATES/$lib" "$ROOT/.githooks/$lib"
+    fi
+  done
 
   # Write tcs-git-helpers-version atomically (.tmp -> mv).
   printf '%s\n' "$HOOK_BUNDLE_VERSION" > "$ROOT/.githooks/tcs-git-helpers-version.tmp"
@@ -151,6 +160,27 @@ ROOT="$(_repo_root)"
       sed "s/__TCS_GIT_HELPERS_VERSION__/${PLUGIN_VERSION}/g" "$src" > "$dst"
     fi
   done
+
+  # Write the integrity manifest (spec-028 ADR-6) from the INSTALLED bytes,
+  # after every copy and substitution above. It lives under the git common
+  # dir — shared by all worktrees, out of reach of a pull — and is replaced
+  # atomically (.tmp -> mv). --no-filters keeps a tracked .gitattributes
+  # from changing the ids.
+  common_dir="$(cd "$ROOT" && git rev-parse --git-common-dir)"
+  case "$common_dir" in
+    /*) ;;
+    *) common_dir="$ROOT/$common_dir" ;;
+  esac
+  manifest_dir="$common_dir/tcs-git-helpers"
+  mkdir -p "$manifest_dir"
+  : > "$manifest_dir/hooks.manifest.tmp"
+  for f in $MANIFEST_FILES; do
+    if [ -f "$ROOT/.githooks/$f" ]; then
+      blob="$(cd "$ROOT" && git hash-object --no-filters ".githooks/$f")"
+      printf '%s %s\n' "$blob" "$f" >> "$manifest_dir/hooks.manifest.tmp"
+    fi
+  done
+  mv "$manifest_dir/hooks.manifest.tmp" "$manifest_dir/hooks.manifest"
 
   # Set core.hooksPath atomically via git config.
   ( cd "$ROOT" && git config core.hooksPath ".githooks" )

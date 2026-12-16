@@ -144,6 +144,38 @@ _invoke_hook() {
 }
 
 # ----------------------------------------------------------------------
+# Integrity manifest (spec-028 ADR-6) — the hooks' tamper reference must
+# not be rewritable by an agent Edit/Write.
+# ----------------------------------------------------------------------
+
+@test "Edit to .git/tcs-git-helpers/hooks.manifest denied" {
+  run _invoke_hook Edit "$REPO/.git/tcs-git-helpers/hooks.manifest"
+  [ "$status" -eq 0 ]
+  # jq 1.6 -e exits 0 on empty input: require a decision first.
+  [ -n "$output" ]
+  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+}
+
+@test "Write to .git/tcs-git-helpers/hooks.manifest denied" {
+  run _invoke_hook Write "$REPO/.git/tcs-git-helpers/hooks.manifest"
+  [ "$status" -eq 0 ]
+  # jq 1.6 -e exits 0 on empty input: require a decision first.
+  [ -n "$output" ]
+  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+}
+
+@test "worktree common-dir manifest path denied" {
+  local wt="$CLAUDE_PLUGIN_DATA/wt" common
+  git -C "$REPO" worktree add -q -b feat/wt "$wt"
+  common="$(cd "$wt" && cd "$(git rev-parse --git-common-dir)" && pwd)"
+  run _invoke_hook Write "$common/tcs-git-helpers/hooks.manifest"
+  [ "$status" -eq 0 ]
+  # jq 1.6 -e exits 0 on empty input: require a decision first.
+  [ -n "$output" ]
+  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+}
+
+# ----------------------------------------------------------------------
 # Non-sensitive paths — always allowed (sentinel-agnostic)
 # ----------------------------------------------------------------------
 

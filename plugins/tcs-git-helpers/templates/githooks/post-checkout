@@ -1,0 +1,26 @@
+#!/bin/bash
+# tcs-git-helpers: v__TCS_GIT_HELPERS_VERSION__
+# tcs-git-helpers-bundle: __HOOK_BUNDLE_VERSION__
+# post-checkout — tcs-git-helpers harness-change warning after a checkout
+#
+# PLACEHOLDER (spec-028 T2.1): installed so git-setup, the integrity manifest
+# and the runtime contract cover all five hooks. The integrity gate and the
+# harness check (harness_range_from_checkout + harness_check) arrive in T2.3.
+#
+# Runtime contract (shared with every bundle hook):
+#   - STDOUT is always empty; messages go to STDERR only.
+#   - Exits 0 always — post-checkout MUST NOT disturb a checkout.
+#   - Needs neither CLAUDE_PLUGIN_ROOT nor CLAUDE_PLUGIN_DATA.
+#
+# Arguments (git): $1 previous HEAD, $2 new HEAD, $3 1 = branch checkout,
+# 0 = file checkout.
+#
+# Install: git config core.hooksPath .githooks
+#
+# Spec refs:
+#   - spec-028 SDD §Directory Map — post-checkout
+#   - spec-028 plan phase-2 T2.1 (placeholder), T2.3 (behaviour)
+
+set -uo pipefail
+
+exit 0
