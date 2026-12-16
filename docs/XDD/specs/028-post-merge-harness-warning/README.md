@@ -43,6 +43,8 @@
 | 2026-12-16 | Plan written: 3 phases, 14 tasks; F9 deferred to #345 | Incremental tier |
 | 2026-12-16 | Spec validation (3 validators): 4 FAIL, 19 WARN resolved in PRD/SDD/plan; ambiguity 0.8 % | Paths and shellcheck-in-CI claim corrected; reference matching normalised with defined Set C incl. `.claude/hooks/**`; unknown `.githooks/` executables flagged; paths single-quoted; deleted marker; detached HEAD reported; no-op pull silent; shallow/partial/submodule handling; gaps list extended; `_guard_jq` change dropped (YAGNI) |
 | 2026-12-16 | PRD AC-4.3 and AC-4.6 amended: critical list capped at 50 with total (`.githooks/` and settings always in full); `all changes` range command when a list is cut or a name escaped; detached HEAD reported | User chose the recommended options after validation |
+| 2026-12-16 | Implementation deviations (Phase 1, T1.1–T1.4) | Records carry a 6th `flags` field; symlinks/gitlinks replacing a whole harness directory are critical (review finding); sanitiser fast path uses an explicit printable list (locale-independent); collector emits `U` (unmerged) records and warns on unknown statuses (fail closed); unreadable symlink target → sentinel `/` (critical); config read with `git cat-file blob` instead of `git show` (no textconv); config blobs capped at 64 KiB and lines at 320 chars (hostile-file hang found in review); mirror `scripts/lib/config_parser.sh` kept identical to the template |
+| 2026-12-16 | Follow-up issue #346 | Pre-existing O(n²) trim in the shared config parser (affects pre-commit/commit-msg); the harness loader guards itself by pre-filtering long lines |
 
 ## Context
 
