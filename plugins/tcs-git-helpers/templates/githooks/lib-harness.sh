@@ -21,12 +21,28 @@
 # The path is taken between the second and the last TAB, so a path may
 # contain a TAB; a symlink target containing a TAB is split wrongly (accepted
 # limitation, the tier is still critical whenever the link's path matches).
+#
+# Internal helpers return results through global out-parameters instead of
+# command substitution, so classifying a record spawns no process unless the
+# path or target contains an upper-case letter:
+#   _harness_tier     set by _harness_table_tier / _harness_path_tier
+#   _harness_lc       set by _harness_lower_into
+#   _harness_resolved set by _harness_resolve_target
 
 # Printable ASCII 0x20-0x7e, indexed by byte value - 32.
 _HARNESS_PRINTABLE=' !"#$%&'"'"'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~'
 
 _harness_lower() {
   printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'
+}
+
+# Lower-case $1 into _harness_lc; only spawns tr when an ASCII upper-case
+# letter is present (letters listed explicitly: ranges depend on locale).
+_harness_lower_into() {
+  case "$1" in
+    *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) _harness_lc=$(_harness_lower "$1") ;;
+    *) _harness_lc=$1 ;;
+  esac
 }
 
 # Built-in table (SDD ADR-4). $1 = lower-cased path with a leading "/".
@@ -49,23 +65,33 @@ _harness_table_tier() {
   esac
 }
 
-# Tier of a lower-cased repo-relative path; for links ($2 = dir) the path is
-# also tried as a directory, so a link that replaces a harness directory
-# (e.g. a symlink or gitlink AT .claude/hooks) counts as inside it.
+# Return 0 when the lower-cased path $1 names a harness directory itself or
+# a directory that contains a harness location (any depth; .githooks only at
+# the root). A symlink or gitlink there replaces the whole directory.
+_harness_is_harness_dir() {
+  case "/$1" in
+    */.claude|*/.claude/hooks|*/.claude/commands|*/.claude/agents|\
+    */.claude/skills|*/.claude/rules|*/.vscode|*/.github|\
+    */.github/instructions|*/.cursor|*/.cursor/rules|*/.gemini|/.githooks)
+      return 0 ;;
+  esac
+  return 1
+}
+
+# Tier of a lower-cased repo-relative path into _harness_tier. With $2 =
+# link, a path that is (or contains) a harness directory is critical.
 _harness_path_tier() {
   _harness_table_tier "/$1"
-  if [ -z "$_harness_tier" ] && [ "${2:-}" = "dir" ]; then
-    _harness_table_tier "/$1/"
+  if [ "${2:-}" = "link" ] && _harness_is_harness_dir "$1"; then
+    _harness_tier=critical
   fi
 }
 
-# Return 0 when the lower-cased path $1 matches any glob in the newline
-# list $2. Globs are lower-cased and anchored at the repository root
-# (no leading "/"; in a case pattern "*" also crosses "/").
+# Return 0 when the lower-cased path $1 matches any glob in the lower-cased
+# newline list $2. Globs are anchored at the repository root (no leading
+# "/"; in a case pattern "*" also crosses "/").
 _harness_glob_any() {
-  local lp="$1" list g
-  [ -n "$2" ] || return 1
-  list=$(_harness_lower "$2")
+  local lp="$1" list="$2" g
   while [ -n "$list" ]; do
     g=${list%%$'\n'*}
     case "$list" in
@@ -80,19 +106,22 @@ _harness_glob_any() {
 }
 
 # Resolve symlink target $2 relative to the directory of link path $1
-# (both lower-cased). Prints the normalised repo-relative path; returns 1
-# when the target is absolute or climbs above the repository root.
+# (both lower-cased) into _harness_resolved (normalised, repo-relative,
+# "" for the root); returns 1 when the target is absolute or climbs above
+# the repository root.
 _harness_resolve_target() {
-  local link="$1" target="$2" joined part out="" IFS='/'
+  local link="$1" target="$2" joined part out="" noglob="" IFS='/'
+  _harness_resolved=""
   case "$target" in /*) return 1 ;; esac
   case "$link" in
     */*) joined="${link%/*}/$target" ;;
     *) joined="$target" ;;
   esac
+  case "$-" in *f*) noglob=1 ;; esac
   set -f
   # shellcheck disable=SC2086  # split on "/" on purpose
   set -- $joined
-  set +f
+  [ -n "$noglob" ] || set +f
   for part in "$@"; do
     case "$part" in
       ''|.) ;;
@@ -105,7 +134,7 @@ _harness_resolve_target() {
       *) out="${out:+$out/}$part" ;;
     esac
   done
-  printf '%s' "$out"
+  _harness_resolved=$out
 }
 
 # stdin: NUL-terminated collect records. stdout: classified records (see
@@ -114,16 +143,18 @@ _harness_resolve_target() {
 # "+" and "-" rules): extensions promote to critical, exclusions drop
 # instruction records only.
 harness_classify() {
-  local rec rest status mode path target lp tier flags resolved kind
+  local rec rest status mode path target lp tier flags kind extend exclude
+  extend=$(_harness_lower "${HARNESS_EXTEND:-}")
+  exclude=$(_harness_lower "${HARNESS_EXCLUDE:-}")
   while IFS= read -r -d '' rec; do
     case "$rec" in *$'\t'*$'\t'*$'\t'*) ;; *) continue ;; esac
     status=${rec%%$'\t'*}; rest=${rec#*$'\t'}
     mode=${rest%%$'\t'*}; rest=${rest#*$'\t'}
     target=${rest##*$'\t'}; path=${rest%$'\t'*}
-    lp=$(_harness_lower "$path")
+    _harness_lower_into "$path"; lp=$_harness_lc
     flags=""
     kind=""
-    case "$mode" in 120000|160000) kind=dir ;; esac
+    case "$mode" in 120000|160000) kind=link ;; esac
 
     _harness_path_tier "$lp" "$kind"
     tier=$_harness_tier
@@ -131,18 +162,19 @@ harness_classify() {
     if [ "$mode" = "120000" ]; then
       flags=symlink
       [ -z "$tier" ] || tier=critical
-      if resolved=$(_harness_resolve_target "$lp" "$(_harness_lower "$target")"); then
-        _harness_path_tier "$resolved" dir
+      _harness_lower_into "$target"
+      if _harness_resolve_target "$lp" "$_harness_lc"; then
+        _harness_path_tier "$_harness_resolved" link
         [ -z "$_harness_tier" ] || tier=critical
       else
         tier=critical
       fi
     fi
 
-    if _harness_glob_any "$lp" "${HARNESS_EXTEND:-}"; then
+    if _harness_glob_any "$lp" "$extend"; then
       tier=critical
     fi
-    if [ "$tier" = "instructions" ] && _harness_glob_any "$lp" "${HARNESS_EXCLUDE:-}"; then
+    if [ "$tier" = "instructions" ] && _harness_glob_any "$lp" "$exclude"; then
       tier=""
     fi
     [ -n "$tier" ] || continue
@@ -163,7 +195,14 @@ harness_classify() {
 # 200 characters including a trailing "..." that marks a cut; an escape
 # sequence is never split.
 harness_sanitize() {
-  local b unit out="" cut="" IFS=$' \t\n'
+  local LC_ALL=C b unit out="" cut="" IFS=$' \t\n'
+  # Fast path: short, printable ASCII only - no od process.
+  if [ "${#1}" -le 200 ]; then
+    case "$1" in
+      *[!\ -~]*) ;;
+      *) printf '%s' "$1"; return 0 ;;
+    esac
+  fi
   for b in $(printf '%s' "$1" | LC_ALL=C od -An -v -tu1); do
     if [ "$b" -ge 32 ] && [ "$b" -le 126 ]; then
       unit=${_HARNESS_PRINTABLE:$((b - 32)):1}

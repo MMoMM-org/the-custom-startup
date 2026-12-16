@@ -176,9 +176,102 @@ M|100644|.mcp.json||critical|" ]
 @test "submodule gitlink is classified by path only" {
   [ "$(_tier .claude/hooks/sub 160000)" = "critical" ]
   [ "$(_flags .claude/hooks/sub 160000)" = "" ]
-  [ "$(_tier .claude/skills 160000)" = "instructions" ]
+  [ "$(_tier .claude/skills/x 160000)" = "instructions" ]
   out=$(_rec A 160000 vendor/lib | _cls)
   [ -z "$out" ]
+}
+
+@test "symlink replacing a whole harness directory is critical" {
+  for p in .claude .vscode .github .cursor .gemini sub/.claude a/b/.vscode \
+           .claude/commands .claude/skills .github/instructions .cursor/rules; do
+    [ "$(_tier "$p" 120000 payload)" = "critical" ] || { echo "symlink $p" >&2; return 1; }
+  done
+}
+
+@test "gitlink replacing a whole harness directory is critical" {
+  for p in .claude .vscode .githooks sub/.claude .claude/hooks; do
+    [ "$(_tier "$p" 160000)" = "critical" ] || { echo "gitlink $p" >&2; return 1; }
+  done
+  [ "$(_flags .claude 160000)" = "" ]
+}
+
+@test "directory names match case-insensitively for links" {
+  [ "$(_tier .Claude 120000 payload)" = "critical" ]
+  [ "$(_tier sub/.VSCode 160000)" = "critical" ]
+}
+
+@test "symlink whose target resolves to an in-repo harness directory is critical" {
+  [ "$(_tier x 120000 payload/.claude)" = "critical" ]
+  [ "$(_tier a/x 120000 ../.github)" = "critical" ]
+  [ "$(_tier a/x 120000 ../.githooks)" = "critical" ]
+}
+
+@test ".githooks directory rule is root-anchored" {
+  out=$( { _rec A 120000 sub/.githooks payload; _rec A 160000 sub/.githooks ''; \
+           _rec A 120000 x sub/.githooks; } | _cls)
+  [ -z "$out" ]
+}
+
+@test "links to non-harness look-alike directories are dropped" {
+  out=$( { _rec A 120000 claude payload; _rec A 120000 .claudex payload; \
+           _rec A 160000 my.github ''; _rec A 120000 x payload/.vscodes; } | _cls)
+  [ -z "$out" ]
+}
+
+# ---------------------------------------------------------------------------
+# Symlink target resolution edge cases
+# ---------------------------------------------------------------------------
+
+@test "target . resolves to the link's own directory" {
+  out=$(_rec A 120000 docs/x . | _cls)
+  [ -z "$out" ]
+  [ "$(_tier .claude/x 120000 .)" = "critical" ]
+}
+
+@test "target .. stays in the repo when the link is nested and leaves it at the root" {
+  out=$(_rec A 120000 a/x .. | _cls)
+  [ -z "$out" ]
+  [ "$(_tier x 120000 ..)" = "critical" ]
+  [ "$(_tier .claude/hooks/x 120000 ..)" = "critical" ]
+}
+
+@test "target // is absolute and leaves the repo" {
+  [ "$(_tier docs/x 120000 //)" = "critical" ]
+  [ "$(_tier docs/x 120000 //etc/passwd)" = "critical" ]
+}
+
+@test "target with an in-repo .. segment is normalised" {
+  [ "$(_tier x 120000 a/../.claude/settings.json)" = "critical" ]
+  [ "$(_tier x 120000 a/b/../../.mcp.json)" = "critical" ]
+  out=$(_rec A 120000 x a/../docs/readme.md | _cls)
+  [ -z "$out" ]
+}
+
+@test "target is matched case-insensitively" {
+  [ "$(_tier lib/x 120000 ../.CLAUDE/Settings.json)" = "critical" ]
+  [ "$(_tier lib/y 120000 ../Docs/AGENTS.md)" = "critical" ]
+}
+
+# ---------------------------------------------------------------------------
+# Volume (correctness only; timing is never asserted)
+# ---------------------------------------------------------------------------
+
+@test "classify handles 3000 records" {
+  HARNESS_EXCLUDE="pkg/*/agents.md"
+  out=$(
+    i=0
+    while [ "$i" -lt 1000 ]; do
+      _rec M 100644 "src/f$i.c"
+      _rec A 100644 "pkg/$i/AGENTS.md"
+      _rec M 100755 "Tools/$i/.claude/hooks/h.sh"
+      i=$((i + 1))
+    done | _cls
+  )
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 1000 ]
+  _has "$out" "M|100755|Tools/0/.claude/hooks/h.sh||critical|"
+  _has "$out" "M|100755|Tools/999/.claude/hooks/h.sh||critical|"
+  _lacks "$out" "src/f"
+  _lacks "$out" "AGENTS.md"
 }
 
 # ---------------------------------------------------------------------------
@@ -312,6 +405,19 @@ D|000000|AGENTS.md||instructions|deleted" ]
   out=$(harness_sanitize "$in")
   [ "$out" = "$(printf '%0193d' 0)\\033..." ]
   [ "${#out}" -eq 200 ]
+}
+
+@test "sanitize escapes non-ASCII and control bytes under a UTF-8 locale" {
+  in=$(printf 'x\303\244\033y')
+  out=$(LC_ALL=C.UTF-8 harness_sanitize "$in")
+  [ "$out" = 'x\303\244\033y' ]
+}
+
+@test "sanitize caps multibyte input by output characters under a UTF-8 locale" {
+  in=$(i=0; while [ "$i" -lt 100 ]; do printf '\303\244'; i=$((i + 1)); done)
+  out=$(LC_ALL=C.UTF-8 harness_sanitize "$in")
+  [ "${#out}" -eq 199 ]
+  [ "${out%...}" != "$out" ]
 }
 
 @test "sanitize handles empty input" {
