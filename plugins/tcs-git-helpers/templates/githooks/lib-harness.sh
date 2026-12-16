@@ -12,7 +12,7 @@
 #     <status>\t<new_mode>\t<path>\t<target>
 #   classify output:
 #     <status>\t<new_mode>\t<path>\t<target>\t<tier>\t<flags>
-#   status : A | M | D | T
+#   status : A | M | D | T | U (unmerged index entry, mode 000000)
 #   new_mode: 100644 | 100755 | 120000 (symlink) | 160000 (gitlink) | 000000
 #   target : raw symlink target, empty for anything else
 #   tier   : critical | instructions
@@ -193,22 +193,31 @@ harness_classify() {
 
 # stdin: raw "-z" output of diff-tree / diff-index, i.e. per change
 # ":<old_mode> <new_mode> <old_id> <new_id> <status>\0<path>\0".
-# stdout: collect records (see layout above) for statuses A, M, D and T.
+# stdout: collect records (see layout above) for statuses A, M, D, T and U
+# (U is kept so a conflicted harness path is still reported); any other
+# status is skipped with one stderr note per record.
 # A symlink's target is read with cat-file; gitlinks have no blob and are
 # never read. An unreadable target becomes "/" (absolute, so classify
 # treats the link as critical) with one note on stderr.
 _harness_parse_raw() {
-  local hdr path new_mode new_id status target
+  local hdr path new_mode new_id change target
   while IFS= read -r -d '' hdr && IFS= read -r -d '' path; do
     hdr=${hdr#:}; hdr=${hdr#* }        # drop old_mode
     new_mode=${hdr%% *}; hdr=${hdr#* }
     hdr=${hdr#* }                      # drop old_id
     new_id=${hdr%% *}
-    status=${hdr#* }
-    status=${status:0:1}
-    case "$status" in A|M|D|T) ;; *) continue ;; esac
+    change=${hdr#* }
+    change=${change:0:1}
+    case "$change" in
+      A|M|D|T|U) ;;
+      *)
+        printf 'tcs-git-helpers: harness check \342\200\224 unknown diff status %s for %s\n' \
+          "$(harness_sanitize "$change")" "$(harness_sanitize "$path")" >&2
+        continue ;;
+    esac
     target=""
-    if [ "$new_mode" = "120000" ] && [ "$status" != "D" ]; then
+    if [ "$new_mode" = "120000" ] && [ "$change" != "D" ]; then
+      # One cat-file per symlink (not --batch): symlinks are rare in a pull.
       if target=$(GIT_NO_LAZY_FETCH=1 git cat-file -p "$new_id" 2>/dev/null && printf x); then
         target=${target%x}
       else
@@ -217,7 +226,7 @@ _harness_parse_raw() {
           "$(harness_sanitize "$path")" >&2
       fi
     fi
-    printf '%s\t%s\t%s\t%s\0' "$status" "$new_mode" "$path" "$target"
+    printf '%s\t%s\t%s\t%s\0' "$change" "$new_mode" "$path" "$target"
   done
 }
 

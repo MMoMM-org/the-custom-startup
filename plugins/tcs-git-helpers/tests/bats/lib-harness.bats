@@ -746,3 +746,62 @@ _head() {
   out=$(harness_classify < "$BATS_TEST_TMPDIR/actual" | tr '\0\t' '\n|')
   [ "$out" = "A|100644|.claude/settings.json||critical|" ]
 }
+
+# --- _harness_parse_raw edge cases (fed directly) ---------------------------
+
+_raw_hdr() {
+  printf ':100644 %s 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 %s\0' "$1" "$2"
+}
+
+@test "parse keeps a path that starts with a colon intact" {
+  { _raw_hdr 100644 M; printf ':odd\0'; } | _harness_parse_raw > "$BATS_TEST_TMPDIR/actual"
+  _expect M 100644 ':odd'
+  _same
+}
+
+@test "parse emits nothing for a header without a path" {
+  _raw_hdr 100644 M | _harness_parse_raw > "$BATS_TEST_TMPDIR/actual"
+  _same
+}
+
+@test "parse emits nothing for an unterminated final path" {
+  { _raw_hdr 100644 M; printf 'partial'; } | _harness_parse_raw > "$BATS_TEST_TMPDIR/actual"
+  _same
+}
+
+@test "parse keeps an unmerged U record so a conflicted harness path is reported" {
+  { _raw_hdr 000000 U; printf '.claude/settings.json\0'; } \
+    | _harness_parse_raw > "$BATS_TEST_TMPDIR/actual"
+  _expect U 000000 .claude/settings.json
+  _same
+  [ "$(harness_classify < "$BATS_TEST_TMPDIR/actual" | tr '\0\t' '\n|' | cut -d'|' -f5)" = "critical" ]
+}
+
+@test "parse skips an unknown status with one sanitised stderr line" {
+  name=$(printf 'w\033[2Jx')
+  run --separate-stderr bash -c '. "$1"; _harness_parse_raw' _ "$LIB" < <(
+    _raw_hdr 100644 X; printf '%s\0' "$name"; _raw_hdr 100644 M; printf 'ok\0')
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'M\t100644\tok\t')" ]
+  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = "1" ]
+  _has "$stderr" 'tcs-git-helpers: harness check — unknown diff status X for w\033[2Jx'
+  _lacks "$stderr" "$name"
+}
+
+@test "collect INDEX reports an unmerged harness file as U" {
+  _repo_init
+  mkdir -p "$REPO/.claude"
+  printf 'base\n' > "$REPO/.claude/settings.json"
+  _commit "seed"
+  git -C "$REPO" checkout -q -b other
+  printf 'other\n' > "$REPO/.claude/settings.json"
+  _commit "other"
+  git -C "$REPO" checkout -q main
+  printf 'main\n' > "$REPO/.claude/settings.json"
+  _commit "main"
+  git -C "$REPO" merge -q --squash other > /dev/null 2>&1 || true
+  _collect INDEX HEAD
+  out=$(tr '\0\t' '\n|' < "$BATS_TEST_TMPDIR/actual")
+  _has "$out" "U|"
+  _has "$out" "|.claude/settings.json|"
+}
