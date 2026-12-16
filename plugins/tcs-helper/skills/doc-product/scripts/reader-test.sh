@@ -231,9 +231,14 @@ CLAUDE_OUT="${TMPDIR:-/tmp}/doc-product-reader-$$-${RANDOM}.json"
 # shellcheck disable=SC2064
 trap 'rm -f "$CLAUDE_OUT"' EXIT
 
+# A headless `claude -p` never shows the workspace-trust prompt: without these
+# flags it would load the repository's settings and run its hooks and MCP
+# servers — a hook planted by a pull (AI-Hulud, #342) would run unseen.
 RESULT=""
 if _run_with_timeout "$READER_TEST_TIMEOUT" \
-    claude -p --output-format json --max-turns 1 --strict-mcp-config "$PROMPT" \
+    claude -p --output-format json --max-turns 1 \
+      --setting-sources "" --settings '{"disableAllHooks": true}' \
+      --strict-mcp-config "$PROMPT" \
     >"$CLAUDE_OUT" 2>/dev/null </dev/null; then
   RESULT="$(cat "$CLAUDE_OUT")"
 else

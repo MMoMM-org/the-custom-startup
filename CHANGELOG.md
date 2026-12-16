@@ -74,6 +74,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Headless `claude -p` calls in tcs-helper no longer run the repository's hooks (#342).** The
+  memory hook's semantic checks (`scripts/lib/semantic_detector.py`) and the doc-product reader
+  test (`reader-test.sh`) started `claude -p` in the user's repository, which loads its
+  `.claude/settings.json` without a trust prompt. A `SessionStart` hook planted by a pull, as in
+  the AI-Hulud campaign, would have run unseen. Both now pass `--setting-sources ""`,
+  `--settings '{"disableAllHooks": true}'` and `--strict-mcp-config`.
+
 - **tcs-git-helpers handles a read-only `.githooks/` mount (#324).** In a container that mounts
   `.githooks/` read-only, `git-setup` reported a lock held by another run that did not exist, and
   the branch-switch guard trusted `dangerouslyDisableSandbox`, which cannot lift a mount. The lock

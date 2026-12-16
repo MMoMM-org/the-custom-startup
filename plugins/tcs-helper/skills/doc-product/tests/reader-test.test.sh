@@ -109,7 +109,7 @@ assert_exit_nonzero() {
 
 assert_contains() {
   local label="$1" needle="$2" haystack="$3"
-  if printf '%s\n' "$haystack" | grep -qF "$needle"; then
+  if printf '%s\n' "$haystack" | grep -qF -- "$needle"; then
     pass "$label"
   else
     fail "$label" "expected to contain: $needle"
@@ -137,7 +137,11 @@ _write_stub_claude() {
   cat > "${bin_dir}/claude" <<'STUB'
 #!/usr/bin/env bash
 # Stub claude binary — driven by STUB_MODE env var
-# Ignores all args; prints canned output based on STUB_MODE.
+# Prints canned output based on STUB_MODE; when STUB_ARGV_FILE is set it
+# first records its arguments there, one per line.
+if [ -n "${STUB_ARGV_FILE:-}" ]; then
+  printf '%s\n' "$@" > "$STUB_ARGV_FILE"
+fi
 case "${STUB_MODE:-happy}" in
   happy)
     # Real claude -p --output-format json wrapper: inner JSON is a STRING under .result
@@ -498,6 +502,46 @@ scenario_9() {
 }
 
 # ---------------------------------------------------------------------------
+# Scenario 10: Isolation (#342) — the headless child run must not load the
+# repository's settings, hooks or MCP servers (no trust prompt in claude -p).
+# ---------------------------------------------------------------------------
+scenario_10() {
+  printf '\n--- Scenario 10: Isolation — no project settings, hooks or MCP in child run ---\n'
+
+  local tmpdir stub_dir repo_dir argv_file
+  tmpdir="$(_make_tmpdir)"
+  stub_dir="${tmpdir}/bin"
+  repo_dir="${tmpdir}/repo"
+  argv_file="${tmpdir}/argv"
+  mkdir -p "$stub_dir"
+  _setup_fixture_repo "$repo_dir"
+  _write_stub_claude "$stub_dir"
+
+  local exit_code
+  exit_code=0
+  (
+    export PATH="${stub_dir}:${PATH}"
+    export STUB_MODE=happy
+    export STUB_ARGV_FILE="$argv_file"
+    export REPO_ROOT_OVERRIDE="$repo_dir"
+    export PERSONAS_FILE="$PERSONAS_FIXTURE"
+    bash "$READER_TEST" test-reader what-is-it >/dev/null
+  ) || exit_code=$?
+
+  assert_exit_zero "S10: exit code is 0" "$exit_code"
+  local argv setting_sources settings
+  argv="$(cat "$argv_file" 2>/dev/null || true)"
+  setting_sources="$(printf '%s\n' "$argv" | awk 'prev == "--setting-sources" { print "[" $0 "]"; exit } { prev = $0 }')"
+  settings="$(printf '%s\n' "$argv" | awk 'prev == "--settings" { print; exit } { prev = $0 }')"
+  assert_eq "S10: --setting-sources is empty" "[]" "$setting_sources"
+  assert_eq "S10: hooks disabled via --settings" "true" \
+    "$(printf '%s\n' "$settings" | jq -r '.disableAllHooks' 2>/dev/null || true)"
+  assert_contains "S10: --strict-mcp-config passed" "--strict-mcp-config" "$argv"
+
+  rm -rf "$tmpdir"
+}
+
+# ---------------------------------------------------------------------------
 # Run all scenarios
 # ---------------------------------------------------------------------------
 scenario_1
@@ -509,6 +553,7 @@ scenario_6
 scenario_7
 scenario_8
 scenario_9
+scenario_10
 
 # ---------------------------------------------------------------------------
 # Summary

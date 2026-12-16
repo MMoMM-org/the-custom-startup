@@ -11,6 +11,15 @@ import re
 import subprocess
 from typing import List, Optional, Tuple
 
+# A headless `claude -p` never shows the workspace-trust prompt, so without
+# these flags it would run the hooks and MCP servers of whatever repository it
+# is started in — a hook planted by a pull (AI-Hulud, #342) runs unseen.
+_ISOLATION_FLAGS = [
+    '--setting-sources', '',
+    '--settings', '{"disableAllHooks": true}',
+    '--strict-mcp-config',
+]
+
 _REQUIRED_FIELDS = {'is_learning', 'type', 'confidence', 'reasoning', 'extracted_learning'}
 
 _NEGATION_INDICATORS = {'don\'t', 'never', 'avoid', 'not', 'stop', 'dont'}
@@ -114,7 +123,7 @@ def _claude_contradiction(new_text, entry_text):
     ).format(_neutralise_tags(new_text, tags), _neutralise_tags(entry_text, tags))
     try:
         result = subprocess.run(
-            ['claude', '-p', prompt],
+            ['claude', '-p'] + _ISOLATION_FLAGS + [prompt],
             capture_output=True,
             text=True,
             timeout=5,
@@ -155,7 +164,8 @@ def semantic_analyze(text, model='sonnet'):
 
     try:
         result = subprocess.run(
-            ['claude', '-p', '--output-format', 'json', '--model', model, prompt],
+            ['claude', '-p'] + _ISOLATION_FLAGS
+            + ['--output-format', 'json', '--model', model, prompt],
             capture_output=True,
             text=True,
             timeout=5,
