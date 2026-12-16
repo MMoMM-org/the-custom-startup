@@ -283,7 +283,15 @@ harness_sanitize() {
 
 # Resolve $1 to a commit id in _harness_rev; empty when it does not resolve.
 _harness_rev_into() {
-  _harness_rev=$(git rev-parse -q --verify "$1^{commit}" 2>/dev/null) || _harness_rev=""
+  _harness_rev=$(GIT_NO_LAZY_FETCH=1 git rev-parse -q --verify "$1^{commit}" 2>/dev/null) \
+    || _harness_rev=""
+}
+
+# Exit 0 when $1 is a full hex object id (SHA-1: 40, SHA-256: 64 chars).
+_harness_is_oid() {
+  case "${#1}" in 40|64) ;; *) return 1 ;; esac
+  case "$1" in *[!0123456789abcdefABCDEF]*) return 1 ;; esac
+  return 0
 }
 
 # Exit 0 when commit $1 is an ancestor of commit $2.
@@ -317,17 +325,21 @@ harness_range_from_merge() {
 # harness_range_from_checkout <prev> <new> <branch_flag>   (post-checkout,
 # SDD ADR-2). stdout: one line "RANGE <merge-base> <new>" | "SKIP <reason>",
 # or nothing for a file checkout, an unchanged HEAD or an all-zero <prev>
-# (clone / worktree add, ADR-10). Unrelated histories give "RANGE <prev>
-# <new>"; a shallow clone missing the common ancestor gives a SKIP.
+# (clone / worktree add, ADR-10), and for an argument that is not a full hex
+# object id (never handed to git as an option or revision). Unrelated
+# histories give "RANGE <prev> <new>"; a shallow clone missing the common
+# ancestor gives a SKIP.
 # Always returns 0.
 harness_range_from_checkout() {
   local prev="${1:-}" new="${2:-}" base
   [ "${3:-}" = "1" ] || return 0
   [ "$prev" != "$new" ] || return 0
   case "$prev" in *[!0]*) ;; *) return 0 ;; esac
+  _harness_is_oid "$prev" && _harness_is_oid "$new" || return 0
   if ! base=$(GIT_NO_LAZY_FETCH=1 git merge-base "$prev" "$new" 2>/dev/null) \
      || [ -z "$base" ]; then
-    if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+    if [ "$(GIT_NO_LAZY_FETCH=1 git rev-parse --is-shallow-repository \
+            2>/dev/null)" = "true" ]; then
       printf 'SKIP shallow clone: common ancestor missing\n'; return 0
     fi
     base=$prev

@@ -1058,3 +1058,60 @@ _only() {
   run --separate-stderr _checkout "$B" "$C" 1
   _only "SKIP shallow clone: common ancestor missing"
 }
+
+@test "range merge with a stale ORIG_HEAD that is still an ancestor uses it" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  printf 'c\n' > "$REPO/c.txt"
+  _commit "c"
+  C=$(_head)
+  git -C "$REPO" update-ref ORIG_HEAD "$A"
+  run --separate-stderr _merge 0
+  _only "RANGE $A $C"
+}
+
+@test "range checkout with a non-hex or wrong-length object id is silent" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  B=$(_head)
+  run --separate-stderr _checkout "$A" "HEAD" 1
+  _only ""
+  run --separate-stderr _checkout "--output=x" "$B" 1
+  _only ""
+  run --separate-stderr _checkout "$A" "${B%?}" 1
+  _only ""
+  run --separate-stderr _checkout "$A" "${B%?}g" 1
+  _only ""
+}
+
+@test "range functions run every git call with GIT_NO_LAZY_FETCH=1" {
+  _range_init
+  git -C "$REPO" checkout -q -b side
+  printf 's\n' > "$REPO/s.txt"
+  _commit "side"
+  S=$(_head)
+  git -C "$REPO" checkout -q main
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  B=$(_head)
+  git -C "$REPO" update-ref ORIG_HEAD "$S"
+  git -C "$REPO" checkout -q --orphan other
+  git -C "$REPO" rm -q -rf .
+  printf 'o\n' > "$REPO/o.txt"
+  _commit "other root"
+  O=$(_head)
+  git -C "$REPO" checkout -q main
+  real_git=$(command -v git)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "${GIT_NO_LAZY_FETCH:-unset}" "$1" >> "%s"\nexec "%s" "$@"\n' \
+    "$BATS_TEST_TMPDIR/git.log" "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  (PATH="$BATS_TEST_TMPDIR/bin:$PATH"; cd "$REPO" \
+    && harness_range_from_merge 0 && harness_range_from_checkout "$B" "$O" 1) > /dev/null
+  log=$(cat "$BATS_TEST_TMPDIR/git.log")
+  _has "$log" "1 rev-parse"
+  _has "$log" "1 merge-base"
+  _lacks "$log" "unset"
+}
