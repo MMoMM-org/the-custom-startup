@@ -191,6 +191,56 @@ harness_classify() {
   done
 }
 
+# stdin: raw "-z" output of diff-tree / diff-index, i.e. per change
+# ":<old_mode> <new_mode> <old_id> <new_id> <status>\0<path>\0".
+# stdout: collect records (see layout above) for statuses A, M, D and T.
+# A symlink's target is read with cat-file; gitlinks have no blob and are
+# never read. An unreadable target becomes "/" (absolute, so classify
+# treats the link as critical) with one note on stderr.
+_harness_parse_raw() {
+  local hdr path new_mode new_id status target
+  while IFS= read -r -d '' hdr && IFS= read -r -d '' path; do
+    hdr=${hdr#:}; hdr=${hdr#* }        # drop old_mode
+    new_mode=${hdr%% *}; hdr=${hdr#* }
+    hdr=${hdr#* }                      # drop old_id
+    new_id=${hdr%% *}
+    status=${hdr#* }
+    status=${status:0:1}
+    case "$status" in A|M|D|T) ;; *) continue ;; esac
+    target=""
+    if [ "$new_mode" = "120000" ] && [ "$status" != "D" ]; then
+      if target=$(GIT_NO_LAZY_FETCH=1 git cat-file -p "$new_id" 2>/dev/null && printf x); then
+        target=${target%x}
+      else
+        target=/
+        printf 'tcs-git-helpers: harness check \342\200\224 symlink target unreadable: %s\n' \
+          "$(harness_sanitize "$path")" >&2
+      fi
+    fi
+    printf '%s\t%s\t%s\t%s\0' "$status" "$new_mode" "$path" "$target"
+  done
+}
+
+# harness_collect RANGE <a> <b> | INDEX <head>
+# stdout: NUL-terminated collect records of the changes a..b (RANGE) or of
+# the staged changes against <head> (INDEX). Renames appear as D plus A.
+# Returns git's status, or 2 on a usage error.
+harness_collect() {
+  local LC_ALL=C
+  case "${1:-}:${2:-}:${3:-}" in
+    RANGE:?*:?*)
+      GIT_NO_LAZY_FETCH=1 git diff-tree -r -z --no-renames --raw "$2" "$3" \
+        | _harness_parse_raw
+      return "${PIPESTATUS[0]}" ;;
+    INDEX:?*:*)
+      GIT_NO_LAZY_FETCH=1 git diff-index --cached -z --no-renames --raw "$2" \
+        | _harness_parse_raw
+      return "${PIPESTATUS[0]}" ;;
+  esac
+  printf 'usage: harness_collect RANGE <a> <b> | INDEX <head>\n' >&2
+  return 2
+}
+
 # Print $1 with every byte outside 0x20-0x7e as \ooo. The output is at most
 # 200 characters including a trailing "..." that marks a cut; an escape
 # sequence is never split.

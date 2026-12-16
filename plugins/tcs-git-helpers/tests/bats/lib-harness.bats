@@ -3,7 +3,7 @@
 # tests/bats/lib-harness.bats
 #
 # Test suite for templates/githooks/lib-harness.sh (spec 028, T1.1):
-# harness_classify and harness_sanitize.
+# harness_classify and harness_sanitize; T1.2: harness_collect.
 #
 # Spec references:
 #   - SDD §Example: Classification and sanitising
@@ -455,4 +455,294 @@ _collating_locale() {
 
 @test "sanitize handles empty input" {
   [ "$(harness_sanitize '')" = "" ]
+}
+
+# ---------------------------------------------------------------------------
+# harness_collect (T1.2) — SDD §Complex Logic step 2, §ADR-3;
+# PRD AC-1.1, AC-1.2, AC-1.3, AC-1.6
+# ---------------------------------------------------------------------------
+
+# Scratch repo per test under $BATS_TEST_TMPDIR; every git call uses -C and
+# no global or system config (a failed init must never reach the parent repo).
+_repo_init() {
+  REPO="$BATS_TEST_TMPDIR/repo"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  export GIT_AUTHOR_NAME=tcs-test GIT_AUTHOR_EMAIL=test@tcs.invalid
+  export GIT_COMMITTER_NAME=tcs-test GIT_COMMITTER_EMAIL=test@tcs.invalid
+  export GIT_AUTHOR_DATE="2026-01-01T00:00:00+0000"
+  export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+  mkdir -p "$REPO"
+  git -C "$REPO" init -q -b main
+  [ "$(git -C "$REPO" rev-parse --show-toplevel)" = "$(cd "$REPO" && pwd -P)" ] \
+    || { echo "git init fell back to a parent repository" >&2; return 1; }
+  git -C "$REPO" config commit.gpgsign false
+  printf 'base\n' > "$REPO/base.txt"
+  _commit "initial"
+}
+
+_commit() {
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q --allow-empty -m "$1"
+}
+
+# Append one expected record to $BATS_TEST_TMPDIR/expected.
+_expect() {
+  printf '%s\t%s\t%s\t%s\0' "$1" "$2" "$3" "${4:-}" >> "$BATS_TEST_TMPDIR/expected"
+}
+
+# Run harness_collect from inside $REPO into $BATS_TEST_TMPDIR/actual.
+_collect() {
+  (cd "$REPO" && harness_collect "$@") > "$BATS_TEST_TMPDIR/actual"
+}
+
+# Byte-exact comparison of actual against expected.
+_same() {
+  : >> "$BATS_TEST_TMPDIR/expected"
+  cmp -s "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual" || {
+    echo "expected:" >&2; od -c "$BATS_TEST_TMPDIR/expected" >&2
+    echo "actual:" >&2; od -c "$BATS_TEST_TMPDIR/actual" >&2
+    return 1
+  }
+}
+
+_head() {
+  git -C "$REPO" rev-parse HEAD
+}
+
+@test "collect RANGE lists added, modified and deleted files with their new mode" {
+  _repo_init
+  printf 'old\n' > "$REPO/mod.txt"
+  printf 'gone\n' > "$REPO/del.txt"
+  _commit "seed"
+  a=$(_head)
+  printf 'new\n' > "$REPO/mod.txt"
+  rm "$REPO/del.txt"
+  printf 'add\n' > "$REPO/add.txt"
+  _commit "change"
+  _expect A 100644 add.txt
+  _expect D 000000 del.txt
+  _expect M 100644 mod.txt
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect RANGE reports an executable file with mode 100755" {
+  _repo_init
+  a=$(_head)
+  printf '#!/bin/sh\n' > "$REPO/run.sh"
+  chmod +x "$REPO/run.sh"
+  _commit "exec"
+  _expect A 100755 run.sh
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect RANGE lists a rename as delete plus add even with diff.renames=true" {
+  _repo_init
+  git -C "$REPO" config diff.renames true
+  printf 'same content for rename detection\n' > "$REPO/old.md"
+  _commit "seed"
+  a=$(_head)
+  git -C "$REPO" mv old.md new.md
+  _commit "rename"
+  _expect A 100644 new.md
+  _expect D 000000 old.md
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect output is unchanged by core.quotePath=true" {
+  _repo_init
+  git -C "$REPO" config core.quotePath true
+  a=$(_head)
+  name=$(printf 'caf\303\251.md')
+  printf 'x\n' > "$REPO/$name"
+  _commit "utf8"
+  _expect A 100644 "$name"
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect RANGE added symlink carries its target from cat-file" {
+  _repo_init
+  a=$(_head)
+  ln -s ../outside "$REPO/link"
+  _commit "link"
+  _expect A 120000 link ../outside
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect RANGE file replaced by a symlink is a type change with target" {
+  _repo_init
+  printf 'x\n' > "$REPO/CLAUDE.md"
+  _commit "seed"
+  a=$(_head)
+  rm "$REPO/CLAUDE.md"
+  ln -s /etc/passwd "$REPO/CLAUDE.md"
+  _commit "swap"
+  _expect T 120000 CLAUDE.md /etc/passwd
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect RANGE symlink replaced by a file is a type change without target" {
+  _repo_init
+  ln -s base.txt "$REPO/l"
+  _commit "seed"
+  a=$(_head)
+  rm "$REPO/l"
+  printf 'x\n' > "$REPO/l"
+  _commit "unswap"
+  _expect T 100644 l
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect RANGE deleted symlink has mode 000000 and no target" {
+  _repo_init
+  ln -s base.txt "$REPO/l"
+  _commit "seed"
+  a=$(_head)
+  rm "$REPO/l"
+  _commit "delete"
+  _expect D 000000 l
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect keeps a symlink target's trailing newline" {
+  _repo_init
+  a=$(_head)
+  target=$(printf 'a\n_')
+  target=${target%_}
+  ln -s "$target" "$REPO/l"
+  _commit "nl target"
+  _expect A 120000 l "$target"
+  _collect RANGE "$a" "$(_head)"
+  _same
+}
+
+@test "collect file name with newline and ESC survives as one record" {
+  _repo_init
+  a=$(_head)
+  name=$(printf 'a\nb\033[31m.md')
+  printf 'x\n' > "$REPO/$name"
+  _commit "hostile name"
+  _expect A 100644 "$name"
+  _collect RANGE "$a" "$(_head)"
+  [ "$(tr -cd '\000' < "$BATS_TEST_TMPDIR/actual" | wc -c | tr -d ' ')" = "1" ]
+  _same
+}
+
+@test "collect INDEX lists staged changes against HEAD and ignores unstaged ones" {
+  _repo_init
+  printf 'old\n' > "$REPO/mod.txt"
+  printf 'keep\n' > "$REPO/unstaged.txt"
+  _commit "seed"
+  printf 'new\n' > "$REPO/mod.txt"
+  printf 'add\n' > "$REPO/add.txt"
+  git -C "$REPO" add mod.txt add.txt
+  printf 'dirty\n' > "$REPO/unstaged.txt"
+  _expect A 100644 add.txt
+  _expect M 100644 mod.txt
+  _collect INDEX HEAD
+  _same
+}
+
+@test "collect INDEX reports a staged symlink with its target" {
+  _repo_init
+  ln -s .claude/hooks "$REPO/h"
+  git -C "$REPO" add h
+  _expect A 120000 h .claude/hooks
+  _collect INDEX HEAD
+  _same
+}
+
+@test "collect lists a gitlink by path without reading an object" {
+  _repo_init
+  git -C "$REPO" update-index --add \
+    --cacheinfo 160000,1111111111111111111111111111111111111111,sub
+  (cd "$REPO" && harness_collect INDEX HEAD) \
+    > "$BATS_TEST_TMPDIR/actual" 2> "$BATS_TEST_TMPDIR/err"
+  _expect A 160000 sub
+  [ ! -s "$BATS_TEST_TMPDIR/err" ] || { cat "$BATS_TEST_TMPDIR/err" >&2; return 1; }
+  _same
+}
+
+@test "collect emits sentinel target / and one stderr line for an unreadable symlink" {
+  _repo_init
+  git -C "$REPO" update-index --add \
+    --cacheinfo 120000,2222222222222222222222222222222222222222,docs/x
+  run --separate-stderr bash -c '. "$1"; cd "$2" && harness_collect INDEX HEAD > "$3"' \
+    _ "$LIB" "$REPO" "$BATS_TEST_TMPDIR/actual"
+  [ "$status" -eq 0 ]
+  _expect A 120000 docs/x /
+  _same
+  [ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = "1" ]
+  _has "$stderr" "tcs-git-helpers: harness check — symlink target unreadable: docs/x"
+  [ "$(harness_classify < "$BATS_TEST_TMPDIR/actual" | tr '\0\t' '\n|' | cut -d'|' -f5)" = "critical" ]
+}
+
+@test "collect sanitises the path in the unreadable-symlink stderr line" {
+  _repo_init
+  name=$(printf 'e\033[2Jx')
+  git -C "$REPO" update-index --add \
+    --cacheinfo "120000,2222222222222222222222222222222222222222,$name"
+  run --separate-stderr bash -c '. "$1"; cd "$2" && harness_collect INDEX HEAD > /dev/null' \
+    _ "$LIB" "$REPO"
+  _has "$stderr" 'unreadable: e\033[2Jx'
+  _lacks "$stderr" "$name"
+}
+
+@test "collect reads objects with GIT_NO_LAZY_FETCH=1" {
+  _repo_init
+  a=$(_head)
+  ln -s base.txt "$REPO/l"
+  _commit "link"
+  b=$(_head)
+  real_git=$(command -v git)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "${GIT_NO_LAZY_FETCH:-unset}" "$1" >> "%s"\nexec "%s" "$@"\n' \
+    "$BATS_TEST_TMPDIR/git.log" "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  (PATH="$BATS_TEST_TMPDIR/bin:$PATH"; cd "$REPO" && harness_collect RANGE "$a" "$b") > /dev/null
+  log=$(cat "$BATS_TEST_TMPDIR/git.log")
+  _has "$log" "1 diff-tree"
+  _has "$log" "1 cat-file"
+  _lacks "$log" "unset"
+}
+
+@test "collect RANGE between identical commits emits nothing" {
+  _repo_init
+  _collect RANGE "$(_head)" "$(_head)"
+  _same
+}
+
+@test "collect rejects an unknown mode and a missing argument" {
+  run --separate-stderr harness_collect BOGUS HEAD
+  [ "$status" -eq 2 ]
+  _has "$stderr" "usage: harness_collect"
+  run --separate-stderr harness_collect RANGE HEAD
+  [ "$status" -eq 2 ]
+  run --separate-stderr harness_collect INDEX
+  [ "$status" -eq 2 ]
+}
+
+@test "collect returns git's failure status for a bad revision" {
+  _repo_init
+  run --separate-stderr bash -c '. "$1"; cd "$2" && harness_collect RANGE nope HEAD' _ "$LIB" "$REPO"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+@test "collect output feeds harness_classify unchanged" {
+  _repo_init
+  a=$(_head)
+  mkdir -p "$REPO/.claude"
+  printf '{}\n' > "$REPO/.claude/settings.json"
+  _commit "settings"
+  _collect RANGE "$a" "$(_head)"
+  out=$(harness_classify < "$BATS_TEST_TMPDIR/actual" | tr '\0\t' '\n|')
+  [ "$out" = "A|100644|.claude/settings.json||critical|" ]
 }
