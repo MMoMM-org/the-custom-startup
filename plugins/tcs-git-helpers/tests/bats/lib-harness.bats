@@ -1348,3 +1348,52 @@ _err_lines() {
     > "$BATS_TEST_TMPDIR/vars"
   [ "$(cat "$BATS_TEST_TMPDIR/vars")" = "1||" ]
 }
+
+@test "load_config with a harness-paths over 64 KiB gives defaults and one skip line" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  i=0
+  while [ "$i" -lt 2600 ]; do
+    printf '+tools/agent/rule-%05d/**\n' "$i"
+    i=$((i + 1))
+  done > "$REPO/.githooks/harness-paths"
+  [ "$(wc -c < "$REPO/.githooks/harness-paths")" -gt 65536 ]
+  _commit "huge rules"
+  _load "$(_head)"
+  [ "$CFG_OUT" = "$(printf 'ENABLED=0\nEXTEND=[]\nEXCLUDE=[]')" ]
+  [ "$(_err_lines)" = "1" ]
+  _has "$CFG_ERR" "tcs-git-helpers: harness config skipped — "
+  _has "$CFG_ERR" ".githooks/harness-paths"
+  _has "$CFG_ERR" "larger than 64 KiB"
+}
+
+@test "load_config counts a harness-paths line over 320 characters as unrecognised" {
+  _cfg_init
+  long=$(printf '%01000d' 0 | tr 0 a)
+  printf '+a/*\n+%s\n-b/*\n' "$long" > "$REPO/.githooks/harness-paths"
+  _commit "long line"
+  _load "$(_head)"
+  _has "$CFG_OUT" "EXTEND=[a/*]"
+  _has "$CFG_OUT" "EXCLUDE=[b/*]"
+  [ "$(_err_lines)" = "1" ]
+  _has "$CFG_ERR" "— 1 unrecognised line(s) in .githooks/harness-paths"
+}
+
+@test "trim strips leading and trailing spaces, tabs and a CR" {
+  for pair in "a b|a b" "  a|a" "a  |a" "$(printf '\t a \t')|a" \
+              "$(printf ' +x/* \r')|+x/*" "$(printf '\r')|" "   |" "|"; do
+    _harness_trim_into "${pair%|*}"
+    [ "$_harness_trim" = "${pair##*|}" ] \
+      || { printf 'in [%s] got [%s]\n' "${pair%|*}" "$_harness_trim" >&2; return 1; }
+  done
+}
+
+@test "load_config drops .config lines over 320 characters before parsing" {
+  _cfg_init
+  pad=$(printf '%01000d' 0 | tr 0 ' ')
+  printf '%sTCS_ENABLE_HARNESS_CHECK=0\n' "$pad" > "$REPO/.githooks/.config"
+  _commit "padded key"
+  _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=1"
+  [ -z "$CFG_ERR" ]
+}

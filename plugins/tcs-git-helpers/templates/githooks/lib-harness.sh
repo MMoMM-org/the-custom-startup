@@ -348,7 +348,15 @@ harness_range_from_checkout() {
 }
 
 # Directory this lib was sourced from; lib-config-parser.sh sits beside it.
-_HARNESS_LIB_DIR=${BASH_SOURCE[0]%/*}
+case "${BASH_SOURCE[0]}" in
+  */*) _HARNESS_LIB_DIR=${BASH_SOURCE[0]%/*} ;;
+  *) _HARNESS_LIB_DIR=. ;;
+esac
+
+# Config files above this size are not read (a hostile before-tree file
+# must not stall the hook); lines above this length are not parsed.
+_HARNESS_CFG_MAX_BYTES=65536
+_HARNESS_CFG_MAX_LINE=320
 
 # One ADR-6 skip line for the config loader (format of lib-bundle.sh
 # _emit_skip, which is not guaranteed to be sourced here).
@@ -356,24 +364,34 @@ _harness_cfg_skip() {
   printf 'tcs-git-helpers: harness config skipped — %s. %s.\n' "$1" "$2" >&2
 }
 
-# Write blob <rev>:<path> to file <tmp>. Returns 0 when written, 1 when the
-# path does not exist in <rev> (defaults, not an error), 2 when reading
-# failed. `cat-file blob` instead of `git show`: no textconv, no pager.
-_harness_cfg_blob() {
+# Write blob <rev>:<path> to file <tmp>. Returns 0 when written. A path
+# missing in <rev> returns 1 silently (defaults, not an error); a blob over
+# _HARNESS_CFG_MAX_BYTES or a failed read returns 1 after one skip line.
+# `cat-file blob` instead of `git show`: no textconv, no pager.
+_harness_cfg_read() {
+  local size
   GIT_NO_LAZY_FETCH=1 git cat-file -e "$1:$2" 2>/dev/null || return 1
-  GIT_NO_LAZY_FETCH=1 git cat-file blob "$1:$2" > "$3" 2>/dev/null || return 2
-  return 0
+  size=$(GIT_NO_LAZY_FETCH=1 git cat-file -s "$1:$2" 2>/dev/null) || size=""
+  case "$size" in
+    ''|*[!0123456789]*) ;;
+    *)
+      if [ "$size" -gt "$_HARNESS_CFG_MAX_BYTES" ]; then
+        _harness_cfg_skip "$2 is larger than 64 KiB" "Defaults apply"
+        return 1
+      fi
+      GIT_NO_LAZY_FETCH=1 git cat-file blob "$1:$2" > "$3" 2>/dev/null \
+        && return 0 ;;
+  esac
+  _harness_cfg_skip "could not read $2" "Defaults apply"
+  return 1
 }
 
 # Strip a trailing CR and surrounding whitespace from $1 into _harness_trim.
+# Two pattern removals, not a loop: linear in the length of $1.
 _harness_trim_into() {
-  _harness_trim=${1%$'\r'}
-  while [ "${_harness_trim#[[:space:]]}" != "$_harness_trim" ]; do
-    _harness_trim=${_harness_trim#[[:space:]]}
-  done
-  while [ "${_harness_trim%[[:space:]]}" != "$_harness_trim" ]; do
-    _harness_trim=${_harness_trim%[[:space:]]}
-  done
+  local s=${1%$'\r'} lead trail
+  lead=${s%%[![:space:]]*}; s=${s#"$lead"}
+  trail=${s##*[![:space:]]}; _harness_trim=${s%"$trail"}
 }
 
 # Read TCS_ENABLE_HARNESS_CHECK from the .config copy in file $1 into
@@ -381,8 +399,15 @@ _harness_trim_into() {
 # keys never reach the caller, and the environment never overrides the
 # file. Its per-line warnings are dropped: the hook's own parse of the same
 # file reports them; only a rejected harness value gets one skip line.
+# Lines over _HARNESS_CFG_MAX_LINE characters are dropped first: the parser
+# strips leading blanks one character at a time before its own length cap.
 _harness_cfg_enabled() {
-  local val raw
+  local val raw kept="" nl='
+'
+  while IFS= read -r raw || [ -n "$raw" ]; do
+    [ "${#raw}" -gt "$_HARNESS_CFG_MAX_LINE" ] || kept=$kept$raw$nl
+  done < "$1"
+  printf '%s' "$kept" > "$1" || return 0
   val=$( unset TCS_ENABLE_HARNESS_CHECK
          command -v parse_tcs_config >/dev/null 2>&1 \
            || . "$_HARNESS_LIB_DIR/lib-config-parser.sh"
@@ -404,11 +429,15 @@ _harness_cfg_enabled() {
 
 # Read +glob / -glob rules from the harness-paths copy in file $1 into
 # HARNESS_EXTEND / HARNESS_EXCLUDE. Comments and blank lines are ignored;
-# all other lines are counted and reported in one skip line.
+# all other lines, and any line over _HARNESS_CFG_MAX_LINE characters, are
+# counted and reported in one skip line.
 _harness_cfg_rules() {
   local raw line glob unknown=0 nl='
 '
   while IFS= read -r raw || [ -n "$raw" ]; do
+    if [ "${#raw}" -gt "$_HARNESS_CFG_MAX_LINE" ]; then
+      unknown=$((unknown + 1)); continue
+    fi
     _harness_trim_into "$raw"
     line=$_harness_trim
     case "$line" in
@@ -438,7 +467,7 @@ _harness_cfg_rules() {
 # means defaults plus one skip line. Prints nothing to stdout; returns 0.
 # Cleans up its temp file itself: a trap here would replace the hook's.
 harness_load_config() {
-  local rev tmp rc
+  local rev tmp
   HARNESS_ENABLED=1 HARNESS_EXTEND="" HARNESS_EXCLUDE=""
   case "${1:-}" in
     ''|-*) _harness_cfg_skip "state before the operation is not a commit" \
@@ -454,16 +483,12 @@ harness_load_config() {
     _harness_cfg_skip "could not create a temp file" "Defaults apply"
     return 0
   fi
-  rc=0; _harness_cfg_blob "$rev" .githooks/.config "$tmp" || rc=$?
-  case "$rc" in
-    0) _harness_cfg_enabled "$tmp" ;;
-    2) _harness_cfg_skip "could not read .githooks/.config" "Defaults apply" ;;
-  esac
-  rc=0; _harness_cfg_blob "$rev" .githooks/harness-paths "$tmp" || rc=$?
-  case "$rc" in
-    0) _harness_cfg_rules "$tmp" ;;
-    2) _harness_cfg_skip "could not read .githooks/harness-paths" "Defaults apply" ;;
-  esac
+  if _harness_cfg_read "$rev" .githooks/.config "$tmp"; then
+    _harness_cfg_enabled "$tmp"
+  fi
+  if _harness_cfg_read "$rev" .githooks/harness-paths "$tmp"; then
+    _harness_cfg_rules "$tmp"
+  fi
   rm -f "$tmp"
   return 0
 }
