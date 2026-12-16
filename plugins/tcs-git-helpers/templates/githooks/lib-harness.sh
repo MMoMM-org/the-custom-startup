@@ -280,3 +280,57 @@ harness_sanitize() {
   done
   printf '%s' "$out"
 }
+
+# Resolve $1 to a commit id in _harness_rev; empty when it does not resolve.
+_harness_rev_into() {
+  _harness_rev=$(git rev-parse -q --verify "$1^{commit}" 2>/dev/null) || _harness_rev=""
+}
+
+# Exit 0 when commit $1 is an ancestor of commit $2.
+_harness_is_ancestor() {
+  GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$1" "$2" 2>/dev/null
+}
+
+# harness_range_from_merge <squash_flag>   (post-merge, SDD ADR-2)
+# stdout: one line "RANGE <before> <after>" | "INDEX HEAD" | "SKIP <reason>",
+# or nothing when ORIG_HEAD equals HEAD (nothing arrived; no fallback).
+# Before = ORIG_HEAD if it is an ancestor of HEAD, else HEAD@{1} under the
+# same condition. Always returns 0.
+harness_range_from_merge() {
+  local head orig
+  if [ "${1:-}" = "1" ]; then printf 'INDEX HEAD\n'; return 0; fi
+  _harness_rev_into HEAD; head=$_harness_rev
+  if [ -z "$head" ]; then printf 'SKIP no HEAD\n'; return 0; fi
+  _harness_rev_into ORIG_HEAD; orig=$_harness_rev
+  [ "$orig" = "$head" ] && return 0
+  if [ -n "$orig" ] && _harness_is_ancestor "$orig" "$head"; then
+    printf 'RANGE %s %s\n' "$orig" "$head"; return 0
+  fi
+  _harness_rev_into 'HEAD@{1}'
+  if [ -n "$_harness_rev" ] && [ "$_harness_rev" != "$head" ] \
+     && _harness_is_ancestor "$_harness_rev" "$head"; then
+    printf 'RANGE %s %s\n' "$_harness_rev" "$head"; return 0
+  fi
+  printf 'SKIP state before the merge is unknown\n'
+}
+
+# harness_range_from_checkout <prev> <new> <branch_flag>   (post-checkout,
+# SDD ADR-2). stdout: one line "RANGE <merge-base> <new>" | "SKIP <reason>",
+# or nothing for a file checkout, an unchanged HEAD or an all-zero <prev>
+# (clone / worktree add, ADR-10). Unrelated histories give "RANGE <prev>
+# <new>"; a shallow clone missing the common ancestor gives a SKIP.
+# Always returns 0.
+harness_range_from_checkout() {
+  local prev="${1:-}" new="${2:-}" base
+  [ "${3:-}" = "1" ] || return 0
+  [ "$prev" != "$new" ] || return 0
+  case "$prev" in *[!0]*) ;; *) return 0 ;; esac
+  if ! base=$(GIT_NO_LAZY_FETCH=1 git merge-base "$prev" "$new" 2>/dev/null) \
+     || [ -z "$base" ]; then
+    if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+      printf 'SKIP shallow clone: common ancestor missing\n'; return 0
+    fi
+    base=$prev
+  fi
+  printf 'RANGE %s %s\n' "$base" "$new"
+}

@@ -3,7 +3,8 @@
 # tests/bats/lib-harness.bats
 #
 # Test suite for templates/githooks/lib-harness.sh (spec 028, T1.1):
-# harness_classify and harness_sanitize; T1.2: harness_collect.
+# harness_classify and harness_sanitize; T1.2: harness_collect;
+# T1.3: harness_range_from_merge, harness_range_from_checkout.
 #
 # Spec references:
 #   - SDD §Example: Classification and sanitising
@@ -804,4 +805,256 @@ _raw_hdr() {
   out=$(tr '\0\t' '\n|' < "$BATS_TEST_TMPDIR/actual")
   _has "$out" "U|"
   _has "$out" "|.claude/settings.json|"
+}
+
+# ---------------------------------------------------------------------------
+# harness_range_from_merge / harness_range_from_checkout (T1.3) —
+# SDD §Example: Range resolution (traced), §ADR-2;
+# PRD AC-2.1, AC-2.2, AC-2.3, AC-2.4, AC-7.4
+# ---------------------------------------------------------------------------
+
+_ZERO=0000000000000000000000000000000000000000
+
+# Fixture repo with reflogs on; A = initial commit.
+_range_init() {
+  _repo_init
+  git -C "$REPO" config core.logAllRefUpdates true
+  A=$(_head)
+}
+
+# Commit a change to $2 on branch $1 (created from current HEAD if new).
+_commit_on() {
+  git -C "$REPO" checkout -q -B "$1"
+  printf '%s\n' "$1-$3" > "$REPO/$2"
+  _commit "$1 $3"
+}
+
+_merge() {
+  (cd "$REPO" && harness_range_from_merge "$@")
+}
+
+_checkout() {
+  (cd "$REPO" && harness_range_from_checkout "$@")
+}
+
+# Exact stdout, empty stderr, status 0.
+_only() {
+  [ "$status" -eq 0 ] || { echo "status=$status" >&2; return 1; }
+  [ -z "$stderr" ] || { echo "stderr=$stderr" >&2; return 1; }
+  [ "$output" = "$1" ] || { echo "output=[$output] expected=[$1]" >&2; return 1; }
+}
+
+@test "range merge ff with valid ORIG_HEAD prints RANGE orig head" {
+  _range_init
+  git -C "$REPO" checkout -q -b up
+  printf 'x\n' > "$REPO/CLAUDE.md"
+  _commit "up"
+  B=$(_head)
+  git -C "$REPO" checkout -q main
+  git -C "$REPO" merge -q --ff-only up
+  run --separate-stderr _merge 0
+  _only "RANGE $A $B"
+}
+
+@test "range merge commit prints RANGE first parent to merge" {
+  _range_init
+  git -C "$REPO" checkout -q -b up
+  printf 'x\n' > "$REPO/CLAUDE.md"
+  _commit "up"
+  git -C "$REPO" checkout -q main
+  printf 'l\n' > "$REPO/local.txt"
+  _commit "local"
+  L=$(_head)
+  git -C "$REPO" merge -q --no-ff -m merge up
+  M=$(_head)
+  run --separate-stderr _merge 0
+  _only "RANGE $L $M"
+}
+
+@test "range merge ORIG_HEAD equal to HEAD is silent without fallback" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  git -C "$REPO" update-ref ORIG_HEAD HEAD
+  [ "$(git -C "$REPO" rev-parse -q --verify 'HEAD@{1}')" = "$A" ]
+  run --separate-stderr _merge 0
+  _only ""
+}
+
+@test "range merge missing ORIG_HEAD falls back to HEAD@{1}" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  B=$(_head)
+  git -C "$REPO" update-ref -d ORIG_HEAD 2>/dev/null || true
+  run --separate-stderr _merge 0
+  _only "RANGE $A $B"
+}
+
+@test "range merge non-ancestor ORIG_HEAD falls back to HEAD@{1}" {
+  _range_init
+  git -C "$REPO" checkout -q -b side
+  printf 's\n' > "$REPO/s.txt"
+  _commit "side"
+  S=$(_head)
+  git -C "$REPO" checkout -q main
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  B=$(_head)
+  git -C "$REPO" update-ref ORIG_HEAD "$S"
+  run --separate-stderr _merge 0
+  _only "RANGE $A $B"
+}
+
+@test "range merge without ORIG_HEAD and with an empty reflog prints SKIP" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  git -C "$REPO" update-ref -d ORIG_HEAD 2>/dev/null || true
+  git -C "$REPO" reflog expire --expire=all --all
+  run --separate-stderr _merge 0
+  _only "SKIP state before the merge is unknown"
+}
+
+@test "range merge with HEAD@{1} equal to HEAD prints SKIP" {
+  _range_init
+  git -C "$REPO" update-ref -d ORIG_HEAD 2>/dev/null || true
+  git -C "$REPO" reset -q --hard HEAD
+  git -C "$REPO" update-ref -d ORIG_HEAD 2>/dev/null || true
+  [ "$(git -C "$REPO" rev-parse -q --verify 'HEAD@{1}')" = "$A" ]
+  run --separate-stderr _merge 0
+  _only "SKIP state before the merge is unknown"
+}
+
+@test "range merge with non-ancestor HEAD@{1} prints SKIP" {
+  _range_init
+  git -C "$REPO" checkout -q -b side
+  printf 's\n' > "$REPO/s.txt"
+  _commit "side"
+  S=$(_head)
+  git -C "$REPO" checkout -q main
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  git -C "$REPO" checkout -q side
+  git -C "$REPO" checkout -q main
+  git -C "$REPO" update-ref -d ORIG_HEAD 2>/dev/null || true
+  [ "$(git -C "$REPO" rev-parse -q --verify 'HEAD@{1}')" = "$S" ]
+  run --separate-stderr _merge 0
+  _only "SKIP state before the merge is unknown"
+}
+
+@test "range merge without HEAD prints SKIP no HEAD" {
+  REPO="$BATS_TEST_TMPDIR/empty"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  mkdir -p "$REPO"
+  git -C "$REPO" init -q -b main
+  [ "$(git -C "$REPO" rev-parse --show-toplevel)" = "$(cd "$REPO" && pwd -P)" ]
+  run --separate-stderr _merge 0
+  _only "SKIP no HEAD"
+}
+
+@test "range merge squash flag prints INDEX HEAD" {
+  _range_init
+  run --separate-stderr _merge 1
+  _only "INDEX HEAD"
+}
+
+@test "range checkout of files is silent" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  run --separate-stderr _checkout "$A" "$(_head)" 0
+  _only ""
+}
+
+@test "range checkout on the same commit is silent" {
+  _range_init
+  run --separate-stderr _checkout "$A" "$A" 1
+  _only ""
+}
+
+@test "range checkout with an all-zero previous HEAD is silent" {
+  _range_init
+  run --separate-stderr _checkout "$_ZERO" "$A" 1
+  _only ""
+}
+
+@test "range checkout with an empty previous HEAD is silent" {
+  _range_init
+  run --separate-stderr _checkout "" "$A" 1
+  _only ""
+}
+
+@test "range checkout rebase-shaped prints RANGE merge-base to upstream" {
+  _range_init
+  git -C "$REPO" checkout -q -b up
+  printf 'x\n' > "$REPO/CLAUDE.md"
+  _commit "upstream"
+  U=$(_head)
+  git -C "$REPO" checkout -q main
+  for n in 1 2 3; do
+    printf '%s\n' "$n" > "$REPO/l$n.txt"
+    _commit "l$n"
+  done
+  L3=$(_head)
+  run --separate-stderr _checkout "$L3" "$U" 1
+  _only "RANGE $A $U"
+}
+
+@test "range checkout switch to an ancestor prints RANGE M M" {
+  _range_init
+  M=$A
+  git -C "$REPO" checkout -q -b feat
+  printf 'f\n' > "$REPO/CLAUDE.md"
+  _commit "feat"
+  F=$(_head)
+  git -C "$REPO" checkout -q main
+  run --separate-stderr _checkout "$F" "$M" 1
+  _only "RANGE $M $M"
+}
+
+@test "range checkout to a detached HEAD prints RANGE merge-base to target" {
+  _range_init
+  git -C "$REPO" checkout -q -b x
+  printf 'x\n' > "$REPO/CLAUDE.md"
+  _commit "x"
+  X=$(_head)
+  git -C "$REPO" checkout -q main
+  printf 'h\n' > "$REPO/h.txt"
+  _commit "h"
+  H=$(_head)
+  git -C "$REPO" checkout -q --detach "$X"
+  run --separate-stderr _checkout "$H" "$X" 1
+  _only "RANGE $A $X"
+}
+
+@test "range checkout across unrelated histories prints RANGE prev new" {
+  _range_init
+  git -C "$REPO" checkout -q --orphan other
+  git -C "$REPO" rm -q -rf .
+  printf 'o\n' > "$REPO/o.txt"
+  _commit "other root"
+  O=$(_head)
+  run --separate-stderr _checkout "$A" "$O" 1
+  _only "RANGE $A $O"
+}
+
+@test "range checkout in a shallow clone without common ancestor prints SKIP" {
+  _range_init
+  printf 'b\n' > "$REPO/b.txt"
+  _commit "b"
+  B=$(_head)
+  git -C "$REPO" checkout -q -b side "$A"
+  printf 'c\n' > "$REPO/c.txt"
+  _commit "c"
+  C=$(_head)
+  git -C "$REPO" checkout -q main
+  CLONE="$BATS_TEST_TMPDIR/clone"
+  git clone -q --depth 1 --branch main "file://$REPO" "$CLONE"
+  [ "$(git -C "$CLONE" rev-parse --show-toplevel)" = "$(cd "$CLONE" && pwd -P)" ]
+  git -C "$CLONE" fetch -q --depth 1 origin side
+  [ "$(git -C "$CLONE" rev-parse --is-shallow-repository)" = "true" ]
+  REPO=$CLONE
+  run --separate-stderr _checkout "$B" "$C" 1
+  _only "SKIP shallow clone: common ancestor missing"
 }
