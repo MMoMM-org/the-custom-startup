@@ -155,7 +155,7 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
   - [ ] Given `.claude/settings.json` (unchanged) whose hook runs `node .github/setup.js`, When a pull changes `.github/setup.js`, Then `.github/setup.js` is reported as critical and marked as referenced by a harness command
   - [ ] Given a pull that adds both a hook and the script it runs, When the pull completes, Then both are reported and the script is marked as referenced
   - [ ] Given commands that reference files through MCP server definitions, status line or helper commands, When those files change, Then they are reported as referenced
-  - [ ] Given a harness configuration that is not valid JSON, When the pull completes, Then the path-based detection still reports and a single notice says that referenced files could not be resolved
+  - [ ] Given a harness configuration that is not valid JSON, When the pull completes, Then path-based and reference detection still report as for valid JSON
 
 #### Feature 4: Ranked, safe, actionable warning
 - **User Story:** As a repository owner and as an agent reading tool output, I want a warning that ranks what changed, tells me how to inspect and undo it, and cannot be spoofed by file names, so that I can decide quickly and safely.
@@ -256,7 +256,7 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 - Thousands of changed files → Expected: critical list complete, instruction list capped with a count; runtime stays within the post-merge budget.
 - Binary or large files → Expected: reported by path; content is not shown.
 - Detached HEAD or initial checkout after clone → Expected: no report (clone is a documented gap).
-- Harness configuration invalid JSON → Expected: path-based report still appears; one notice that references could not be resolved.
+- Harness configuration invalid JSON → Expected: path-based and reference detection still report (reference matching is textual).
 
 ## Success Metrics
 

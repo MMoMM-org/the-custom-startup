@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-16 |
-| **Current Phase** | SDD |
+| **Current Phase** | PLAN |
 | **Decomposition tier** | {{DECOMPOSITION_TIER}} |
 | **Model tier** | {{MODEL_TIER}} |
 | **Last Updated** | 2026-12-16 |
@@ -15,7 +15,7 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | 9 features, 43 acceptance criteria |
-| solution.md | pending | |
+| solution.md | completed | 10 ADRs confirmed, 33 EARS criteria |
 | plan/ | pending | |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -35,6 +35,8 @@
 | 2026-12-16 | Watched paths: agent harness files at any depth, case-insensitive, plus symlinks into them, files referenced by commands, `.githooks/**`; `package.json` scripts and `.envrc` out of scope | User chose recommended option; keeps scope to agent harness |
 | 2026-12-16 | Config read from pre-pull tree (`ORIG_HEAD`), changes to the config itself always reported; exclusions can never silence the critical tier; `TCS_HARNESS_CHECK=off` as explicit off switch | A pull can edit tracked config together with the attack |
 | 2026-12-16 | PRD approved, continue to SDD | User approved the PRD draft without changes; brainstorm step skipped because research plus four decisions covered it |
+| 2026-12-16 | SDD ADR-1..10 confirmed; F9 (audit trail) deferred to a separate issue; worktree tamper notice accepted; config shape A | User confirmed all recommended options after two follow-up research rounds (git mechanics, integration) |
+| 2026-12-16 | PRD AC-3.4 amended: invalid JSON needs no notice; SDD approved | Reference detection is textual (ADR-5) and cannot fail on invalid JSON; user chose to amend the PRD |
 
 ## Context
 
