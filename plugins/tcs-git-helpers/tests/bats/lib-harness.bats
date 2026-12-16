@@ -1852,3 +1852,92 @@ _SETTINGS_PRETTY='{
     _has "$REF_ERR" "usage: harness_resolve_refs"
   done
 }
+
+@test "resolve_refs still matches in a Set C blob that contains a NUL byte" {
+  _ref_init
+  mkdir -p "$REPO/.claude"
+  printf '{"command": "node .github/setup.js"}\n\000\n' > "$REPO/.mcp.json"
+  printf 'x\000y "bash tools/run.sh"\n' > "$REPO/.claude/settings.json"
+  _commit "seed"
+  _in M 100644 .github/setup.js
+  _in M 100644 tools/run.sh
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|.github/setup.js||critical|ref\nM|100644|tools/run.sh||critical|ref')"
+}
+
+@test "resolve_refs skips a path that normalises to fewer than 4 bytes" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash tools/real.sh"}'
+  _commit "seed"
+  _in M 100644 "././"
+  _in M 100644 ".//sh"
+  _in M 100644 tools/real.sh
+  _in M 100644 tools/other.sh
+  _refs "$(_head)"
+  _refs_are "M|100644|tools/real.sh||critical|ref"
+}
+
+@test "resolve_refs with an unresolvable revision prints one line and returns 0" {
+  _ref_init
+  _in M 100644 tools/x.sh
+  _refs 0123456789abcdef0123456789abcdef01234567
+  [ "$REF_STATUS" -eq 0 ]
+  [ -z "$REFS" ]
+  [ "$(printf '%s\n' "$REF_ERR" | wc -l | tr -d ' ')" = "1" ]
+  _has "$REF_ERR" "tcs-git-helpers: harness check — reference check skipped"
+}
+
+@test "resolve_refs stops reading Set C at the total size cap with one note" {
+  _ref_init
+  _put .claude/settings.json '"bash tools/a1.sh"'
+  _put .mcp.json '"bash tools/a2.sh"'
+  _commit "seed"
+  _in M 100644 tools/a1.sh
+  _in M 100644 tools/a2.sh
+  _HARNESS_REF_MAX_TOTAL=25
+  _refs "$(_head)"
+  [ "$REF_STATUS" -eq 0 ]
+  [ "$(printf '%s\n' "$REFS" | grep -c '|critical|ref$')" = "1" ]
+  [ "$(printf '%s\n' "$REF_ERR" | wc -l | tr -d ' ')" = "1" ]
+  _has "$REF_ERR" "1 harness file(s) not searched for references"
+}
+
+@test "resolve_refs stops reading Set C at the file count cap with one note" {
+  _ref_init
+  _put .claude/settings.json '"bash tools/a1.sh"'
+  _put .mcp.json '"bash tools/a2.sh"'
+  _put .claude/hooks/h.sh 'bash tools/a3.sh'
+  _commit "seed"
+  _in M 100644 tools/a1.sh
+  _in M 100644 tools/a2.sh
+  _in M 100644 tools/a3.sh
+  _HARNESS_REF_MAX_FILES=2
+  _refs "$(_head)"
+  [ "$REF_STATUS" -eq 0 ]
+  [ "$(printf '%s\n' "$REFS" | grep -c '|critical|ref$')" = "2" ]
+  [ "$(printf '%s\n' "$REF_ERR" | wc -l | tr -d ' ')" = "1" ]
+  _has "$REF_ERR" "1 harness file(s) not searched for references"
+}
+
+@test "resolve_refs notes when a chain of overlapping paths outlasts the pass cap" {
+  _ref_init
+  _put .claude/settings.json '"run qwertyuiop"'
+  _commit "seed"
+  for p in qwert werty ertyu rtyui tyuio; do _in A 100644 "$p"; done
+  _refs "$(_head)"
+  [ "$REF_STATUS" -eq 0 ]
+  [ "$REFS" = "$(for p in qwert werty ertyu rtyui; do printf 'A|100644|%s||critical|ref\n' "$p"; done)" ]
+  [ "$(printf '%s\n' "$REF_ERR" | wc -l | tr -d ' ')" = "1" ]
+  _has "$REF_ERR" "reference check stopped after 4 passes"
+}
+
+@test "load_config ignores a NUL byte in harness-paths and keeps the other rules" {
+  _cfg_init
+  printf '+tools/*\n-docs/\000*\n' > "$REPO/.githooks/harness-paths"
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\000\n' > "$REPO/.githooks/.config"
+  _commit "nul"
+  _load "$(_head)"
+  _has "$CFG_OUT" "EXTEND=[tools/*]"
+  _has "$CFG_OUT" "EXCLUDE=[docs/*]"
+  _has "$CFG_OUT" "ENABLED=0"
+}

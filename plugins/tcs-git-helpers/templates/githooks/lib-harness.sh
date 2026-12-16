@@ -558,8 +558,9 @@ _harness_ref_haystack() {
   fi
   if [ -s "$dir/keep" ]; then
     # %(rest) is empty for a bare object id: each blob is "\n<content>\n".
+    # NUL bytes become line breaks so grep never sees a binary file.
     GIT_NO_LAZY_FETCH=1 git cat-file --batch='%(rest)' < "$dir/keep" 2>/dev/null \
-      | _harness_ref_normalise > "$hay"
+      | tr '\0' '\n' | _harness_ref_normalise > "$hay"
   else
     : > "$hay"
   fi
@@ -576,9 +577,9 @@ _harness_ref_haystack() {
 #   <status>\t<mode>\t<path>\t<target>\tcritical\t<flags>, in input order,
 #   flags = the classify flags plus "ref", plus "size(<KiB, rounded up>)"
 #   when the file is larger than 1 MiB.
-# Only non-deleted paths of at least 4 bytes, without a newline, that
-# classify does not already make critical are searched; a path classify
-# reports as critical is never emitted here. Merge rule for the caller: a
+# Only non-deleted paths of at least 4 bytes (also after normalisation),
+# without a newline, that classify does not already make critical are
+# searched; a path classify reports as critical is never emitted here. Merge rule for the caller: a
 # path classify reports as "instructions" and this function emits as
 # critical/ref appears in both streams - drop the instructions record.
 # Matching is case-insensitive substring matching (over-reporting is
@@ -630,15 +631,18 @@ harness_resolve_refs() {
   fi
   if [ -s "$dir/needles.raw" ] && [ -s "$dir/hay" ]; then
     _harness_ref_normalise < "$dir/needles.raw" > "$dir/needles"
-    cp "$dir/needles" "$dir/remaining"
+    # The pattern file keeps only needles still 4 bytes long after
+    # normalisation (an empty pattern would match everywhere); "needles"
+    # itself stays line-aligned with recs.
+    grep -a -x -E '.{4,}' "$dir/needles" > "$dir/remaining" || :
     : > "$dir/marked"
     while [ -s "$dir/remaining" ] && [ "$pass" -lt "$_HARNESS_REF_MAX_PASSES" ]; do
       pass=$((pass + 1))
-      { grep -F -o -i -f "$dir/remaining" "$dir/hay" || :; } | sort -u > "$dir/hits"
+      { grep -a -F -o -i -f "$dir/remaining" "$dir/hay" || :; } | sort -u > "$dir/hits"
       if [ ! -s "$dir/hits" ]; then found=0; break; fi
       found=1
       cat "$dir/hits" >> "$dir/marked"
-      grep -F -x -i -v -f "$dir/hits" "$dir/remaining" > "$dir/rest" || :
+      grep -a -F -x -i -v -f "$dir/hits" "$dir/remaining" > "$dir/rest" || :
       mv "$dir/rest" "$dir/remaining"
     done
     if [ "$found" -eq 1 ] && [ "$pass" -ge "$_HARNESS_REF_MAX_PASSES" ] \
@@ -648,7 +652,7 @@ harness_resolve_refs() {
     fi
 
     # Line numbers of marked needles, ascending; one merge walk over recs.
-    { grep -F -x -i -n -f "$dir/marked" "$dir/needles" || :; } | cut -d: -f1 > "$dir/lines"
+    { grep -a -F -x -i -n -f "$dir/marked" "$dir/needles" || :; } | cut -d: -f1 > "$dir/lines"
     : > "$dir/hitrecs"
     : > "$dir/objs"
     if [ -s "$dir/lines" ]; then
