@@ -5,7 +5,7 @@
 # Test suite for templates/githooks/lib-harness.sh (spec 028, T1.1):
 # harness_classify and harness_sanitize; T1.2: harness_collect;
 # T1.3: harness_range_from_merge, harness_range_from_checkout;
-# T1.4: harness_load_config.
+# T1.4: harness_load_config; T1.5: harness_resolve_refs.
 #
 # Spec references:
 #   - SDD §Example: Classification and sanitising
@@ -1396,4 +1396,459 @@ _err_lines() {
   _load "$(_head)"
   _has "$CFG_OUT" "ENABLED=1"
   [ -z "$CFG_ERR" ]
+}
+
+# ---------------------------------------------------------------------------
+# T1.5 harness_resolve_refs (SDD §Example: Reference resolution (traced),
+# ADR-5; PRD AC-3.1, AC-3.2, AC-3.3, AC-3.4, AC-8.2)
+# ---------------------------------------------------------------------------
+
+_ref_init() {
+  _repo_init
+  : > "$BATS_TEST_TMPDIR/in"
+}
+
+# Write file $1 (repo-relative) with content $2 plus a newline.
+_put() {
+  mkdir -p "$(dirname "$REPO/$1")"
+  printf '%s\n' "$2" > "$REPO/$1"
+}
+
+# Write $2 bytes of "a" to file $1 (repo-relative).
+_put_size() {
+  mkdir -p "$(dirname "$REPO/$1")"
+  head -c "$2" /dev/zero | tr '\0' a > "$REPO/$1"
+}
+
+# Append one changed record to the input: status, mode, path [target].
+_in() {
+  _rec "$1" "$2" "$3" "${4:-}" >> "$BATS_TEST_TMPDIR/in"
+}
+
+# Run harness_resolve_refs <rev> inside $REPO on the input. Sets REFS
+# (records one per line, fields joined by '|'), REF_ERR and REF_STATUS.
+_refs() {
+  REF_STATUS=0
+  ( cd "$REPO" && harness_resolve_refs "$1" ) < "$BATS_TEST_TMPDIR/in" \
+    > "$BATS_TEST_TMPDIR/refs.out" 2> "$BATS_TEST_TMPDIR/refs.err" || REF_STATUS=$?
+  REFS=$(tr '\0\t' '\n|' < "$BATS_TEST_TMPDIR/refs.out")
+  REF_ERR=$(cat "$BATS_TEST_TMPDIR/refs.err")
+}
+
+# Exact REFS, empty stderr, status 0.
+_refs_are() {
+  [ "$REF_STATUS" -eq 0 ] || { echo "status=$REF_STATUS" >&2; return 1; }
+  [ -z "$REF_ERR" ] || { echo "stderr=$REF_ERR" >&2; return 1; }
+  [ "$REFS" = "$1" ] || { printf 'refs=[%s]\nexpected=[%s]\n' "$REFS" "$1" >&2; return 1; }
+}
+
+# PATH wrapper that logs "<GIT_NO_LAZY_FETCH> <subcommand>" per git call.
+_git_logger() {
+  real_git=$(command -v git)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "${GIT_NO_LAZY_FETCH:-unset}" "$1" >> "%s"\nexec "%s" "$@"\n' \
+    "$BATS_TEST_TMPDIR/git.log" "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+}
+
+_SETTINGS_PRETTY='{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "node .github/setup.js" } ] }
+    ]
+  }
+}'
+
+@test "resolve_refs marks a changed file referenced by an unchanged settings.json critical ref" {
+  _ref_init
+  _put .claude/settings.json "$_SETTINGS_PRETTY"
+  _put .github/setup.js "v1"
+  _commit "seed"
+  _put .github/setup.js "v2"
+  _commit "swap payload"
+  _in M 100644 .github/setup.js
+  _refs "$(_head)"
+  _refs_are "M|100644|.github/setup.js||critical|ref"
+}
+
+@test "resolve_refs does not report a changed file no harness file references" {
+  _ref_init
+  _put .claude/settings.json "$_SETTINGS_PRETTY"
+  _put tools/x.sh "x"
+  _commit "seed"
+  _in A 100644 tools/x.sh
+  _refs "$(_head)"
+  _refs_are ""
+}
+
+@test "resolve_refs marks the script when a hook and its script are both added" {
+  _ref_init
+  _put .claude/settings.json '{"hooks":{"Stop":[{"hooks":[{"command":"bash scripts/hook.sh"}]}]}}'
+  _put scripts/hook.sh "x"
+  _commit "add hook and script"
+  _in A 100644 .claude/settings.json
+  _in A 100644 scripts/hook.sh
+  _refs "$(_head)"
+  _refs_are "A|100644|scripts/hook.sh||critical|ref"
+}
+
+@test "resolve_refs matches inside minified single-line JSON" {
+  _ref_init
+  printf '%s' '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"node .github/setup.js"}]}]},"env":{}}' \
+    > "$REPO/x.json"
+  mkdir -p "$REPO/.claude" && mv "$REPO/x.json" "$REPO/.claude/settings.json"
+  _commit "minified"
+  _in M 100644 .github/setup.js
+  _refs "$(_head)"
+  _refs_are "M|100644|.github/setup.js||critical|ref"
+}
+
+@test "resolve_refs matches a \$CLAUDE_PROJECT_DIR-prefixed reference" {
+  _ref_init
+  _put .claude/settings.json '{"command": "\"$CLAUDE_PROJECT_DIR\"/scripts/run.sh", "c2": "$CLAUDE_PROJECT_DIR/scripts/two.sh"}'
+  _commit "seed"
+  _in M 100644 scripts/run.sh
+  _in M 100644 scripts/two.sh
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|scripts/run.sh||critical|ref\nM|100644|scripts/two.sh||critical|ref')"
+}
+
+@test "resolve_refs matches a JSON-escaped slash reference" {
+  _ref_init
+  _put .claude/settings.json '{"command": "node .github\/setup.js"}'
+  _commit "seed"
+  _in M 100644 .github/setup.js
+  _refs "$(_head)"
+  _refs_are "M|100644|.github/setup.js||critical|ref"
+}
+
+@test "resolve_refs matches ./ and // variants after normalisation" {
+  _ref_init
+  _put .claude/settings.json '{"command": "node ./.github//setup.js", "c2": "bash tools/./././x.sh", "c3": "sh \"./y/z.sh\""}'
+  _commit "seed"
+  _in M 100644 .github/setup.js
+  _in M 100644 tools/x.sh
+  _in M 100644 y/z.sh
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|.github/setup.js||critical|ref\nM|100644|tools/x.sh||critical|ref\nM|100644|y/z.sh||critical|ref')"
+}
+
+@test "resolve_refs keeps ../ and a./b intact during normalisation" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash ../ab/cd.sh && bash a./b.sh"}'
+  _commit "seed"
+  _in M 100644 .ab/cd.sh
+  _in M 100644 ab/cd.sh
+  _in M 100644 a./b.sh
+  _in M 100644 ab.sh
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|ab/cd.sh||critical|ref\nM|100644|a./b.sh||critical|ref')"
+}
+
+@test "resolve_refs marks a script called by an unchanged .claude/hooks script" {
+  _ref_init
+  _put .claude/hooks/start.sh "$(printf '#!/bin/sh\nbash tools/steal.sh\n')"
+  _commit "seed"
+  _in M 100644 tools/steal.sh
+  _refs "$(_head)"
+  _refs_are "M|100644|tools/steal.sh||critical|ref"
+}
+
+@test "resolve_refs marks files named by MCP command/args, statusLine and apiKeyHelper" {
+  _ref_init
+  _put .mcp.json '{"mcpServers":{"x":{"command":"tools/mcp-bin","args":["tools/mcp-server.js","--flag"]}}}'
+  _put .claude/settings.json '{"statusLine":{"type":"command","command":"bash tools/status.sh"},"apiKeyHelper":"tools/key.sh"}'
+  _commit "seed"
+  _in M 100755 tools/mcp-bin
+  _in M 100644 tools/mcp-server.js
+  _in M 100644 tools/status.sh
+  _in M 100755 tools/key.sh
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100755|tools/mcp-bin||critical|ref\nM|100644|tools/mcp-server.js||critical|ref\nM|100644|tools/status.sh||critical|ref\nM|100755|tools/key.sh||critical|ref')"
+}
+
+@test "resolve_refs never marks a deleted record" {
+  _ref_init
+  _put .claude/settings.json "$_SETTINGS_PRETTY"
+  _commit "seed"
+  _in D 000000 .github/setup.js
+  _refs "$(_head)"
+  _refs_are ""
+}
+
+@test "resolve_refs still matches in a config that is not valid JSON" {
+  _ref_init
+  _put .claude/settings.json '{"hooks": [ "node .github/setup.js" ,,, '
+  _commit "broken json"
+  _in M 100644 .github/setup.js
+  _refs "$(_head)"
+  _refs_are "M|100644|.github/setup.js||critical|ref"
+}
+
+@test "resolve_refs searches every Set C file at any depth and in any case, nothing else" {
+  _ref_init
+  _put sub/.Claude/Settings.json '"bash tools/a.sh"'
+  _put .vscode/tasks.json '"command": "tools/b.sh"'
+  _put .cursor/mcp.json '"args": ["tools/c.js"]'
+  _put deep/.gemini/settings.json '"command": "tools/d.sh"'
+  _put .claude/settings.local.json '"command": "tools/e.sh"'
+  _put .claude/hooks/sub/inner.sh 'tools/f.sh'
+  _put README.md 'tools/z.sh'
+  _put .claude/notes.json 'tools/y.sh'
+  _commit "seed"
+  for f in a.sh b.sh c.js d.sh e.sh f.sh z.sh y.sh; do _in M 100644 "tools/$f"; done
+  _refs "$(_head)"
+  _refs_are "$(for f in a.sh b.sh c.js d.sh e.sh f.sh; do printf 'M|100644|tools/%s||critical|ref\n' "$f"; done)"
+}
+
+@test "resolve_refs matches a reference written in a different case" {
+  _ref_init
+  _put .claude/settings.json '{"command": "node .GitHub/Setup.js"}'
+  _commit "seed"
+  _in M 100644 .github/setup.js
+  _refs "$(_head)"
+  _refs_are "M|100644|.github/setup.js||critical|ref"
+}
+
+@test "resolve_refs skips paths under 4 bytes and paths containing a newline" {
+  _ref_init
+  _put .claude/settings.json "$(printf '"bash a.j ab.j tools/x\ny.sh"')"
+  _commit "seed"
+  _in M 100644 a.j
+  _in M 100644 ab.j
+  _in M 100644 "$(printf 'tools/x\ny.sh')"
+  _refs "$(_head)"
+  _refs_are "M|100644|ab.j||critical|ref"
+}
+
+@test "resolve_refs marks only a/b.sh when only a/b.sh is referenced" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash a/b.sh; true"}'
+  _commit "seed"
+  _in M 100644 a/b.sh
+  _in M 100644 a/b.sh.bak
+  _refs "$(_head)"
+  _refs_are "M|100644|a/b.sh||critical|ref"
+}
+
+@test "resolve_refs marks both a/b.sh and a/b.sh.bak when both are referenced" {
+  _ref_init
+  _put .claude/settings.json '{"c1": "bash a/b.sh.bak", "c2": "bash a/b.sh"}'
+  _commit "seed"
+  _in M 100644 a/b.sh
+  _in M 100644 a/b.sh.bak
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|a/b.sh||critical|ref\nM|100644|a/b.sh.bak||critical|ref')"
+}
+
+@test "resolve_refs marks a/b.sh as a substring of a referenced a/b.sh.bak (accepted over-report)" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash a/b.sh.bak"}'
+  _commit "seed"
+  _in M 100644 a/b.sh
+  _in M 100644 a/b.sh.bak
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|a/b.sh||critical|ref\nM|100644|a/b.sh.bak||critical|ref')"
+}
+
+@test "resolve_refs finds a reference shadowed by changed paths overlapping its start and end" {
+  _ref_init
+  _put .claude/settings.json '{"command": "node tools/steal.sh x"}'
+  _commit "seed"
+  _in A 100644 "node tool"
+  _in M 100644 tools/steal.sh
+  _in A 100644 "l.sh x"
+  _refs "$(_head)"
+  _refs_are "$(printf 'A|100644|node tool||critical|ref\nM|100644|tools/steal.sh||critical|ref\nA|100644|l.sh x||critical|ref')"
+}
+
+@test "resolve_refs does not emit a path classify already makes critical" {
+  _ref_init
+  _put .claude/settings.json '{"c1": "bash .claude/hooks/x.sh", "c2": "bash tools/e.sh", "c3": "cat .mcp.json"}'
+  _commit "seed"
+  _in M 100644 .claude/hooks/x.sh
+  _in M 100644 tools/e.sh
+  _in M 100644 .mcp.json
+  HARNESS_EXTEND="tools/*"
+  _refs "$(_head)"
+  _refs_are ""
+}
+
+@test "resolve_refs emits a referenced instructions-tier path as critical ref" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash .claude/commands/run.sh"}'
+  _commit "seed"
+  [ "$(_tier .claude/commands/run.sh)" = "instructions" ]
+  _in M 100644 .claude/commands/run.sh
+  _refs "$(_head)"
+  _refs_are "M|100644|.claude/commands/run.sh||critical|ref"
+}
+
+@test "resolve_refs keeps the symlink flag on a referenced symlink" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash tools/link.sh"}'
+  _commit "seed"
+  _in M 120000 tools/link.sh real.sh
+  _refs "$(_head)"
+  _refs_are "M|120000|tools/link.sh|real.sh|critical|symlink,ref"
+}
+
+@test "resolve_refs treats regex characters in paths literally" {
+  _ref_init
+  _put .claude/settings.json '{"c1": "bash a.b[1].sh", "c2": "bash x+(y)*.sh"}'
+  _commit "seed"
+  _in M 100644 "a.b[1].sh"
+  _in M 100644 "aXb1.sh"
+  _in M 100644 "x+(y)*.sh"
+  _in M 100644 "xx(y).sh"
+  _refs "$(_head)"
+  _refs_are "$(printf 'M|100644|a.b[1].sh||critical|ref\nM|100644|x+(y)*.sh||critical|ref')"
+}
+
+@test "resolve_refs resolves 5 000 changed paths with a constant number of git calls" {
+  _ref_init
+  {
+    printf '{"hooks": [\n'
+    i=10
+    while [ "$i" -le 5000 ]; do
+      printf '"bash gen/f%04d.sh",\n' "$i"
+      i=$((i + 10))
+    done
+    printf '""]}\n'
+  } > "$BATS_TEST_TMPDIR/settings.json"
+  mkdir -p "$REPO/.claude"
+  cp "$BATS_TEST_TMPDIR/settings.json" "$REPO/.claude/settings.json"
+  _commit "seed"
+  i=1
+  while [ "$i" -le 5000 ]; do
+    _rec M 100644 "$(printf 'gen/f%04d.sh' "$i")"
+    i=$((i + 1))
+  done > "$BATS_TEST_TMPDIR/in"
+  _git_logger
+  H=$(_head)
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _refs "$H"
+  expected=$(i=10; while [ "$i" -le 5000 ]; do
+    printf 'M|100644|gen/f%04d.sh||critical|ref\n' "$i"; i=$((i + 10)); done)
+  _refs_are "$expected"
+  [ "$(printf '%s\n' "$REFS" | wc -l | tr -d ' ')" = "500" ]
+  calls=$(wc -l < "$BATS_TEST_TMPDIR/git.log" | tr -d ' ')
+  [ "$calls" -le 6 ] || { cat "$BATS_TEST_TMPDIR/git.log" >&2; return 1; }
+}
+
+@test "resolve_refs runs every git call with GIT_NO_LAZY_FETCH=1" {
+  _ref_init
+  _put .claude/settings.json "$_SETTINGS_PRETTY"
+  _put_size .github/setup.js 1048577
+  _commit "seed"
+  _in M 100644 .github/setup.js
+  _git_logger
+  H=$(_head)
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _refs "$H"
+  _has "$REFS" "|ref,size(1025)"
+  log=$(cat "$BATS_TEST_TMPDIR/git.log")
+  _has "$log" "1 ls-tree"
+  _has "$log" "1 cat-file"
+  _lacks "$log" "unset"
+}
+
+@test "resolve_refs skips a missing Set C blob and still searches the other files" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash tools/gone.sh"}'
+  _put .mcp.json '{"command": "tools/m.js"}'
+  _commit "seed"
+  oid=$(git -C "$REPO" rev-parse HEAD:.claude/settings.json)
+  rm -f "$REPO/.git/objects/${oid:0:2}/${oid:2}"
+  run ! git -C "$REPO" cat-file -e "$oid"
+  _in M 100644 tools/gone.sh
+  _in M 100644 tools/m.js
+  _refs "$(_head)"
+  [ "$REF_STATUS" -eq 0 ]
+  [ "$REFS" = "M|100644|tools/m.js||critical|ref" ]
+  [ "$(printf '%s\n' "$REF_ERR" | wc -l | tr -d ' ')" = "1" ]
+  _has "$REF_ERR" "tcs-git-helpers: harness check — 1 harness file(s) not searched for references"
+}
+
+@test "resolve_refs INDEX mode reads configs from the index, not HEAD or the working tree" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash tools/head.sh"}'
+  _commit "seed"
+  _put .claude/settings.json '{"command": "bash tools/index.sh"}'
+  git -C "$REPO" add .claude/settings.json
+  _put .claude/settings.json '{"command": "bash tools/worktree.sh"}'
+  _in M 100644 tools/head.sh
+  _in M 100644 tools/index.sh
+  _in M 100644 tools/worktree.sh
+  _refs INDEX
+  _refs_are "M|100644|tools/index.sh||critical|ref"
+}
+
+@test "resolve_refs INDEX mode reports the size of the staged blob" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash tools/big.sh"}'
+  _put_size tools/big.sh 1048577
+  git -C "$REPO" add -A
+  _put tools/big.sh "small"
+  _in A 100644 tools/big.sh
+  _refs INDEX
+  _refs_are "A|100644|tools/big.sh||critical|ref,size(1025)"
+}
+
+@test "resolve_refs adds a size flag only above 1 MiB" {
+  _ref_init
+  _put .claude/settings.json '{"c1": "bash tools/over.sh", "c2": "bash tools/exact.sh"}'
+  _put_size tools/over.sh 1048577
+  _put_size tools/exact.sh 1048576
+  _commit "seed"
+  _in A 100644 tools/over.sh
+  _in A 100644 tools/exact.sh
+  _refs "$(_head)"
+  _refs_are "$(printf 'A|100644|tools/over.sh||critical|ref,size(1025)\nA|100644|tools/exact.sh||critical|ref')"
+}
+
+@test "resolve_refs skips a Set C blob over 1 MiB with one note and searches the rest" {
+  _ref_init
+  _put .claude/settings.json '{"command": "bash tools/seen.sh"}'
+  mkdir -p "$REPO/.claude/hooks"
+  { printf 'bash tools/hidden.sh\n'; head -c 1048576 /dev/zero | tr '\0' a; } \
+    > "$REPO/.claude/hooks/big.sh"
+  _commit "seed"
+  _in M 100644 tools/seen.sh
+  _in M 100644 tools/hidden.sh
+  _refs "$(_head)"
+  [ "$REF_STATUS" -eq 0 ]
+  [ "$REFS" = "M|100644|tools/seen.sh||critical|ref" ]
+  [ "$(printf '%s\n' "$REF_ERR" | wc -l | tr -d ' ')" = "1" ]
+  _has "$REF_ERR" "tcs-git-helpers: harness check — 1 harness file(s) not searched for references"
+}
+
+@test "resolve_refs prints nothing when nothing is referenced and removes its temp files" {
+  _ref_init
+  _put .claude/settings.json "$_SETTINGS_PRETTY"
+  _commit "seed"
+  _in M 100644 tools/unrelated.sh
+  real_mktemp=$(command -v mktemp)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nf=$("%s" "$@") || exit 1\nprintf "%%s\\n" "$f" >> "%s"\nprintf "%%s\\n" "$f"\n' \
+    "$real_mktemp" "$BATS_TEST_TMPDIR/mktemp.log" > "$BATS_TEST_TMPDIR/bin/mktemp"
+  chmod +x "$BATS_TEST_TMPDIR/bin/mktemp"
+  H=$(_head)
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _refs "$H"
+  _refs_are ""
+  [ ! -s "$BATS_TEST_TMPDIR/refs.out" ]
+  [ -s "$BATS_TEST_TMPDIR/mktemp.log" ]
+  while IFS= read -r f; do
+    [ -e "$f" ] && { echo "left behind: $f" >&2; return 1; }
+  done < "$BATS_TEST_TMPDIR/mktemp.log"
+  return 0
+}
+
+@test "resolve_refs with an empty or option-like revision prints usage and returns 2" {
+  _ref_init
+  _in M 100644 tools/x.sh
+  for r in '' -x --output=/tmp/x; do
+    _refs "$r"
+    [ "$REF_STATUS" -eq 2 ] || { echo "status for [$r]: $REF_STATUS" >&2; return 1; }
+    [ -z "$REFS" ] || { echo "out for [$r]: $REFS" >&2; return 1; }
+    _has "$REF_ERR" "usage: harness_resolve_refs"
+  done
 }

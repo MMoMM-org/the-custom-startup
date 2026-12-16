@@ -137,13 +137,56 @@ _harness_resolve_target() {
   _harness_resolved=$out
 }
 
+# Tier and flags of one change record into _harness_tier and _harness_flags.
+# $1 status, $2 mode, $3 path, $4 target, $5/$6 lower-cased extend/exclude
+# glob lists. _harness_tier is "" for a path outside every harness location;
+# _harness_flags is set either way.
+_harness_record_tier() {
+  local lp tier flags="" kind=""
+  _harness_lower_into "$3"; lp=$_harness_lc
+  case "$2" in 120000|160000) kind=link ;; esac
+
+  _harness_path_tier "$lp" "$kind"
+  tier=$_harness_tier
+
+  if [ "$2" = "120000" ]; then
+    flags=symlink
+    [ -z "$tier" ] || tier=critical
+    _harness_lower_into "$4"
+    if _harness_resolve_target "$lp" "$_harness_lc"; then
+      _harness_path_tier "$_harness_resolved" link
+      [ -z "$_harness_tier" ] || tier=critical
+    else
+      tier=critical
+    fi
+  fi
+
+  if _harness_glob_any "$lp" "$5"; then
+    tier=critical
+  fi
+  if [ "$tier" = "instructions" ] && _harness_glob_any "$lp" "$6"; then
+    tier=""
+  fi
+
+  if [ "$1" = "D" ]; then
+    flags="${flags:+$flags,}deleted"
+  else
+    case "/$lp" in
+      */.claude/settings.local.json)
+        flags="${flags:+$flags,}suspicious(normally untracked)" ;;
+    esac
+  fi
+  _harness_tier=$tier
+  _harness_flags=$flags
+}
+
 # stdin: NUL-terminated collect records. stdout: classified records (see
 # layout above); records outside every harness location are dropped.
 # Reads HARNESS_EXTEND / HARNESS_EXCLUDE (newline glob lists, harness-paths
 # "+" and "-" rules): extensions promote to critical, exclusions drop
 # instruction records only.
 harness_classify() {
-  local rec rest status mode path target lp tier flags kind extend exclude
+  local rec rest status mode path target extend exclude
   extend=$(_harness_lower "${HARNESS_EXTEND:-}")
   exclude=$(_harness_lower "${HARNESS_EXCLUDE:-}")
   while IFS= read -r -d '' rec; do
@@ -151,43 +194,10 @@ harness_classify() {
     status=${rec%%$'\t'*}; rest=${rec#*$'\t'}
     mode=${rest%%$'\t'*}; rest=${rest#*$'\t'}
     target=${rest##*$'\t'}; path=${rest%$'\t'*}
-    _harness_lower_into "$path"; lp=$_harness_lc
-    flags=""
-    kind=""
-    case "$mode" in 120000|160000) kind=link ;; esac
-
-    _harness_path_tier "$lp" "$kind"
-    tier=$_harness_tier
-
-    if [ "$mode" = "120000" ]; then
-      flags=symlink
-      [ -z "$tier" ] || tier=critical
-      _harness_lower_into "$target"
-      if _harness_resolve_target "$lp" "$_harness_lc"; then
-        _harness_path_tier "$_harness_resolved" link
-        [ -z "$_harness_tier" ] || tier=critical
-      else
-        tier=critical
-      fi
-    fi
-
-    if _harness_glob_any "$lp" "$extend"; then
-      tier=critical
-    fi
-    if [ "$tier" = "instructions" ] && _harness_glob_any "$lp" "$exclude"; then
-      tier=""
-    fi
-    [ -n "$tier" ] || continue
-
-    if [ "$status" = "D" ]; then
-      flags="${flags:+$flags,}deleted"
-    else
-      case "/$lp" in
-        */.claude/settings.local.json)
-          flags="${flags:+$flags,}suspicious(normally untracked)" ;;
-      esac
-    fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\0' "$status" "$mode" "$path" "$target" "$tier" "$flags"
+    _harness_record_tier "$status" "$mode" "$path" "$target" "$extend" "$exclude"
+    [ -n "$_harness_tier" ] || continue
+    printf '%s\t%s\t%s\t%s\t%s\t%s\0' "$status" "$mode" "$path" "$target" \
+      "$_harness_tier" "$_harness_flags"
   done
 }
 
@@ -490,5 +500,198 @@ harness_load_config() {
     _harness_cfg_rules "$tmp"
   fi
   rm -f "$tmp"
+  return 0
+}
+
+# Reference resolution limits (SDD Example: Reference resolution, ADR-5).
+_HARNESS_REF_MAX_BLOB=1048576      # per Set C blob
+_HARNESS_REF_MAX_TOTAL=8388608     # all Set C blobs together
+_HARNESS_REF_MAX_FILES=1000        # Set C blobs read
+_HARNESS_REF_MAX_PASSES=4          # grep passes with removal
+_HARNESS_REF_SIZE_NOTE=1048576     # a referenced file above this gets size(<KiB>)
+
+# Set C (ADR-5) as an ERE over one ls-tree / ls-files line, after the TAB:
+# agent settings files, MCP lists, .vscode/tasks.json and every file under
+# .claude/hooks/, at any depth. Matched case-insensitively.
+_HARNESS_REF_SETC='	(.*/)?(\.claude/settings\.json|\.claude/settings\.local\.json|\.mcp\.json|\.gemini/settings\.json|\.cursor/mcp\.json|\.vscode/tasks\.json|\.claude/hooks/.+)$'
+
+# Normalise stdin to stdout, line by line and linear: JSON "\/" -> "/",
+# runs of "/" -> "/", runs of "./" -> "./", then drop "./" at the start of a
+# line or after a byte that cannot end a name (keeps "../" and "a./b").
+_harness_ref_normalise() {
+  LC_ALL=C sed -e 's#\\/#/#g' -e 's#//*#/#g' -e 's#\(\./\)\(\./\)*#./#g' \
+    -e 's#^\./##' -e 's#\([^._[:alnum:]-]\)\./#\1#g'
+}
+
+# Write the normalised content of Set C in tree <rev> (or the index when
+# <rev> is empty) to file $2, each blob framed by empty lines so no match
+# spans two blobs. Directory $3 holds scratch files. Blobs that are
+# missing, over a limit or unreadable are skipped with one stderr line.
+_harness_ref_haystack() {
+  local rev="$1" hay="$2" dir="$3" oid size count=0 total=0 skipped=0
+  if [ -n "$rev" ]; then
+    GIT_NO_LAZY_FETCH=1 git ls-tree -r -z --full-tree "$rev" 2>/dev/null \
+      | tr '\0\n' '\n\0' \
+      | grep -a -i -E "^100(644|755) blob [0-9a-f]+$_HARNESS_REF_SETC" \
+      | cut -f1 | cut -d' ' -f3 | sort -u > "$dir/oids"
+  else
+    GIT_NO_LAZY_FETCH=1 git ls-files -z -s 2>/dev/null \
+      | tr '\0\n' '\n\0' \
+      | grep -a -i -E "^100(644|755) [0-9a-f]+ [0-3]$_HARNESS_REF_SETC" \
+      | cut -f1 | cut -d' ' -f2 | sort -u > "$dir/oids"
+  fi
+  : > "$dir/keep"
+  if [ -s "$dir/oids" ]; then
+    GIT_NO_LAZY_FETCH=1 git cat-file --batch-check='%(objectname) %(objectsize)' \
+      < "$dir/oids" > "$dir/sizes" 2>/dev/null || : > "$dir/sizes"
+    while read -r oid size; do
+      case "$size" in ''|*[!0123456789]*) skipped=$((skipped + 1)); continue ;; esac
+      count=$((count + 1))
+      if [ "$count" -gt "$_HARNESS_REF_MAX_FILES" ] \
+         || [ "$size" -gt "$_HARNESS_REF_MAX_BLOB" ] \
+         || [ $((total + size)) -gt "$_HARNESS_REF_MAX_TOTAL" ]; then
+        skipped=$((skipped + 1)); continue
+      fi
+      total=$((total + size))
+      printf '%s\n' "$oid"
+    done < "$dir/sizes" > "$dir/keep"
+  fi
+  if [ -s "$dir/keep" ]; then
+    # %(rest) is empty for a bare object id: each blob is "\n<content>\n".
+    GIT_NO_LAZY_FETCH=1 git cat-file --batch='%(rest)' < "$dir/keep" 2>/dev/null \
+      | _harness_ref_normalise > "$hay"
+  else
+    : > "$hay"
+  fi
+  [ "$skipped" -eq 0 ] || printf 'tcs-git-helpers: harness check \342\200\224 %s harness file(s) not searched for references (too large, missing or over the limit)\n' \
+    "$skipped" >&2
+}
+
+# harness_resolve_refs <after|INDEX>   (SDD Example: Reference resolution,
+# ADR-5; PRD Feature 3, AC-8.2)
+# stdin: all changed records of the operation as collect records
+#   (<status>\t<mode>\t<path>\t<target>, NUL-terminated).
+# stdout: one classified record per changed path that the normalised
+#   content of Set C in <after> (INDEX: the index) names:
+#   <status>\t<mode>\t<path>\t<target>\tcritical\t<flags>, in input order,
+#   flags = the classify flags plus "ref", plus "size(<KiB, rounded up>)"
+#   when the file is larger than 1 MiB.
+# Only non-deleted paths of at least 4 bytes, without a newline, that
+# classify does not already make critical are searched; a path classify
+# reports as critical is never emitted here. Merge rule for the caller: a
+# path classify reports as "instructions" and this function emits as
+# critical/ref appears in both streams - drop the instructions record.
+# Matching is case-insensitive substring matching (over-reporting is
+# accepted). grep -o reports one match per position, so a needle inside or
+# overlapping another match is hidden; matched needles are removed and the
+# search repeats, at most _HARNESS_REF_MAX_PASSES times (one stderr line
+# when the cap stops it). Returns 0, or 2 on a usage error.
+harness_resolve_refs() {
+  local LC_ALL=C rev="" dir rec rest status mode path target extend exclude
+  local pass=0 found=0 want n size kib flags
+  export LC_ALL    # children (grep -i, tr, sed, sort) must see C as well
+  case "${1:-}" in
+    ''|-*)
+      printf 'usage: harness_resolve_refs <after|INDEX>\n' >&2
+      return 2 ;;
+    INDEX) ;;
+    *)
+      _harness_rev_into "$1"; rev=$_harness_rev
+      if [ -z "$rev" ]; then
+        printf 'tcs-git-helpers: harness check \342\200\224 reference check skipped: %s is not a commit\n' \
+          "$(harness_sanitize "$1")" >&2
+        return 0
+      fi ;;
+  esac
+  dir=$(mktemp -d 2>/dev/null) || dir=""
+  if [ -z "$dir" ]; then
+    printf 'tcs-git-helpers: harness check \342\200\224 reference check skipped: could not create a temp directory\n' >&2
+    return 0
+  fi
+
+  # Needles: line i of needles.raw belongs to record i of recs.
+  extend=$(_harness_lower "${HARNESS_EXTEND:-}")
+  exclude=$(_harness_lower "${HARNESS_EXCLUDE:-}")
+  while IFS= read -r -d '' rec; do
+    case "$rec" in *$'\t'*$'\t'*$'\t'*) ;; *) continue ;; esac
+    status=${rec%%$'\t'*}; rest=${rec#*$'\t'}
+    mode=${rest%%$'\t'*}; rest=${rest#*$'\t'}
+    target=${rest##*$'\t'}; path=${rest%$'\t'*}
+    [ "$status" != "D" ] && [ "${#path}" -ge 4 ] || continue
+    case "$path" in *$'\n'*) continue ;; esac
+    _harness_record_tier "$status" "$mode" "$path" "$target" "$extend" "$exclude"
+    [ "$_harness_tier" != "critical" ] || continue
+    printf '%s\t%s\t%s\t%s\t%s\0' "$status" "$mode" "$path" "$target" "$_harness_flags" >&3
+    printf '%s\n' "$path" >&4
+  done 3> "$dir/recs" 4> "$dir/needles.raw"
+
+  if [ -s "$dir/needles.raw" ]; then
+    _harness_ref_haystack "$rev" "$dir/hay" "$dir"
+  fi
+  if [ -s "$dir/needles.raw" ] && [ -s "$dir/hay" ]; then
+    _harness_ref_normalise < "$dir/needles.raw" > "$dir/needles"
+    cp "$dir/needles" "$dir/remaining"
+    : > "$dir/marked"
+    while [ -s "$dir/remaining" ] && [ "$pass" -lt "$_HARNESS_REF_MAX_PASSES" ]; do
+      pass=$((pass + 1))
+      { grep -F -o -i -f "$dir/remaining" "$dir/hay" || :; } | sort -u > "$dir/hits"
+      if [ ! -s "$dir/hits" ]; then found=0; break; fi
+      found=1
+      cat "$dir/hits" >> "$dir/marked"
+      grep -F -x -i -v -f "$dir/hits" "$dir/remaining" > "$dir/rest" || :
+      mv "$dir/rest" "$dir/remaining"
+    done
+    if [ "$found" -eq 1 ] && [ "$pass" -ge "$_HARNESS_REF_MAX_PASSES" ] \
+       && [ -s "$dir/remaining" ]; then
+      printf 'tcs-git-helpers: harness check \342\200\224 reference check stopped after %s passes; overlapping changed paths may hide further references\n' \
+        "$_HARNESS_REF_MAX_PASSES" >&2
+    fi
+
+    # Line numbers of marked needles, ascending; one merge walk over recs.
+    { grep -F -x -i -n -f "$dir/marked" "$dir/needles" || :; } | cut -d: -f1 > "$dir/lines"
+    : > "$dir/hitrecs"
+    : > "$dir/objs"
+    if [ -s "$dir/lines" ]; then
+      n=0
+      exec 5< "$dir/lines"
+      IFS= read -r want <&5 || want=""
+      while [ -n "$want" ] && IFS= read -r -d '' rec; do
+        n=$((n + 1))
+        [ "$n" -eq "$want" ] || continue
+        printf '%s\0' "$rec" >> "$dir/hitrecs"
+        rest=${rec#*$'\t'}; mode=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}; path=${rest%$'\t'*}; path=${path%$'\t'*}
+        if [ "$mode" = "160000" ]; then
+          printf '\n'                        # gitlink: no blob, never read
+        else
+          printf '%s:%s\n' "$rev" "$path"    # INDEX: ":<path>"
+        fi >> "$dir/objs"
+        IFS= read -r want <&5 || want=""
+      done < "$dir/recs"
+      exec 5<&-
+    fi
+
+    if [ -s "$dir/hitrecs" ]; then
+      GIT_NO_LAZY_FETCH=1 git cat-file --batch-check='%(objectsize)' \
+        < "$dir/objs" > "$dir/objsizes" 2>/dev/null || : > "$dir/objsizes"
+      exec 5< "$dir/objsizes"
+      while IFS= read -r -d '' rec; do
+        IFS= read -r size <&5 || size=""
+        flags=${rec##*$'\t'}
+        flags="${flags:+$flags,}ref"
+        case "$size" in
+          ''|*[!0123456789]*) ;;
+          *)
+            if [ "$size" -gt "$_HARNESS_REF_SIZE_NOTE" ]; then
+              kib=$(( (size + 1023) / 1024 ))
+              flags="$flags,size($kib)"
+            fi ;;
+        esac
+        printf '%s\tcritical\t%s\0' "${rec%$'\t'*}" "$flags"
+      done < "$dir/hitrecs"
+      exec 5<&-
+    fi
+  fi
+  rm -rf "$dir"
   return 0
 }
