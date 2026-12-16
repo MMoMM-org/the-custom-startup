@@ -792,7 +792,7 @@ _harness_render_tag() {
 _harness_render_sorted() {
   local mode="$1" a="$2" b="$3" rec bkt op=merge range diff stat
   local crit=-1 crit_total=0 crit_shown=0 inst_total=0 insp_total=0
-  local inst="" insp="" cut=0 more=""
+  local inst="" insp="" cut=0 more="" extra=0 dash=$'\342\200\224'
   _harness_escaped=0
   [ "${HARNESS_OP:-merge}" != "checkout" ] || op=checkout
   if [ "$mode" = "INDEX" ]; then
@@ -842,13 +842,15 @@ _harness_render_sorted() {
     inst="$inst (+$((inst_total - _HARNESS_MAX_INSTRUCTIONS)) more)"; cut=1
   fi
   if [ "$insp_total" -gt "$_HARNESS_MAX_INSPECT" ]; then
-    insp="$insp (+$((insp_total - _HARNESS_MAX_INSPECT)) more paths)"; cut=1
+    extra=$((insp_total - _HARNESS_MAX_INSPECT)); cut=1
   fi
   [ "$crit_total" -le "$crit_shown" ] || cut=1
   [ "$_harness_escaped" -eq 0 ] || cut=1
 
   if [ "$crit" -eq 0 ]; then
-    [ "$cut" -eq 0 ] || more=" $(printf '\342\200\224') all changes: $stat"
+    # The path count follows an em dash, outside the pasteable command.
+    [ "$extra" -eq 0 ] || more=" $dash (+$extra more paths)"
+    [ "$cut" -eq 0 ] || more="$more $dash all changes: $stat"
     printf 'tcs-git-helpers: agent instruction files changed (%s):%s \342\200\224 inspect: %s --%s%s\n' \
       "$range" "$inst" "$diff" "$insp" "$more" >&2
     return 0
@@ -860,6 +862,9 @@ _harness_render_sorted() {
   fi
   [ "$inst_total" -eq 0 ] || printf 'tcs-git-helpers:   instructions:%s\n' "$inst" >&2
   printf 'tcs-git-helpers:   inspect: %s --%s\n' "$diff" "$insp" >&2
+  # On its own line: a count inside the command would break the paste.
+  [ "$extra" -eq 0 ] \
+    || printf 'tcs-git-helpers:   (+%s more paths \342\200\224 see "all changes")\n' "$extra" >&2
   [ "$cut" -eq 0 ] || printf 'tcs-git-helpers:   all changes: %s\n' "$stat" >&2
   if [ "$mode" = "RANGE" ]; then
     if [ "$op" = "merge" ]; then
@@ -967,8 +972,10 @@ _harness_check_skip() {
 # (SDD Internal API, Runtime View, Complex Logic steps 1-5)
 # RANGE / INDEX: harness_load_config (before tree: <a>, INDEX: <head>) ->
 #   collect -> classify -> resolve_refs (<b>, INDEX: the index) -> merge ->
-#   render. A check disabled in the before tree prints one line and nothing
-#   else. SKIP prints one skip line and reads no config.
+#   render. Diagnostics of these stages (config skip lines, reference
+#   check notes) are printed after the warning. A check disabled in the
+#   before tree prints one line and nothing else. SKIP prints one skip line
+#   and reads no config.
 # Reads HARNESS_OP / HARNESS_PREV (see harness_render); HARNESS_PREV is
 #   shortened, and dropped when it does not name a commit.
 # Writes only to stderr, never to stdout. Returns 0, or 2 on a usage error.
@@ -1007,28 +1014,34 @@ _harness_check_run() {
     fi
   fi
 
-  harness_load_config "$a"
-  if [ "$HARNESS_ENABLED" = "0" ]; then
-    printf 'tcs-git-helpers: harness check disabled by .githooks/.config\n' >&2
-    return 0
-  fi
   dir=$(mktemp -d 2>/dev/null) || dir=""
   if [ -z "$dir" ]; then
     _harness_check_skip "could not create a temp directory"
     return 0
   fi
+  # Diagnostics of the stages go to $dir/diag and are printed after the
+  # warning: a pull can provoke them, and they must never push the
+  # .githooks/ entries down (PRD AC-5.1).
+  harness_load_config "$a" 2> "$dir/diag"
+  if [ "$HARNESS_ENABLED" = "0" ]; then
+    cat "$dir/diag" >&2
+    rm -rf "$dir"
+    printf 'tcs-git-helpers: harness check disabled by .githooks/.config\n' >&2
+    return 0
+  fi
   if [ "$mode" = "RANGE" ]; then
-    harness_collect RANGE "$a" "$b" > "$dir/recs" || st=$?
+    harness_collect RANGE "$a" "$b" > "$dir/recs" 2>> "$dir/diag" || st=$?
   else
-    harness_collect INDEX "$a" > "$dir/recs" || st=$?
+    harness_collect INDEX "$a" > "$dir/recs" 2>> "$dir/diag" || st=$?
   fi
   if [ "$st" -ne 0 ]; then
+    cat "$dir/diag" >&2
     rm -rf "$dir"
     _harness_check_skip "could not list the changes (git exit $st)"
     return 0
   fi
-  harness_classify < "$dir/recs" > "$dir/cls"
-  harness_resolve_refs "${b:-INDEX}" < "$dir/recs" > "$dir/refs"
+  harness_classify < "$dir/recs" > "$dir/cls" 2>> "$dir/diag"
+  harness_resolve_refs "${b:-INDEX}" < "$dir/recs" > "$dir/refs" 2>> "$dir/diag"
 
   if [ -n "${HARNESS_PREV:-}" ]; then
     _harness_rev_into "$HARNESS_PREV"
@@ -1039,10 +1052,12 @@ _harness_check_run() {
   if [ "$mode" = "RANGE" ]; then
     sa=$(GIT_NO_LAZY_FETCH=1 git rev-parse --short "$a" 2>/dev/null) || sa=$a
     sb=$(GIT_NO_LAZY_FETCH=1 git rev-parse --short "$b" 2>/dev/null) || sb=$b
-    _harness_merge "$dir" | HARNESS_PREV=$sp harness_render RANGE "$sa" "$sb"
+    _harness_merge "$dir" 2>> "$dir/diag" \
+      | HARNESS_PREV=$sp harness_render RANGE "$sa" "$sb"
   else
-    _harness_merge "$dir" | HARNESS_PREV=$sp harness_render INDEX "$a"
+    _harness_merge "$dir" 2>> "$dir/diag" | HARNESS_PREV=$sp harness_render INDEX "$a"
   fi
+  cat "$dir/diag" >&2
   rm -rf "$dir"
   return 0
 }

@@ -2145,7 +2145,10 @@ $_AGENT"
   _render RANGE abc1234 def5678
   [ "$RSTDOUT_BYTES" -eq 0 ]
   _has "$RERR" "inspect: git diff abc1234 def5678 -- '.claude/hooks/a.sh' '.claude/hooks/b.sh' '.claude/hooks/c.sh' 'd1/CLAUDE.md'"
-  _has "$RERR" "'d17/CLAUDE.md' (+8 more paths)"
+  insp=$(printf '%s\n' "$RERR" | grep -F 'tcs-git-helpers:   inspect: ')
+  [ "${insp##* }" = "'d17/CLAUDE.md'" ] || { echo "inspect=[$insp]" >&2; return 1; }
+  [ "$(_line_of "$RERR" "tcs-git-helpers:   (+8 more paths — see \"all changes\")")" -eq \
+    $(( $(_line_of "$RERR" "tcs-git-helpers:   inspect: ") + 1 )) ]
   _lacks "$RERR" "-- '.claude/hooks/a.sh' '.claude/hooks/b.sh' '.claude/hooks/c.sh' 'd1/CLAUDE.md' 'd2/CLAUDE.md' 'd3/CLAUDE.md' 'd4/CLAUDE.md' 'd5/CLAUDE.md' 'd6/CLAUDE.md' 'd7/CLAUDE.md' 'd8/CLAUDE.md' 'd9/CLAUDE.md' 'd10/CLAUDE.md' 'd11/CLAUDE.md' 'd12/CLAUDE.md' 'd13/CLAUDE.md' 'd14/CLAUDE.md' 'd15/CLAUDE.md' 'd16/CLAUDE.md' 'd17/CLAUDE.md' 'd18"
 }
 
@@ -2587,4 +2590,69 @@ _short() {
   [ "$out" = "M|100644|docs/CLAUDE.md||instructions|
 M|100644|AGENTS.md||instructions|
 M|100644|docs/claude.md||critical|ref" ] || { printf 'got:\n%s\n' "$out" >&2; return 1; }
+}
+
+@test "render inspect commands stay valid shell when more than 20 paths are cut" {
+  i=1
+  while [ "$i" -le 25 ]; do _crit ".claude/hooks/it's $i.sh"; i=$((i + 1)); done
+  _render RANGE abc1234 def5678
+  [ "$RSTDOUT_BYTES" -eq 0 ]
+  cmd=$(printf '%s\n' "$RERR" | grep -F 'tcs-git-helpers:   inspect: ' | sed 's/^tcs-git-helpers:   inspect: //')
+  [ -n "$cmd" ]
+  bash -n -c "$cmd" || { echo "not valid shell: $cmd" >&2; return 1; }
+  _lacks "$cmd" "more paths"
+  _has "$RERR" "tcs-git-helpers:   (+5 more paths — see \"all changes\")"
+
+  : > "$BATS_TEST_TMPDIR/rin"
+  i=1
+  while [ "$i" -le 25 ]; do _inst "d$i/CLAUDE.md"; i=$((i + 1)); done
+  _render RANGE abc1234 def5678
+  [ "$RSTDOUT_BYTES" -eq 0 ]
+  [ "$(_n_lines "$RERR")" -eq 1 ]
+  cmd=${RERR#* — inspect: }
+  cmd=${cmd%% — *}
+  bash -n -c "$cmd" || { echo "not valid shell: $cmd" >&2; return 1; }
+  _lacks "$cmd" "more paths"
+  _has "$RERR" "'d20/CLAUDE.md' — (+5 more paths) — all changes: git diff --stat abc1234 def5678"
+}
+
+@test "check prints diagnostics after the warning so .githooks/ entries come first" {
+  _chk_init
+  mkdir -p "$REPO/.githooks"
+  printf 'garbage line\n' > "$REPO/.githooks/harness-paths"
+  _put .claude/settings.json '"bash tools/a1.sh"'
+  _put .mcp.json '"bash tools/a2.sh"'
+  _commit "seed"
+  A=$(_head)
+  _put .githooks/x 'echo planted'
+  _put tools/a1.sh 'x'
+  _put tools/a2.sh 'x'
+  _commit "pull"
+  _HARNESS_REF_MAX_FILES=1
+  _chk RANGE "$A" "$(_head)"
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  [ "$CSTATUS" -eq 0 ]
+  first=$(printf '%s\n' "$CERR" | head -n 1)
+  _has "$first" "agent harness changed by this merge"
+  g=$(_line_of "$CERR" "critical: '.githooks/x'")
+  d1=$(_line_of "$CERR" "harness file(s) not searched")
+  d2=$(_line_of "$CERR" "harness config skipped")
+  [ "$g" -eq 2 ]
+  [ "$d1" -gt "$(_line_of "$CERR" "$_AGENT")" ]
+  [ "$d2" -gt "$(_line_of "$CERR" "$_AGENT")" ]
+}
+
+@test "check without a warning still prints its diagnostics" {
+  _chk_init
+  mkdir -p "$REPO/.githooks"
+  printf 'garbage line\n' > "$REPO/.githooks/harness-paths"
+  _commit "seed"
+  A=$(_head)
+  _put src/a.c 'x'
+  _commit "pull"
+  _chk RANGE "$A" "$(_head)"
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  [ "$CSTATUS" -eq 0 ]
+  [ "$(_n_lines "$CERR")" -eq 1 ]
+  _has "$CERR" "harness config skipped"
 }
