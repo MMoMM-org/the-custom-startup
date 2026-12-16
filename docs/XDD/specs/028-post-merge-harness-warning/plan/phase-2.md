@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Hook integration and installation"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 2
 ---
@@ -56,6 +56,6 @@ Wires the library into git: setup installs the new files and records their hashe
   4. Validate: githooks_post_checkout.bats passes; hooks-runtime-contract.bats covers the new hook
   5. Success: `[ref: PRD/AC-2.1, AC-2.2, AC-2.3, AC-2.4, AC-7.4]`
 
-- [ ] **T2.4 Phase Validation** `[activity: validate]`
+- [x] **T2.4 Phase Validation** `[activity: validate]`
 
   - Run `./scripts/dev/test.sh`. Install the bundle into a scratch repository with git-setup and perform a real `git pull` carrying an AI-Hulud-shaped commit; confirm the warning and the tamper notice by hand. shellcheck clean when available.

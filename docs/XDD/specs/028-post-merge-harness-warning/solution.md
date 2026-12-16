@@ -310,7 +310,7 @@ Requirement ownership (each PRD feature has exactly one owning component; others
 ```
 plugins/tcs-git-helpers/
 ├── templates/githooks/
-│   ├── post-merge                 # MODIFY: inline integrity gate; harness check before stale-branch; each in a subshell
+│   ├── post-merge                 # MODIFY: inline integrity gate; harness check in a subshell (loads its own libs); stale-branch in its own subshell (loads lib-bundle.sh)
 │   ├── post-checkout              # NEW: inline integrity gate; harness check for branch checkouts
 │   ├── lib-harness.sh             # NEW: range, config, collect, classify, refs, render, sanitize
 │   ├── lib-config-parser.sh       # MODIFY: TCS_ENABLE_HARNESS_CHECK in allowlist + 0|1 validator
@@ -373,13 +373,17 @@ interfaces:
 
 ```yaml
 File: .git/tcs-git-helpers/hooks.manifest   (NEW; under `git rev-parse --git-common-dir`)
-  format: one entry per line, "<blob-id> <relative-path>"; LF; no comments
+  format: one entry per line, "<blob-id> <name>"; <blob-id> = 40 or 64 lower-case hex; <name> = file name relative to
+          .githooks/ (no directories, characters [A-Za-z0-9._-], no leading "." or "-"); no other fields; LF; no comments;
+          a line of any other shape is not checked and is counted in one notice
   entries: post-merge, post-checkout, pre-commit, pre-push, commit-msg,
            lib-bundle.sh, lib-config-parser.sh, lib-harness.sh, tcs-git-helpers-version
   blob-id: `git hash-object --no-filters .githooks/<file>` of the INSTALLED bytes
   writer: install_files.sh, after copy + sed substitution, inside the ADR-11 subshell, atomic (.tmp -> mv)
   readers: Integrity Gate in post-merge and post-checkout
-  unknown files: any executable regular file in .githooks/ not named in the manifest is reported by the gate
+  unknown files: any executable regular file in .githooks/ not named in the manifest is reported by the gate;
+                 dotfiles and non-regular files are not scanned (git never runs them as hooks);
+                 a manifest-named file that is missing counts as tamper
 
 File: .githooks/harness-paths   (NEW, optional, tracked; read from the BEFORE tree only)
   grammar: one rule per line; "#" comment; blank ignored
@@ -649,8 +653,8 @@ Rules:
 
 #### Primary Flow: Owner runs `git pull` that brings a planted hook
 1. User runs `git pull`; git fast-forwards and invokes `.githooks/post-merge 0`.
-2. Integrity Gate hashes installed files and compares with the manifest; mismatches, symlinks, missing exec bits and unknown executables → tamper notice.
-3. Range Resolver returns `RANGE A B`.
+2. Integrity Gate (inline, no library sourced yet) hashes installed files and compares with the manifest; mismatches, missing files, symlinks, missing exec bits and unknown executables → tamper notice.
+3. Harness stage (subshell) sources `lib-config-parser.sh` and `lib-harness.sh`; Range Resolver returns `RANGE A B`.
 4. Config Loader reads `.config` and `harness-paths` from `A`.
 5. Change Collector lists changed records; Classifier and Reference Resolver tier them.
 6. Reporter prints the warning to stderr.
@@ -668,12 +672,12 @@ sequenceDiagram
     Git->>PM: post-merge 0
     PM->>IG: verify(.githooks/*) vs manifest
     IG-->>PM: ok | tamper notice (stderr)
-    PM->>LH: (subshell) harness_range_from_merge 0
+    PM->>LH: (subshell) source libs; harness_range_from_merge 0
     LH-->>PM: RANGE A B
     PM->>LH: (subshell) harness_check RANGE A B
     LH->>LH: load_config(A) -> collect -> classify -> refs -> render
     LH-->>User: warning on stderr
-    PM->>SB: (subshell) stale-branch report (gh)
+    PM->>SB: (subshell) source lib-bundle.sh; stale-branch report (gh)
     PM-->>Git: exit 0
 ```
 
@@ -681,11 +685,15 @@ sequenceDiagram
 
 - **Not a git repository / no HEAD:** one ADR-6 skip line (`harness check skipped — <reason>.`), exit 0.
 - **State before the operation unknown (SKIP range):** one skip line naming the reason; no guess.
-- **Manifest missing:** one line `integrity check unavailable — run /tcs-git-helpers:git-setup --update to enable it`.
-- **Executable file in `.githooks/` not named in the manifest:** one tamper line naming it (`not installed by setup`).
-- **Manifest mismatch / symlinked or non-executable hook file:** one critical-style line per file: `tcs-git-helpers: ⚠ installed hook file differs from setup: <file> — review it, then re-run /tcs-git-helpers:git-setup --update` (worktree note appended: `expected in a worktree on a branch with an older hook bundle`).
-- **lib-harness.sh missing or fails to source:** skip line; stale-branch report still runs.
-- **Harness subshell exits non-zero (any internal error, `set -u` trip):** one skip line `harness check skipped — internal error (exit N)`; stale-branch report still runs; hook exits 0.
+All hook lines carry the `tcs-git-helpers: ` prefix (CON-2).
+
+- **Manifest missing, unreadable or without a valid entry:** one line `tcs-git-helpers: integrity check unavailable — run /tcs-git-helpers:git-setup --update to enable it`; the unknown-executable scan is skipped.
+- **Manifest lines of another shape:** one line `tcs-git-helpers: ⚠ integrity manifest has N unreadable line(s), not checked — re-run /tcs-git-helpers:git-setup --update`; valid lines are still checked.
+- **Executable file in `.githooks/` not named in the manifest:** one line per file `tcs-git-helpers: ⚠ executable file not installed by setup: .githooks/<name> — review it; git may run it as a hook` (name bytes outside `[A-Za-z0-9._+-]` shown as `?`).
+- **Manifest mismatch / missing, symlinked or non-executable hook file:** one critical-style line per file: `tcs-git-helpers: ⚠ installed hook file differs from setup: .githooks/<name> — review it, then re-run /tcs-git-helpers:git-setup --update` (in a linked worktree with ` (expected in a worktree on a branch with an older hook bundle)` appended).
+- **`lib-config-parser.sh` or `lib-harness.sh` missing or fails to source:** skip line `harness check skipped — <lib> missing in .githooks/ (re-run /tcs-git-helpers:git-setup --update)`; stale-branch report still runs. A missing `lib-bundle.sh` ends only the stale-branch stage.
+- **Harness subshell exits non-zero (any internal error, `set -u` trip):** one skip line `tcs-git-helpers: harness check skipped — internal error (exit N). Inspect the change manually with git log.`; stale-branch report still runs; hook exits 0.
+- **Hook run without git's arguments (by hand):** post-merge runs only the stale-branch stage; post-checkout does nothing. Git always passes `$1` (post-merge) and `$1 $2 $3` (post-checkout).
 - **Config in before-tree unparseable:** defaults apply; one skip line naming the file.
 - **Critical config file is not valid JSON:** reference resolution is textual, so it still runs; no special case.
 - **`cat-file` failure for a single path:** that record is reported by path only; no abort.
@@ -765,8 +773,8 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 
 ## Architecture Decisions
 
-- [x] **ADR-1 Structure: shared `lib-harness.sh` + new `post-checkout`; per-hook order integrity gate → libs → harness check (subshell) → stale-branch (subshell)**
-  - Rationale: one source of truth for watch list and output; a swapped lib cannot verify itself; failures stay contained.
+- [x] **ADR-1 Structure: shared `lib-harness.sh` + new `post-checkout`; per-hook order integrity gate (inline, no libs) → harness check (subshell; sources lib-config-parser.sh and lib-harness.sh itself) → stale-branch report (subshell; sources lib-bundle.sh itself)**
+  - Rationale: one source of truth for watch list and output; a swapped lib cannot verify itself; failures stay contained (a lib that is missing or broken ends only its own stage; amended 2026-12-16 after T2.2).
   - Trade-offs: integrity gate code exists twice (kept in sync by a test); one more hook file to install.
   - User confirmed: **CONFIRMED 2026-12-16**
 
@@ -856,8 +864,8 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 **Main Flow Criteria: [PRD F5 — tamper signals]**
 - [ ] WHEN the range changes any path under `.githooks/`, THE SYSTEM SHALL print it before all other harness lines (AC-5.1)
 - [ ] WHILE every manifest entry matches `git hash-object --no-filters` of the installed file, THE SYSTEM SHALL print no tamper notice (AC-5.2)
-- [ ] IF an installed file's hash differs, the file is a symlink, a hook lacks the exec bit, or an executable file in `.githooks/` is not named in the manifest, THEN THE SYSTEM SHALL print a tamper notice naming the file before sourcing any library (AC-5.3)
-- [ ] IF the manifest is missing, THEN THE SYSTEM SHALL print one "integrity check unavailable" line (AC-5.4)
+- [ ] IF an installed file's hash differs, the file is missing or a symlink, a hook lacks the exec bit, or an executable file in `.githooks/` is not named in the manifest (dotfiles excepted), THEN THE SYSTEM SHALL print a tamper notice naming the file before sourcing any library (AC-5.3)
+- [ ] IF the manifest is missing, unreadable or has no valid entry, THEN THE SYSTEM SHALL print one "integrity check unavailable" line (AC-5.4)
 - [ ] THE README and references/harness-check.md SHALL state the entry-file replacement residual risk and point to the launcher check (AC-5.5)
 
 **Main Flow Criteria: [PRD F6 — configuration]**
