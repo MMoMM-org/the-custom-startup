@@ -610,7 +610,8 @@ tcs-git-helpers: agent instruction files changed (abc1234..def5678): 'AGENTS.md'
 
 Rules:
 - Order: `.githooks/**` first, then agent settings files (Set C files outside `.claude/hooks/`), then other critical, then instructions.
-- Caps: instructions at 10 with `(+N more)`; critical at 50 with `(+N more critical, M total)`, except `.githooks/**` and agent settings files, which are always listed in full; the header line, `undo` line and AI-agent line are printed after the list so they are never scrolled away by it.
+- Caps: instructions at 10 with `(+N more)`; critical at 50 with `(+N more critical, M total)`, except `.githooks/**` and agent settings files, which are always listed in full; the header line comes first (PRD AC-4.1); the `inspect`, `all changes`, `undo`, review and AI-agent lines are printed after the list so they are never scrolled away by it.
+- `undo` depends on the operation (hooks set `HARNESS_OP=merge|checkout` and `HARNESS_PREV`): merge → `git reset --hard <before>`; checkout → `git checkout <short prev>` (a `reset --hard <merge-base>` would discard the new branch's commits), noting `git reset --hard ORIG_HEAD` after a rebase pull. The header says "by this merge" or "by this checkout".
 - Every rendered path is sanitised and then wrapped in single quotes (embedded `'` as `'\''`), so a printable file name cannot pose as a list separator or as a sentence.
 - `inspect` lists the reported paths up to 20 (critical first); the `all changes: git diff --stat <a> <b>` line is added whenever any list was cut or any name was escaped.
 - INDEX mode (squash): `inspect: git diff --cached -- …`, `all changes: git diff --cached --stat`, no `undo` line.
@@ -782,6 +783,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
   - Rationale: catches payload swaps behind unchanged configs and behind hook scripts; survives minified JSON, JSON-escaped slashes, `./` and `//`; one pass keeps large pulls within budget; no jq dependency.
   - Trade-offs: substring matching can over-report (mitigated by 4-byte minimum); does not resolve paths built from variables or encoded otherwise (documented).
   - Amended 2026-12-16 after validation finding (evasion via escapes, undefined Set C).
+  - Amended 2026-12-16 during T1.5 (user confirmed): matching runs up to 4 `grep -F -o -i -f` passes, removing found needles each time, because a single `-o` pass hides needles contained in or overlapped by another match (a crafted changed path like `node tool` could hide `tools/steal.sh`). Cost stays a constant number of linear passes. Set C blobs capped at 1 MiB each, 8 MiB total, 1000 files; skipped files → one stderr line.
   - User confirmed: **CONFIRMED 2026-12-16**
 
 - [x] **ADR-6 Integrity: manifest `$(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest`, written by git-setup with `git hash-object --no-filters` of installed bytes; gate refuses symlinks, checks exec bit; protect-git-internals guards the path; worktrees with older bundles get a tamper notice with an explanatory note**

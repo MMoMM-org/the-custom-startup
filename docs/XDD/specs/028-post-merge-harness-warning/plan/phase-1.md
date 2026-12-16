@@ -67,7 +67,7 @@ Establishes `lib-harness.sh`: every pure building block of the check, unit-teste
   4. Validate: lib_config_parser.bats and lib-harness.bats pass
   5. Success: a pull cannot change config for its own check `[ref: PRD/AC-6.1, AC-6.2, AC-6.5, AC-6.6]`
 
-- [ ] **T1.5 Reference Resolver** `[activity: backend-logic]` `[ref: SDD/Example: Reference resolution (traced); lines: 564-587]`
+- [x] **T1.5 Reference Resolver** `[activity: backend-logic]` `[ref: SDD/Example: Reference resolution (traced); lines: 564-587]`
 
   1. Prime: traced table and 4-byte minimum `[ref: SDD/ADR-5]`
   2. Test: unchanged `.claude/settings.json` referencing changed `.github/setup.js` → critical + ref; added hook + added script → both, script marked ref; minified JSON; `$CLAUDE_PROJECT_DIR/` prefix; JSON-escaped `\/`, `./` and `//` variants; unchanged `.claude/hooks/start.sh` calling a changed script; 5 000 changed paths resolved in one pass; objects read with `GIT_NO_LAZY_FETCH=1`; MCP `command`/`args`, `statusLine`, helper commands; deleted file not marked; invalid JSON config still matched; INDEX mode reads configs from the index; referenced file > 1 MiB gets `(size: <n> KiB)` appended
@@ -75,7 +75,7 @@ Establishes `lib-harness.sh`: every pure building block of the check, unit-teste
   4. Validate: lib-harness.bats passes
   5. Success: payload swap behind unchanged config detected `[ref: PRD/AC-3.1, AC-3.2, AC-3.3, AC-3.4, AC-8.2]`
 
-- [ ] **T1.6 Reporter and orchestration** `[activity: backend-logic]` `[ref: SDD/Example: Warning layout; lines: 588-618]`
+- [x] **T1.6 Reporter and orchestration** `[activity: backend-logic]` `[ref: SDD/Example: Warning layout; lines: 588-618]`
 
   1. Prime: layout and ordering rules `[ref: SDD/Example: Warning layout]`
   2. Test: no records → no output; instruction-only → exactly one line with `inspect`; critical present → full block with `inspect`, `undo` (RANGE only), review line and AI-agent line after the list; `.githooks/` first, then agent settings files; more than 10 instruction entries → `(+N more)`; more than 50 critical → capped with total, `.githooks/` and settings entries never capped; `all changes: git diff --stat` line when a list was cut or a name escaped; every path single-quoted (a name containing `, ` or a sentence cannot pose as two entries); `inspect` quoting with `'` in a path; deleted entries marked `(deleted)`; binary content never printed; INDEX mode uses `git diff --cached` and no `undo`; disabled config → single "disabled" line; nothing on stdout in any case
