@@ -40,7 +40,10 @@ setup_file() {
   HOOK_PRE_PUSH="$PLUGIN_ROOT/templates/githooks/pre-push"
   HOOK_POST_CHECKOUT="$PLUGIN_ROOT/templates/githooks/post-checkout"
   LIB_BUNDLE="$PLUGIN_ROOT/templates/githooks/lib-bundle.sh"
+  LIB_CONFIG_PARSER="$PLUGIN_ROOT/templates/githooks/lib-config-parser.sh"
+  LIB_HARNESS="$PLUGIN_ROOT/templates/githooks/lib-harness.sh"
   export HOOK_POST_MERGE HOOK_PRE_COMMIT HOOK_COMMIT_MSG HOOK_PRE_PUSH HOOK_POST_CHECKOUT LIB_BUNDLE
+  export LIB_CONFIG_PARSER LIB_HARNESS
 }
 
 setup() {
@@ -109,6 +112,8 @@ _install_hooks_in_repo() {
   cp "$HOOK_PRE_PUSH"    "$repo/.githooks/pre-push"
   cp "$HOOK_POST_CHECKOUT" "$repo/.githooks/post-checkout"
   cp "$LIB_BUNDLE"       "$repo/.githooks/lib-bundle.sh"
+  cp "$LIB_CONFIG_PARSER" "$repo/.githooks/lib-config-parser.sh"
+  cp "$LIB_HARNESS"      "$repo/.githooks/lib-harness.sh"
   chmod +x "$repo/.githooks/post-merge" \
            "$repo/.githooks/post-checkout" \
            "$repo/.githooks/pre-commit" \
@@ -227,6 +232,25 @@ _default_data_dir() {
 
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "post-checkout: harness warning on stderr, stdout empty, without env vars" {
+  _make_git_repo "$TEST_DIR/repo"
+  _install_hooks_in_repo "$TEST_DIR/repo"
+  local prev new
+  prev="$(git -C "$TEST_DIR/repo" rev-parse HEAD)"
+  git -C "$TEST_DIR/repo" checkout -q -b incoming
+  printf '{}\n' > "$TEST_DIR/repo/.mcp.json"
+  git -C "$TEST_DIR/repo" add .mcp.json
+  git -C "$TEST_DIR/repo" commit -q -m "chore: add mcp"
+  new="$(git -C "$TEST_DIR/repo" rev-parse HEAD)"
+
+  run --separate-stderr env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_PLUGIN_DATA \
+    bash -c "cd '$TEST_DIR/repo' && bash .githooks/post-checkout '$prev' '$new' 1"
+
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  _has "$stderr" "critical: '.mcp.json'"
 }
 
 @test "pre-commit: produces empty stdout on a feature branch" {
@@ -777,4 +801,20 @@ STUB
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"lib-bundle.sh missing"* ]]
+}
+
+@test "post-checkout: lib-harness.sh missing — exits 0 and emits one skip line" {
+  _make_git_repo "$TEST_DIR/repo"
+  _install_hooks_in_repo "$TEST_DIR/repo"
+  rm -f "$TEST_DIR/repo/.githooks/lib-harness.sh"
+  local head
+  head="$(git -C "$TEST_DIR/repo" rev-parse HEAD)"
+
+  run --separate-stderr env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_PLUGIN_DATA \
+    bash -c "cd '$TEST_DIR/repo' && bash .githooks/post-checkout '$head' '$head' 1"
+
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(printf '%s\n' "$stderr" | grep -c 'harness check skipped' || true)" -eq 1 ]
+  _has "$stderr" "lib-harness.sh missing in .githooks/"
 }
