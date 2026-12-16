@@ -2216,7 +2216,7 @@ $_AGENT"
   _crit tools/big.bin 'ref,size(2048)'
   _render RANGE abc1234 def5678
   [ "$RSTDOUT_BYTES" -eq 0 ]
-  _has "$RERR" "tcs-git-helpers:   critical: 'tools/big.bin'  (referenced by a harness command) (size: 2048 KiB)"
+  _has "$RERR" "tcs-git-helpers:   critical: 'tools/big.bin'  (referenced by a harness command)  (size: 2048 KiB)"
 }
 
 @test "render marks a tracked .claude/settings.local.json (normally untracked)" {
@@ -2520,4 +2520,71 @@ _short() {
   [ "$CSTDOUT_BYTES" -eq 0 ]
   _has "$CERR" "changed by this checkout"
   _has "$CERR" "tcs-git-helpers:   undo:    git checkout $(_short "$A")   (after a rebase pull: git reset --hard ORIG_HEAD)"
+}
+
+@test "render rejects a range id that is not a 4-64 char hex object id and prints no warning" {
+  _crit .claude/settings.json
+  for bad in 'a;b c0ffee1' 'c0ffee1 x$(id)' 'abc c0ffee1' 'ABCDEF1 c0ffee1' \
+             "c0ffee1 $(printf '%065d' 0)"; do
+    set -- $bad
+    _render RANGE "$1" "$2"
+    [ "$RSTDOUT_BYTES" -eq 0 ]
+    [ "$RSTATUS" -eq 2 ] || { echo "accepted: $bad" >&2; return 1; }
+    _has "$RERR" "usage: harness_render"
+    _lacks "$RERR" "inspect:"
+  done
+  _render RANGE abcd "$(printf '%064d' 0)"
+  [ "$RSTDOUT_BYTES" -eq 0 ]
+  [ "$RSTATUS" -eq 0 ]
+  _has "$RERR" "inspect: git diff abcd "
+}
+
+@test "render omits the undo line for a HARNESS_PREV that is not a hex object id" {
+  _crit .claude/settings.json
+  HARNESS_OP=checkout HARNESS_PREV='x; rm -rf ~' _render RANGE abc1234 def5678
+  [ "$RSTDOUT_BYTES" -eq 0 ]
+  [ "$RSTATUS" -eq 0 ]
+  _lacks "$RERR" "undo:"
+  _lacks "$RERR" "rm -rf"
+  _has "$RERR" "$_AGENT"
+}
+
+@test "check omits the undo line when HARNESS_PREV is not a commit" {
+  _chk_init
+  _put .claude/settings.json '{}'
+  _commit "settings"
+  HARNESS_OP=checkout HARNESS_PREV=0123456789012345678901234567890123456789 \
+    _chk RANGE "$A" "$(_head)"
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  [ "$CSTATUS" -eq 0 ]
+  _has "$CERR" "changed by this checkout"
+  _lacks "$CERR" "undo:"
+}
+
+@test "check keeps an instruction path containing a newline when another instruction path is referenced" {
+  _chk_init
+  _put .claude/settings.json '{"command":"cat docs/CLAUDE.md"}'
+  _commit "settings"
+  A=$(_head)
+  _put "$(printf 'a\nb/CLAUDE.md')" 'x'
+  _put docs/CLAUDE.md 'x'
+  _put zz/AGENTS.md 'x'
+  _commit "three"
+  _chk RANGE "$A" "$(_head)"
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  _has "$CERR" "tcs-git-helpers:   critical: 'docs/CLAUDE.md'  (referenced by a harness command)"
+  _has "$CERR" "tcs-git-helpers:   instructions: 'a\\012b/CLAUDE.md' 'zz/AGENTS.md'"
+}
+
+@test "merge drops an instructions record only for an exact, case-sensitive path match" {
+  d="$BATS_TEST_TMPDIR/m"
+  mkdir -p "$d"
+  { printf 'M\t100644\tdocs/CLAUDE.md\t\tinstructions\t\0'
+    printf 'M\t100644\tdocs/claude.md\t\tinstructions\t\0'
+    printf 'M\t100644\tAGENTS.md\t\tinstructions\t\0'; } > "$d/cls"
+  printf 'M\t100644\tdocs/claude.md\t\tcritical\tref\0' > "$d/refs"
+  out=$(_harness_merge "$d" | tr '\0\t' '\n|')
+  [ "$out" = "M|100644|docs/CLAUDE.md||instructions|
+M|100644|AGENTS.md||instructions|
+M|100644|docs/claude.md||critical|ref" ] || { printf 'got:\n%s\n' "$out" >&2; return 1; }
 }
