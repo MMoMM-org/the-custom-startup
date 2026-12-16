@@ -3,7 +3,7 @@
 # tests/bats/githooks_post_merge.bats
 #
 # Coverage for templates/githooks/post-merge
-# Test count: 30
+# Test count: 36
 #
 # Spec references:
 #   - PRD M6 AC1-AC3 — stale-branch surfacing after merge
@@ -912,5 +912,108 @@ _stderr_line_count() {
   git -C "$REPO" reflog expire --expire=all --all
   _run_installed 0
   [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# Index (0-based) of the first stderr line containing $1; -1 when none.
+_stderr_index_of() {
+  local i=0 line
+  for line in "${stderr_lines[@]}"; do
+    case "$line" in *"$1"*) printf '%s' "$i"; return 0 ;; esac
+    i=$((i + 1))
+  done
+  printf '%s' -1
+}
+
+@test "gate: hostile manifest names never leave .githooks/" {
+  _install_bundle
+  local m="$REPO/.git/tcs-git-helpers/hooks.manifest" id
+  id="$(git -C "$REPO" hash-object --no-filters .githooks/lib-bundle.sh)"
+  {
+    printf '%s ../../x\n' "$id"
+    printf '%s a/b\n' "$id"
+    printf '%s -rf\n' "$id"
+    # 39-char id for a real file: unvalidated, it would be a false tamper.
+    printf '%s lib-bundle.sh\n' "${id%?}"
+  } >> "$m"
+  _no_op_pull_state
+
+  _run_installed 0
+
+  [ "$status" -eq 0 ]
+  _lacks "$stderr" ".."
+  _lacks "$stderr" "a/b"
+  _lacks "$stderr" "-rf"
+  _lacks "$stderr" "differs from setup"
+  [ "$stderr" = "tcs-git-helpers: $_WARN integrity manifest has 4 unreadable line(s), not checked $_EM re-run /tcs-git-helpers:git-setup --update" ]
+}
+
+@test "gate: hostile executable file name is shown escaped" {
+  _install_bundle
+  local evil=$'x\033[31my'
+  printf '#!/bin/sh\n' > "$REPO/.githooks/$evil"
+  chmod +x "$REPO/.githooks/$evil"
+  _no_op_pull_state
+
+  _run_installed 0
+
+  [ "$status" -eq 0 ]
+  _lacks "$stderr" $'\033'
+  _has "$stderr" "not installed by setup: .githooks/x??31my"
+}
+
+@test "gate: tamper notice prints before a planted lib runs" {
+  _install_bundle
+  printf 'printf "PLANTED-LIB-SOURCED\\n" >&2\n' >> "$REPO/.githooks/lib-config-parser.sh"
+  _no_op_pull_state
+
+  _run_installed 0
+
+  [ "$status" -eq 0 ]
+  local notice marker
+  notice="$(_stderr_index_of "differs from setup: .githooks/lib-config-parser.sh")"
+  marker="$(_stderr_index_of "PLANTED-LIB-SOURCED")"
+  [ "$notice" -ge 0 ]
+  [ "$marker" -ge 0 ]
+  [ "$notice" -lt "$marker" ]
+}
+
+@test "gate: linked worktree notice carries the older-bundle note" {
+  _install_bundle
+  local wt
+  wt="$(mktemp -d "${TMPDIR:-/tmp}/tcs-post-merge-wt.XXXXXX")"
+  rmdir "$wt"
+  git -C "$REPO" worktree add -q "$wt" -b wt-branch
+  cp -R "$REPO/.githooks" "$wt/.githooks"
+  printf '# older bundle\n' >> "$wt/.githooks/lib-harness.sh"
+
+  run --separate-stderr bash -c 'cd "$1" && bash .githooks/post-merge 0' _ "$wt"
+
+  git -C "$REPO" worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
+  [ "$status" -eq 0 ]
+  _has "$stderr" "$(_tamper_line lib-harness.sh) (expected in a worktree on a branch with an older hook bundle)"
+}
+
+@test "gate: main worktree notice has no worktree note" {
+  _install_bundle
+  printf '# planted\n' >> "$REPO/.githooks/lib-harness.sh"
+  _no_op_pull_state
+
+  _run_installed 0
+
+  [ "$status" -eq 0 ]
+  _lacks "$stderr" "expected in a worktree"
+  [ "${stderr_lines[0]}" = "$(_tamper_line lib-harness.sh)" ]
+}
+
+@test "gate: run without git's argument skips the gate" {
+  _install_bundle
+  printf '# planted\n' >> "$REPO/.githooks/lib-bundle.sh"
+
+  _run_installed
+
+  [ "$status" -eq 0 ]
+  _lacks "$stderr" "differs from setup"
+  _lacks "$stderr" "harness check"
   [ -z "$output" ]
 }

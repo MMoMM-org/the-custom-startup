@@ -55,12 +55,13 @@ esac
 # of that name in directory $1: a symlink, a missing file, a hook without
 # the exec bit or a different `git hash-object --no-filters` id gives a
 # tamper notice; so does an executable file in $1 the manifest does not
-# name. A missing or empty manifest gives one "unavailable" line. Prints to
+# name. Manifest lines of another shape are counted in one notice; a missing
+# manifest, or one without a valid entry, gives one "unavailable" line. Prints to
 # stdout (callers redirect it to stderr) and always returns 0.
 _tcs_integrity_gate() {
   local dir="$1" em=$'\342\200\224' warn=$'\342\232\240'
   local common gitdir manifest id name rest file actual bad shown note=""
-  local names=" " entries=0
+  local names=" " entries=0 unreadable=0 ok
   common=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
   [ -n "$common" ] || return 0
   manifest="$common/tcs-git-helpers/hooks.manifest"
@@ -71,11 +72,19 @@ _tcs_integrity_gate() {
   fi
   if [ -f "$manifest" ] && [ -r "$manifest" ]; then
     while IFS=' ' read -r id name rest || [ -n "$id" ]; do
-      case "${#id}" in 40|64) ;; *) continue ;; esac
-      case "$id" in *[!0123456789abcdef]*) continue ;; esac
+      [ -n "$id" ] || continue
+      # Only "<hex id> <plain file name>": a name can never leave $dir.
+      ok=1
+      case "${#id}" in 40|64) ;; *) ok=0 ;; esac
+      case "$id" in *[!0123456789abcdef]*) ok=0 ;; esac
       case "$name" in
-        ''|.*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) continue ;;
+        ''|.*|-*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) ok=0 ;;
       esac
+      [ -z "$rest" ] || ok=0
+      if [ "$ok" -eq 0 ]; then
+        unreadable=$((unreadable + 1))
+        continue
+      fi
       entries=$((entries + 1))
       names="$names$name "
       file="$dir/$name"
@@ -98,10 +107,15 @@ _tcs_integrity_gate() {
         "$warn" "$name" "$em" "$note"
     done < "$manifest"
   fi
+  if [ "$unreadable" -gt 0 ]; then
+    printf 'tcs-git-helpers: %s integrity manifest has %s unreadable line(s), not checked %s re-run /tcs-git-helpers:git-setup --update\n' \
+      "$warn" "$unreadable" "$em"
+  fi
   if [ "$entries" -eq 0 ]; then
     printf 'tcs-git-helpers: integrity check unavailable %s run /tcs-git-helpers:git-setup --update to enable it\n' "$em"
     return 0
   fi
+  # "$dir"/* skips dotfiles on purpose: git never runs one as a hook.
   for file in "$dir"/*; do
     [ -f "$file" ] && [ -x "$file" ] || continue
     name=${file##*/}
