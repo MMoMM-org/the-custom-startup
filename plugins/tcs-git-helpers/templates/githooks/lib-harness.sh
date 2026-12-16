@@ -196,10 +196,12 @@ harness_classify() {
 # sequence is never split.
 harness_sanitize() {
   local LC_ALL=C b unit out="" cut="" IFS=$' \t\n'
-  # Fast path: short, printable ASCII only - no od process.
+  # Fast path: short, printable ASCII only - no od process. The set is listed
+  # explicitly: a range such as " -~" collates by locale under bash 3.2 and
+  # could let non-ASCII or control bytes through raw.
   if [ "${#1}" -le 200 ]; then
     case "$1" in
-      *[!\ -~]*) ;;
+      *[!\ \!\"\#\$\%\&\'\(\)\*\+\,\-\.\/0123456789\:\;\<\=\>\?\@ABCDEFGHIJKLMNOPQRSTUVWXYZ\[\\\]\^\_\`abcdefghijklmnopqrstuvwxyz\{\|\}\~]*) ;;
       *) printf '%s' "$1"; return 0 ;;
     esac
   fi

@@ -420,6 +420,39 @@ D|000000|AGENTS.md||instructions|deleted" ]
   [ "${out%...}" != "$out" ]
 }
 
+# bash 3.2 matches bracket ranges by collation in non-C locales; bash >= 4.3
+# can emulate that by turning globasciiranges off.
+_collating_locale() {
+  shopt -u globasciiranges 2>/dev/null || true
+  export LC_ALL=de_DE.utf8
+}
+
+@test "sanitize escapes cafe and ESC under a collating UTF-8 locale" {
+  in1=$(printf 'caf\303\251')
+  in2=$(printf 'a\033[2Jb')
+  out1=$(_collating_locale; harness_sanitize "$in1")
+  out2=$(_collating_locale; harness_sanitize "$in2")
+  [ "$out1" = 'caf\303\251' ]
+  [ "$out2" = 'a\033[2Jb' ]
+}
+
+@test "sanitize escapes every non-printable byte under a collating UTF-8 locale" {
+  bad=""
+  b=1
+  while [ "$b" -le 255 ]; do
+    oct=$(printf '%03o' "$b")
+    in=$(printf "x\\${oct}y")
+    out=$(_collating_locale; harness_sanitize "$in")
+    if [ "$b" -ge 32 ] && [ "$b" -le 126 ]; then
+      [ "$out" = "$in" ] || bad="$bad $b"
+    else
+      [ "$out" = "x\\${oct}y" ] || bad="$bad $b"
+    fi
+    b=$((b + 1))
+  done
+  [ -z "$bad" ] || { echo "wrong bytes:$bad" >&2; return 1; }
+}
+
 @test "sanitize handles empty input" {
   [ "$(harness_sanitize '')" = "" ]
 }
