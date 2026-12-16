@@ -405,16 +405,22 @@ harness_load_config <before>:
   sets: HARNESS_ENABLED (0|1), HARNESS_EXTEND (newline list), HARNESS_EXCLUDE (newline list)
 harness_collect <mode> <a> [b]:
   out: NUL-separated records "<status>\t<new_mode>\t<path>\t<symlink_target_or_empty>"
-harness_classify (stdin: records):
-  out: records with tier appended: "critical" | "instructions"; non-harness records dropped
-harness_resolve_refs <after|INDEX> (stdin: all changed records):
-  out: additional critical records with flag "ref"
+harness_classify (stdin: records; reads HARNESS_EXTEND, HARNESS_EXCLUDE):
+  out: records "<status>\t<mode>\t<path>\t<target>\t<tier>\t<flags>" with tier "critical" | "instructions"
+       and comma-joined flags (symlink, deleted, suspicious(normally untracked)); non-harness records dropped
+harness_resolve_refs <after|INDEX> (stdin: collect records):
+  out: 6-field critical records for referenced paths, flags = classify flags + "ref" [+ "size(<KiB>)"];
+       never re-emits a path classify already rates critical; the caller drops an "instructions"
+       record for a path emitted here
 harness_sanitize <string>:
   out: string with bytes outside 0x20-0x7e as \ooo; the cap of 200 counts OUTPUT characters and never splits an escape sequence; a cut is marked with "..."
-harness_render (stdin: classified records):
-  side effect: warning lines to stderr
-harness_check <mode> <a> [b]:
-  orchestrates load_config -> collect -> classify -> resolve_refs -> render
+harness_render RANGE <a> <b> | INDEX [head] (stdin: merged classified records; reads HARNESS_OP, HARNESS_PREV):
+  side effect: warning lines to stderr; <a>/<b> must be 4-64 lower-case hex ids, else usage error (rc 2);
+  a HARNESS_PREV that is not such an id suppresses the undo line
+harness_check RANGE <a> <b> | INDEX <head> | SKIP <reason...>:
+  orchestrates load_config -> collect -> classify -> resolve_refs -> merge -> render; SKIP prints one
+  ADR-6 skip line; stdout pinned to stderr; diagnostics of the stages are printed after the warning;
+  returns 0 except usage errors (2)
 ```
 
 #### Application Data Models
@@ -422,12 +428,12 @@ harness_check <mode> <a> [b]:
 ```pseudocode
 ENTITY: ChangeRecord (NEW, transient)
   FIELDS:
-    status: A | M | D | T
+    status: A | M | D | T | U (unmerged index entry)
     new_mode: 100644 | 100755 | 120000 (symlink) | 160000 (submodule gitlink: classified by path only, content never read) | 000000
     path: raw bytes from plumbing (NUL-terminated)
     target: symlink target (raw) or empty
     tier: critical | instructions
-    flags: ref (referenced by a command) | symlink | deleted | suspicious(<note>)
+    flags: ref (referenced by a command) | size(<KiB>) | symlink | deleted | suspicious(<note>)
 
 ENTITY: Range (NEW, transient)
   FIELDS:
@@ -464,7 +470,7 @@ ENTITY: ManifestEntry (NEW, persisted)
 - from: Config Loader
   to: lib-config-parser.sh
     - protocol: parse_tcs_config <tempfile>
-    - data_flow: "`git show <before>:.githooks/.config` written to a mktemp file, parsed once"
+    - data_flow: "`git cat-file blob <before>:.githooks/.config` (size-capped at 64 KiB, lines > 320 chars dropped) written to a mktemp file, parsed once in a subshell"
 
 - from: git-setup Installer
   to: Manifest
@@ -567,11 +573,11 @@ harness_sanitize() {   # bytes outside 0x20-0x7e -> \ooo ; never used as printf 
 
 Algorithm:
 
-1. **Set C** (files whose content can name an executed file), taken from the `after` state (`git ls-tree -r -z --name-only <after>`; INDEX mode: `git ls-files -z -s` and `git show :<path>`), every file matching, case-insensitively at any depth: `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.gemini/settings.json`, `.cursor/mcp.json`, `.vscode/tasks.json`, and every regular file under `.claude/hooks/` (hook scripts that call other scripts).
+1. **Set C** (files whose content can name an executed file), taken from the `after` state (`git ls-tree -r -z --name-only <after>`; INDEX mode: `git ls-files -z -s`, blobs read by object id), every file matching, case-insensitively at any depth: `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.gemini/settings.json`, `.cursor/mcp.json`, `.vscode/tasks.json`, and every regular file under `.claude/hooks/` (hook scripts that call other scripts).
 2. **Haystack:** concatenate the blobs of C once into a temp file, then normalise it: `\/` → `/`, collapse `//` → `/`, drop `./` at the start of a path segment. Partial clones: all object reads run with `GIT_NO_LAZY_FETCH=1`, so a missing blob is skipped instead of fetched (PRD Rule 9).
 3. **Needles:** every changed, non-deleted record not already critical, with a path of at least 4 bytes, written one per line to a patterns file (paths containing a newline are skipped for matching but still classified).
-4. **Match:** `grep -F -o -f <patterns> <haystack>`; each matched needle marks its record critical with flag `ref`. One pass regardless of the number of changed paths (no per-pair `git show`).
-5. **Size note (PRD F8):** for each `ref` record, `git cat-file -s`; above 1 MiB (1 048 576 bytes) append ` (size: <n> KiB)`.
+4. **Match:** up to 4 passes of `grep -a -F -o -i -f <patterns> <haystack>`, removing found needles after each pass (a single `-o` pass hides needles contained in or overlapped by another match); each matched needle marks its record critical with flag `ref`. A constant number of linear passes regardless of the number of changed paths.
+5. **Size note (PRD F8):** one `git cat-file --batch-check` for all `ref` records; above 1 MiB (1 048 576 bytes) add flag `size(<n>)` (KiB rounded up), rendered as ` (size: <n> KiB)`.
 
 Limits: a reference assembled from variables or encoded otherwise (base64, `\u002e`) is not resolved; documented in references/harness-check.md.
 
@@ -610,7 +616,7 @@ tcs-git-helpers: agent instruction files changed (abc1234..def5678): 'AGENTS.md'
 
 Rules:
 - Order: `.githooks/**` first, then agent settings files (Set C files outside `.claude/hooks/`), then other critical, then instructions.
-- Caps: instructions at 10 with `(+N more)`; critical at 50 with `(+N more critical, M total)`, except `.githooks/**` and agent settings files, which are always listed in full; the header line comes first (PRD AC-4.1); the `inspect`, `all changes`, `undo`, review and AI-agent lines are printed after the list so they are never scrolled away by it.
+- Caps: instructions at 10 with `(+N more)`; critical at 50 lines in total, where `.githooks/**` and agent settings entries count toward the 50 but are never cut; when the list is cut, `(+N more critical, M total)` follows (M = all critical records); the header line comes first (PRD AC-4.1); the `inspect`, `all changes`, `undo`, review and AI-agent lines are printed after the list so they are never scrolled away by it.
 - `undo` depends on the operation (hooks set `HARNESS_OP=merge|checkout` and `HARNESS_PREV`): merge → `git reset --hard <before>`; checkout → `git checkout <short prev>` (a `reset --hard <merge-base>` would discard the new branch's commits), noting `git reset --hard ORIG_HEAD` after a rebase pull. The header says "by this merge" or "by this checkout".
 - Every rendered path is sanitised and then wrapped in single quotes (embedded `'` as `'\''`), so a printable file name cannot pose as a list separator or as a sentence.
 - `inspect` lists the reported paths up to 20 (critical first); the `all changes: git diff --stat <a> <b>` line is added whenever any list was cut or any name was escaped.
@@ -625,7 +631,7 @@ Rules:
   run --separate-stderr "$HOOK" 0
   [ "$status" -eq 0 ]
   [ -z "$output" ]                          # stdout empty
-  _has "$stderr" "critical: .claude/settings.json"
+  _has "$stderr" "critical: '.claude/settings.json'"
   _has "$stderr" "inspect: git diff"
 }
 
@@ -633,7 +639,7 @@ Rules:
   _before_tree_harness_paths "-.claude/settings.json"
   _pull_fixture_with ".claude/settings.json" '{}'
   run --separate-stderr "$HOOK" 0
-  _has "$stderr" "critical: .claude/settings.json"
+  _has "$stderr" "critical: '.claude/settings.json'"
 }
 ```
 
@@ -682,7 +688,7 @@ sequenceDiagram
 - **Harness subshell exits non-zero (any internal error, `set -u` trip):** one skip line `harness check skipped — internal error (exit N)`; stale-branch report still runs; hook exits 0.
 - **Config in before-tree unparseable:** defaults apply; one skip line naming the file.
 - **Critical config file is not valid JSON:** reference resolution is textual, so it still runs; no special case.
-- **`git show`/`cat-file` failure for a single path:** that record is reported by path only; no abort.
+- **`cat-file` failure for a single path:** that record is reported by path only; no abort.
 - **Temp file creation fails:** config falls back to defaults with one skip line.
 - **Check disabled (`TCS_ENABLE_HARNESS_CHECK=0` in before-tree):** one line `harness check disabled by .githooks/.config`; nothing else from the check.
 
@@ -701,7 +707,7 @@ OUTPUT: stderr warning
 3. CLASSIFY: per record -> tier by table (lower-cased, any depth; .githooks/ root-anchored)
              symlink rule -> critical; extension globs -> critical; exclusion globs drop instructions only
              tracked .claude/settings.local.json -> suspicious note
-4. REFS: one grep -F -o -f pass of all eligible needles over the normalised Set C haystack of tree `b` (INDEX: index) -> critical + ref
+4. REFS: up to 4 grep -a -F -o -i -f removal passes of all eligible needles over the normalised Set C haystack of tree `b` (INDEX: index) -> critical + ref
          if a ref'd file > 1 MiB, append its size in KiB (PRD F8)
 5. RENDER: if no records -> print nothing
            order: .githooks/**, agent settings files, other critical, instructions
@@ -779,7 +785,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
   - Trade-offs: case-insensitive matching also flags harmless case variants on Linux.
   - User confirmed: **CONFIRMED 2026-12-16**
 
-- [x] **ADR-5 Reference detection without jq: one `grep -F -o -f` pass of changed paths over the normalised content of Set C (agent settings files, `.mcp.json`, `.vscode/tasks.json`, `.claude/hooks/**`) of the after state**
+- [x] **ADR-5 Reference detection without jq: up to 4 `grep -F -o -i -f` removal passes (amended, see below) of changed paths over the normalised content of Set C (agent settings files, `.mcp.json`, `.vscode/tasks.json`, `.claude/hooks/**`) of the after state**
   - Rationale: catches payload swaps behind unchanged configs and behind hook scripts; survives minified JSON, JSON-escaped slashes, `./` and `//`; one pass keeps large pulls within budget; no jq dependency.
   - Trade-offs: substring matching can over-report (mitigated by 4-byte minimum); does not resolve paths built from variables or encoded otherwise (documented).
   - Amended 2026-12-16 after validation finding (evasion via escapes, undefined Set C).
@@ -791,7 +797,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
   - Trade-offs: a completely replaced entry file skips the gate (residual risk, documented); notice noise in old-bundle worktrees.
   - User confirmed: **CONFIRMED 2026-12-16** (worktree notice accepted)
 
-- [x] **ADR-7 Config shape A: `TCS_ENABLE_HARNESS_CHECK=0|1` in `.githooks/.config` + `.githooks/harness-paths` (`+glob`/`-glob`), both read via `git show <before>:…`; no `*_FILE` indirection**
+- [x] **ADR-7 Config shape A: `TCS_ENABLE_HARNESS_CHECK=0|1` in `.githooks/.config` + `.githooks/harness-paths` (`+glob`/`-glob`), both read from the before commit (`git cat-file blob <before>:…`); no `*_FILE` indirection**
   - Rationale: follows ADR-3 allowlist and `exclude-paths` precedent; parser unchanged except one key; no attacker-settable path.
   - Trade-offs: two files; a temp file per run for the parsed config.
   - User confirmed: **CONFIRMED 2026-12-16**
@@ -813,7 +819,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 
 ## Quality Requirements
 
-- **Performance:** harness check adds < 200 ms p50 to post-merge/post-checkout on this repository for a 50-commit range (median of 11 manual runs on an idle machine, never a gating test); a 5 000-path fixture range completes reference resolution in one grep pass.
+- **Performance:** harness check adds < 200 ms p50 to post-merge/post-checkout on this repository for a 50-commit range (median of 11 manual runs on an idle machine, never a gating test); a 5 000-path fixture range completes reference resolution with a constant number of git calls and at most 4 grep passes.
 - **Usability:** quiet when nothing harness-related changed; instruction-only changes = exactly one line; critical block ≤ 9 lines + one per listed critical file (≤ 50 plus uncapped `.githooks/` and settings entries); every warning carries a copy-pasteable `inspect` command.
 - **Security:** no tracked input influences what is watched except via the before tree; output contains only printable ASCII; exclusions cannot silence critical files; manifest not writable via agent Edit/Write.
 - **Reliability:** exit 0 and empty stdout in 100 % of bats scenarios including injected internal errors; harness and stale-branch parts independent; identical results on bash 3.2 (macOS CI) and bash 5 (ubuntu CI).
@@ -844,7 +850,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 - [ ] THE SYSTEM SHALL include an `inspect` command for the reported paths, an `all changes` range command whenever a list was cut or a name escaped, and, in RANGE mode with critical records, an `undo` command (AC-4.3)
 - [ ] WHEN critical records exist, THE SYSTEM SHALL print the AI-agent line (AC-4.4)
 - [ ] THE SYSTEM SHALL escape all bytes outside 0x20–0x7e in rendered paths and wrap every rendered path in single quotes (AC-4.5)
-- [ ] IF more than 10 instruction records exist, THEN THE SYSTEM SHALL print the first 10 and "(+N more)"; IF more than 50 critical records exist, THEN THE SYSTEM SHALL list `.githooks/**` and agent settings records in full, the first remaining ones up to 50, and "(+N more critical, M total)" (AC-4.6)
+- [ ] IF more than 10 instruction records exist, THEN THE SYSTEM SHALL print the first 10 and "(+N more)"; IF more than 50 critical records exist, THEN THE SYSTEM SHALL print at most 50 critical lines, never cutting `.githooks/**` or agent settings records (they count toward the 50), followed by "(+N more critical, M total)" (AC-4.6)
 - [ ] THE SYSTEM SHALL write nothing to stdout (AC-4.7)
 
 **Main Flow Criteria: [PRD F5 — tamper signals]**
@@ -894,8 +900,8 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 - `set -u` in the entry file: an unbound variable in a sourced lib aborts the whole hook → run each stage in `( … )` and test the subshell status.
 - NUL-separated parsing: use `while IFS= read -r -d '' x` (bash 3.2 supports `-d ''`); never `$(…)` on NUL data.
 - `git hash-object` follows symlinks → check `[ -L ]` first.
-- `git show <before>:.githooks/.config` fails when the file did not exist → treat as defaults, not as an error.
-- Temp files: `mktemp` per run (never a fixed name in `$TMPDIR`, see active.md); remove via trap inside the subshell.
+- `git cat-file -e <before>:.githooks/.config` fails when the file did not exist → treat as defaults, not as an error.
+- Temp files: `mktemp` per run (never a fixed name in `$TMPDIR`, see active.md); remove with an explicit `rm` on every return path (a trap inside the library would replace the hook's own trap).
 - Fixtures: `git config core.hooksPath` is denied by the agent guard (HOOKSPATH_OVERRIDE) → call templates directly or via a `.git/hooks` wrapper; use `git -C` and `GIT_CONFIG_GLOBAL=/dev/null`.
 - Single-quote escaping in the `inspect` line for paths containing `'`.
 - `LC_ALL=C` for `tr`/`od` so multibyte locales do not change byte handling.

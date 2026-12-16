@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Harness library core"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 1
 ---
@@ -83,6 +83,6 @@ Establishes `lib-harness.sh`: every pure building block of the check, unit-teste
   4. Validate: lib-harness.bats passes; stdout empty asserted in every test
   5. Success: output contract holds `[ref: PRD/AC-1.8, AC-4.1, AC-4.2, AC-4.3, AC-4.4, AC-4.6, AC-4.7, AC-5.1]`
 
-- [ ] **T1.7 Phase Validation** `[activity: validate]`
+- [x] **T1.7 Phase Validation** `[activity: validate]`
 
   - Run `./scripts/dev/test.sh bats` and `./scripts/dev/test.sh pytest`. Verify against SDD ADR-3/4/5/7/8 and the traced examples. shellcheck clean when available. No installed hook changed yet.

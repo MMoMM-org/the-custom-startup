@@ -47,6 +47,8 @@
 | 2026-12-16 | Follow-up issue #346 | Pre-existing O(n²) trim in the shared config parser (affects pre-commit/commit-msg); the harness loader guards itself by pre-filtering long lines |
 | 2026-12-16 | ADR-5 amended: up to 4 removal passes instead of one grep pass; Set C caps 1 MiB/8 MiB/1000; case-insensitive reference matching; size flag `size(<KiB>)` rendered by T1.6; T1.6 drops an `instructions` record when the same path is emitted as critical/ref | T1.5 implementer showed single-pass `grep -o` hides overlapped needles (evasion); user confirmed the multi-pass option |
 | 2026-12-16 | Warning layout amended (T1.6): header first, trailing lines after the list; undo per operation (`git checkout <prev>` after a switch instead of `reset --hard <merge-base>`, which would discard the new branch's commits); header wording per operation | T1.6 implementer found the SDD's undo unsafe for post-checkout ranges and the header position ambiguous |
+| 2026-12-16 | Phase 1 drift check: SDD updated to match approved implementation (API incl. HARNESS_OP/HARNESS_PREV, render arguments and id validation, check SKIP mode; `U` status, `size` flag; `cat-file` instead of `git show`; multi-pass wording; 50-cap counting; rm instead of trap; quoted test examples); ADR-6 format of reference diagnostics acknowledged, aligned in Phase 2 | User chose: code fix for inspect copy-paste and diagnostic ordering (AC-4.3, AC-5.1), spec update for the rest |
+| 2026-12-16 | Phase 1 suite gate: 8 timing tests red under load; the same timing tests fail at the baseline commit d4e3681a under the same conditions → load noise, not a regression (perf tests never gate) | Quiet re-run approved by the user |
 
 ## Context
 
