@@ -346,3 +346,124 @@ harness_range_from_checkout() {
   fi
   printf 'RANGE %s %s\n' "$base" "$new"
 }
+
+# Directory this lib was sourced from; lib-config-parser.sh sits beside it.
+_HARNESS_LIB_DIR=${BASH_SOURCE[0]%/*}
+
+# One ADR-6 skip line for the config loader (format of lib-bundle.sh
+# _emit_skip, which is not guaranteed to be sourced here).
+_harness_cfg_skip() {
+  printf 'tcs-git-helpers: harness config skipped — %s. %s.\n' "$1" "$2" >&2
+}
+
+# Write blob <rev>:<path> to file <tmp>. Returns 0 when written, 1 when the
+# path does not exist in <rev> (defaults, not an error), 2 when reading
+# failed. `cat-file blob` instead of `git show`: no textconv, no pager.
+_harness_cfg_blob() {
+  GIT_NO_LAZY_FETCH=1 git cat-file -e "$1:$2" 2>/dev/null || return 1
+  GIT_NO_LAZY_FETCH=1 git cat-file blob "$1:$2" > "$3" 2>/dev/null || return 2
+  return 0
+}
+
+# Strip a trailing CR and surrounding whitespace from $1 into _harness_trim.
+_harness_trim_into() {
+  _harness_trim=${1%$'\r'}
+  while [ "${_harness_trim#[[:space:]]}" != "$_harness_trim" ]; do
+    _harness_trim=${_harness_trim#[[:space:]]}
+  done
+  while [ "${_harness_trim%[[:space:]]}" != "$_harness_trim" ]; do
+    _harness_trim=${_harness_trim%[[:space:]]}
+  done
+}
+
+# Read TCS_ENABLE_HARNESS_CHECK from the .config copy in file $1 into
+# HARNESS_ENABLED. The parser runs in a subshell so the before-tree TCS_*
+# keys never reach the caller, and the environment never overrides the
+# file. Its per-line warnings are dropped: the hook's own parse of the same
+# file reports them; only a rejected harness value gets one skip line.
+_harness_cfg_enabled() {
+  local val raw
+  val=$( unset TCS_ENABLE_HARNESS_CHECK
+         command -v parse_tcs_config >/dev/null 2>&1 \
+           || . "$_HARNESS_LIB_DIR/lib-config-parser.sh"
+         parse_tcs_config "$1" 2>/dev/null
+         printf '%s' "${TCS_ENABLE_HARNESS_CHECK-}" ) || val=""
+  case "$val" in
+    0|1) HARNESS_ENABLED=$val; return 0 ;;
+  esac
+  while IFS= read -r raw || [ -n "$raw" ]; do
+    _harness_trim_into "$raw"
+    case "$_harness_trim" in
+      TCS_ENABLE_HARNESS_CHECK=*)
+        _harness_cfg_skip "invalid TCS_ENABLE_HARNESS_CHECK in .githooks/.config" \
+          "Using the default 1"
+        return 0 ;;
+    esac
+  done < "$1"
+}
+
+# Read +glob / -glob rules from the harness-paths copy in file $1 into
+# HARNESS_EXTEND / HARNESS_EXCLUDE. Comments and blank lines are ignored;
+# all other lines are counted and reported in one skip line.
+_harness_cfg_rules() {
+  local raw line glob unknown=0 nl='
+'
+  while IFS= read -r raw || [ -n "$raw" ]; do
+    _harness_trim_into "$raw"
+    line=$_harness_trim
+    case "$line" in
+      ''|\#*) continue ;;
+    esac
+    _harness_trim_into "${line#[+-]}"
+    glob=$_harness_trim
+    if [ -n "$glob" ]; then
+      case "$line" in
+        +*) HARNESS_EXTEND=${HARNESS_EXTEND:+$HARNESS_EXTEND$nl}$glob; continue ;;
+        -*) HARNESS_EXCLUDE=${HARNESS_EXCLUDE:+$HARNESS_EXCLUDE$nl}$glob; continue ;;
+      esac
+    fi
+    unknown=$((unknown + 1))
+  done < "$1"
+  [ "$unknown" -eq 0 ] && return 0
+  _harness_cfg_skip "$unknown unrecognised line(s) in .githooks/harness-paths" \
+    "Use +<glob> or -<glob>"
+}
+
+# harness_load_config <before>   (SDD Data Storage Changes, ADR-7)
+# Sets HARNESS_ENABLED (0|1, default 1), HARNESS_EXTEND and HARNESS_EXCLUDE
+# (newline-separated globs, default empty) from .githooks/.config and
+# .githooks/harness-paths in commit <before> (a commit id, or HEAD in INDEX
+# mode). Never reads the working tree or the index, so a pull cannot change
+# the config of its own check. A missing file means defaults; any failure
+# means defaults plus one skip line. Prints nothing to stdout; returns 0.
+# Cleans up its temp file itself: a trap here would replace the hook's.
+harness_load_config() {
+  local rev tmp rc
+  HARNESS_ENABLED=1 HARNESS_EXTEND="" HARNESS_EXCLUDE=""
+  case "${1:-}" in
+    ''|-*) _harness_cfg_skip "state before the operation is not a commit" \
+             "Defaults apply"; return 0 ;;
+  esac
+  _harness_rev_into "$1"; rev=$_harness_rev
+  if [ -z "$rev" ]; then
+    _harness_cfg_skip "state before the operation is not a commit" "Defaults apply"
+    return 0
+  fi
+  tmp=$(mktemp 2>/dev/null) || tmp=""
+  if [ -z "$tmp" ]; then
+    _harness_cfg_skip "could not create a temp file" "Defaults apply"
+    return 0
+  fi
+  rc=0; _harness_cfg_blob "$rev" .githooks/.config "$tmp" || rc=$?
+  case "$rc" in
+    0) _harness_cfg_enabled "$tmp" ;;
+    2) _harness_cfg_skip "could not read .githooks/.config" "Defaults apply" ;;
+  esac
+  rc=0; _harness_cfg_blob "$rev" .githooks/harness-paths "$tmp" || rc=$?
+  case "$rc" in
+    0) _harness_cfg_rules "$tmp" ;;
+    2) _harness_cfg_skip "could not read .githooks/harness-paths" "Defaults apply" ;;
+  esac
+  rm -f "$tmp"
+  return 0
+}

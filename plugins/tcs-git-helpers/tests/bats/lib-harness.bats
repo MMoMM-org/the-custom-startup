@@ -4,7 +4,8 @@
 #
 # Test suite for templates/githooks/lib-harness.sh (spec 028, T1.1):
 # harness_classify and harness_sanitize; T1.2: harness_collect;
-# T1.3: harness_range_from_merge, harness_range_from_checkout.
+# T1.3: harness_range_from_merge, harness_range_from_checkout;
+# T1.4: harness_load_config.
 #
 # Spec references:
 #   - SDD §Example: Classification and sanitising
@@ -1114,4 +1115,236 @@ _only() {
   _has "$log" "1 rev-parse"
   _has "$log" "1 merge-base"
   _lacks "$log" "unset"
+}
+
+# ---------------------------------------------------------------------------
+# harness_load_config (T1.4, SDD Data Storage Changes, ADR-7; PRD AC-6.1,
+# AC-6.2, AC-6.5, AC-6.6)
+# ---------------------------------------------------------------------------
+
+_cfg_init() {
+  _repo_init
+  mkdir -p "$REPO/.githooks"
+  unset TCS_ENABLE_HARNESS_CHECK
+}
+
+# Run harness_load_config <before> inside $REPO; snapshot the globals to
+# $BATS_TEST_TMPDIR/cfg.out and stderr to $BATS_TEST_TMPDIR/cfg.err.
+_load() {
+  ( cd "$REPO" || exit 1
+    HARNESS_ENABLED=stale HARNESS_EXTEND=stale HARNESS_EXCLUDE=stale
+    harness_load_config "$1" 2> "$BATS_TEST_TMPDIR/cfg.err"
+    printf 'ENABLED=%s\n' "$HARNESS_ENABLED"
+    printf 'EXTEND=[%s]\n' "$HARNESS_EXTEND"
+    printf 'EXCLUDE=[%s]\n' "$HARNESS_EXCLUDE" ) > "$BATS_TEST_TMPDIR/cfg.out"
+  CFG_OUT=$(cat "$BATS_TEST_TMPDIR/cfg.out")
+  CFG_ERR=$(cat "$BATS_TEST_TMPDIR/cfg.err")
+}
+
+_err_lines() {
+  if [ -z "$CFG_ERR" ]; then echo 0; else printf '%s\n' "$CFG_ERR" | wc -l | tr -d ' '; fi
+}
+
+@test "load_config without config files in before gives defaults" {
+  _cfg_init
+  _load "$(_head)"
+  [ "$CFG_OUT" = "$(printf 'ENABLED=1\nEXTEND=[]\nEXCLUDE=[]')" ]
+  [ -z "$CFG_ERR" ]
+}
+
+@test "load_config reads TCS_ENABLE_HARNESS_CHECK=0 from before" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  _commit "disable"
+  _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=0"
+  [ -z "$CFG_ERR" ]
+}
+
+@test "load_config ignores a working-tree .config that differs from before" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=1\n' > "$REPO/.githooks/.config"
+  _commit "enable"
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=1"
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  _commit "disable"
+  printf 'TCS_ENABLE_HARNESS_CHECK=1\n' > "$REPO/.githooks/.config"
+  _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=0"
+}
+
+@test "load_config ignores a working-tree harness-paths absent from before" {
+  _cfg_init
+  printf '+tools/**\n-docs/**\n' > "$REPO/.githooks/harness-paths"
+  _load "$(_head)"
+  _has "$CFG_OUT" "EXTEND=[]"
+  _has "$CFG_OUT" "EXCLUDE=[]"
+}
+
+@test "load_config reads config from before, not from a later commit" {
+  _cfg_init
+  B=$(_head)
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  printf '%s\n' '-.claude/**' > "$REPO/.githooks/harness-paths"
+  _commit "pull disables its own check"
+  _load "$B"
+  [ "$CFG_OUT" = "$(printf 'ENABLED=1\nEXTEND=[]\nEXCLUDE=[]')" ]
+}
+
+@test "load_config with HEAD reads the HEAD tree, not the index" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  git -C "$REPO" add .githooks/.config
+  _load HEAD
+  _has "$CFG_OUT" "ENABLED=1"
+}
+
+@test "load_config ignores TCS_ENABLE_HARNESS_CHECK from the environment" {
+  _cfg_init
+  printf 'TCS_PROTECTED_BRANCHES=main\n' > "$REPO/.githooks/.config"
+  _commit "config without the harness key"
+  TCS_ENABLE_HARNESS_CHECK=0
+  export TCS_ENABLE_HARNESS_CHECK
+  _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=1"
+  [ -z "$CFG_ERR" ]
+}
+
+@test "load_config does not change the caller's TCS_* variables" {
+  _cfg_init
+  printf 'TCS_PROTECTED_BRANCHES=other\nTCS_ENABLE_HARNESS_CHECK=0\n' \
+    > "$REPO/.githooks/.config"
+  _commit "config"
+  TCS_PROTECTED_BRANCHES=main
+  (cd "$REPO" && harness_load_config "$(_head)" 2>/dev/null \
+    && printf '%s %s %s\n' "$TCS_PROTECTED_BRANCHES" \
+         "${TCS_ENABLE_HARNESS_CHECK-unset}" "$HARNESS_ENABLED") \
+    > "$BATS_TEST_TMPDIR/vars"
+  [ "$(cat "$BATS_TEST_TMPDIR/vars")" = "main unset 0" ]
+}
+
+@test "load_config with an invalid value gives the default and one skip line" {
+  _cfg_init
+  printf 'TCS_PROTECTED_BRANCHES=main\n  TCS_ENABLE_HARNESS_CHECK=off\n' \
+    > "$REPO/.githooks/.config"
+  _commit "bad value"
+  _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=1"
+  [ "$(_err_lines)" = "1" ]
+  _has "$CFG_ERR" "tcs-git-helpers: harness config skipped — "
+  _has "$CFG_ERR" ".githooks/.config"
+}
+
+@test "load_config parses + and - rules into HARNESS_EXTEND and HARNESS_EXCLUDE" {
+  _cfg_init
+  printf '+tools/agent/**\r\n  -docs/CLAUDE.md  \n+ scripts/*.sh\n-.claude/skills/x/*\n' \
+    > "$REPO/.githooks/harness-paths"
+  _commit "rules"
+  _load "$(_head)"
+  _has "$CFG_OUT" "$(printf 'EXTEND=[tools/agent/**\nscripts/*.sh]')"
+  _has "$CFG_OUT" "$(printf 'EXCLUDE=[docs/CLAUDE.md\n.claude/skills/x/*]')"
+  [ -z "$CFG_ERR" ]
+}
+
+@test "load_config ignores comments and blank lines in harness-paths" {
+  _cfg_init
+  printf '# extend\n\n   \n  # indented comment\n+a/*\n\t\n' \
+    > "$REPO/.githooks/harness-paths"
+  _commit "comments"
+  _load "$(_head)"
+  _has "$CFG_OUT" "EXTEND=[a/*]"
+  [ -z "$CFG_ERR" ]
+}
+
+@test "load_config emits one skip notice for several unknown harness-paths lines" {
+  _cfg_init
+  printf 'tools/**\n+\n*glob\n-x/*\n=y\n' > "$REPO/.githooks/harness-paths"
+  _commit "unknown"
+  _load "$(_head)"
+  _has "$CFG_OUT" "EXCLUDE=[x/*]"
+  _has "$CFG_OUT" "EXTEND=[]"
+  [ "$(_err_lines)" = "1" ]
+  _has "$CFG_ERR" "tcs-git-helpers: harness config skipped — "
+  _has "$CFG_ERR" ".githooks/harness-paths"
+  _has "$CFG_ERR" "— 4 unrecognised"
+}
+
+@test "load_config creates its temp file with mktemp and removes it" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  printf '+a/*\n' > "$REPO/.githooks/harness-paths"
+  _commit "both"
+  real_mktemp=$(command -v mktemp)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nf=$("%s" "$@") || exit 1\nprintf "%%s\\n" "$f" >> "%s"\nprintf "%%s\\n" "$f"\n' \
+    "$real_mktemp" "$BATS_TEST_TMPDIR/mktemp.log" > "$BATS_TEST_TMPDIR/bin/mktemp"
+  chmod +x "$BATS_TEST_TMPDIR/bin/mktemp"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _load "$(_head)"
+  _has "$CFG_OUT" "ENABLED=0"
+  _has "$CFG_OUT" "EXTEND=[a/*]"
+  [ -s "$BATS_TEST_TMPDIR/mktemp.log" ]
+  while IFS= read -r f; do
+    [ -e "$f" ] && { echo "left behind: $f" >&2; return 1; }
+  done < "$BATS_TEST_TMPDIR/mktemp.log"
+  return 0
+}
+
+@test "load_config falls back to defaults with one skip line when mktemp fails" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  printf '+a/*\n' > "$REPO/.githooks/harness-paths"
+  _commit "both"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/mktemp"
+  chmod +x "$BATS_TEST_TMPDIR/bin/mktemp"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _load "$(_head)"
+  [ "$CFG_OUT" = "$(printf 'ENABLED=1\nEXTEND=[]\nEXCLUDE=[]')" ]
+  [ "$(_err_lines)" = "1" ]
+  _has "$CFG_ERR" "tcs-git-helpers: harness config skipped — "
+  _has "$CFG_ERR" "temp file"
+}
+
+@test "load_config with an unresolvable or option-like before gives defaults and one skip line" {
+  _cfg_init
+  for b in -x --output=/tmp/x 0123456789abcdef0123456789abcdef01234567 ''; do
+    _load "$b"
+    [ "$CFG_OUT" = "$(printf 'ENABLED=1\nEXTEND=[]\nEXCLUDE=[]')" ] \
+      || { echo "out for [$b]: $CFG_OUT" >&2; return 1; }
+    [ "$(_err_lines)" = "1" ] || { echo "err for [$b]: $CFG_ERR" >&2; return 1; }
+    _has "$CFG_ERR" "tcs-git-helpers: harness config skipped — "
+  done
+}
+
+@test "load_config runs every git call with GIT_NO_LAZY_FETCH=1" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  printf '+a/*\n' > "$REPO/.githooks/harness-paths"
+  _commit "both"
+  real_git=$(command -v git)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "${GIT_NO_LAZY_FETCH:-unset}" "$1" >> "%s"\nexec "%s" "$@"\n' \
+    "$BATS_TEST_TMPDIR/git.log" "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  H=$(_head)
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _load "$H"
+  _has "$CFG_OUT" "ENABLED=0"
+  log=$(cat "$BATS_TEST_TMPDIR/git.log")
+  _has "$log" "1 cat-file"
+  _lacks "$log" "unset"
+}
+
+@test "load_config resets globals left over from a previous call" {
+  _cfg_init
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  printf '+a/*\n-b/*\n' > "$REPO/.githooks/harness-paths"
+  _commit "both"
+  B=$(_head)
+  git -C "$REPO" rm -q -r .githooks
+  _commit "none"
+  (cd "$REPO" && harness_load_config "$B" && harness_load_config "$(_head)" \
+    && printf '%s|%s|%s\n' "$HARNESS_ENABLED" "$HARNESS_EXTEND" "$HARNESS_EXCLUDE") \
+    > "$BATS_TEST_TMPDIR/vars"
+  [ "$(cat "$BATS_TEST_TMPDIR/vars")" = "1||" ]
 }

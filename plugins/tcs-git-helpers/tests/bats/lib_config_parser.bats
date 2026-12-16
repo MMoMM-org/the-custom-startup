@@ -326,3 +326,36 @@ run_parser() {
   elapsed=$((end - start))
   [ "$elapsed" -lt "$(_perf_budget 50)" ]
 }
+
+# ---------------------------------------------------------------------------
+# TCS_ENABLE_HARNESS_CHECK (spec 028, ADR-7). Checked against both the
+# template the hooks source and its scripts/lib mirror.
+# ---------------------------------------------------------------------------
+
+_harness_key_value() {
+  ( . "$1"; parse_tcs_config "$CFG" 2>"$STDERR"
+    printf '%s' "${TCS_ENABLE_HARNESS_CHECK-<unset>}" )
+}
+
+@test "ACCEPT: TCS_ENABLE_HARNESS_CHECK takes 0 and 1" {
+  for parser in "$PARSER" "$PLUGIN_ROOT/templates/githooks/lib-config-parser.sh"; do
+    for v in 0 1; do
+      printf 'TCS_ENABLE_HARNESS_CHECK=%s\n' "$v" >"$CFG"
+      [ "$(_harness_key_value "$parser")" = "$v" ] \
+        || { echo "$parser $v" >&2; return 1; }
+      [ -s "$STDERR" ] && { echo "stderr for $v" >&2; return 1; }
+    done
+  done
+  return 0
+}
+
+@test "REJECT: TCS_ENABLE_HARNESS_CHECK other than 0 or 1" {
+  for parser in "$PARSER" "$PLUGIN_ROOT/templates/githooks/lib-config-parser.sh"; do
+    for v in true 2 '' 01 yes; do
+      printf 'TCS_ENABLE_HARNESS_CHECK=%s\n' "$v" >"$CFG"
+      [ "$(_harness_key_value "$parser")" = "<unset>" ] \
+        || { echo "$parser [$v]" >&2; return 1; }
+      [ -s "$STDERR" ] || { echo "no warning for [$v]" >&2; return 1; }
+    done
+  done
+}
