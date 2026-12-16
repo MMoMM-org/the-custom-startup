@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.8.1] - 2026-12-16
+
+### Fixed
+
+- **Headless `claude -p` calls in tcs-helper no longer run the repository's hooks (#342).** The
+  memory hook's semantic checks (`scripts/lib/semantic_detector.py`) and the doc-product reader
+  test (`reader-test.sh`) started `claude -p` in the user's repository, which loads its
+  `.claude/settings.json` without a trust prompt. A `SessionStart` hook planted by a pull, as in
+  the AI-Hulud campaign, would have run unseen. Both now pass `--setting-sources ""`,
+  `--settings '{"disableAllHooks": true}'` and `--strict-mcp-config`.
+
 ## [4.8.0] - 2026-12-03
 
 ### Added

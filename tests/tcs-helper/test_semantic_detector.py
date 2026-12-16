@@ -372,3 +372,37 @@ class TestPromptDelimiting:
         assert prompt.count('</entry_a>') == 1
         assert prompt.count('</entry_b>') == 1
         assert prompt.count('<entry_b>\n') == 1
+
+
+# ---------------------------------------------------------------------------
+# #342 — a headless child run must not load the repository's hooks or MCP
+# ---------------------------------------------------------------------------
+
+def _argv_of(mock_run):
+    return mock_run.call_args[0][0]
+
+
+def _value_after(argv, flag):
+    return argv[argv.index(flag) + 1]
+
+
+def _assert_isolated(argv):
+    assert _value_after(argv, '--setting-sources') == ''
+    assert json.loads(_value_after(argv, '--settings')) == {'disableAllHooks': True}
+    assert '--strict-mcp-config' in argv
+
+
+class TestHeadlessIsolation:
+    def test_analyze_child_run_ignores_project_settings_and_hooks(self):
+        payload = {'is_learning': False, 'type': 'none', 'confidence': 0.1,
+                   'reasoning': 'x', 'extracted_learning': ''}
+        with patch('subprocess.run', return_value=_make_subprocess_result(payload)) as mock_run:
+            semantic_analyze('some text')
+        _assert_isolated(_argv_of(mock_run))
+
+    def test_contradiction_child_run_ignores_project_settings_and_hooks(self):
+        reply = MagicMock()
+        reply.stdout = 'no'
+        with patch('subprocess.run', return_value=reply) as mock_run:
+            detect_contradictions('prefer tabs', ['prefer spaces'])
+        _assert_isolated(_argv_of(mock_run))
