@@ -5,9 +5,9 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-16 |
-| **Current Phase** | PLAN |
-| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
-| **Model tier** | {{MODEL_TIER}} |
+| **Current Phase** | Ready |
+| **Decomposition tier** | Incremental |
+| **Model tier** | hard |
 | **Last Updated** | 2026-12-16 |
 
 ## Documents
@@ -16,7 +16,7 @@
 |----------|--------|-------|
 | requirements.md | completed | 9 features, 43 acceptance criteria |
 | solution.md | completed | 10 ADRs confirmed, 33 EARS criteria |
-| plan/ | pending | |
+| plan/ | completed | 3 phases, 14 tasks |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -31,12 +31,18 @@
 | 2026-12-16 | Spec created for #343 | AI-Hulud plants SessionStart hooks via disguised commits; a content-based warning after `git pull` is the repo-side layer (blocking launcher check is MMoMM-org/miyo-kouzou#59) |
 | 2026-12-16 | Start with PRD; research mode Agent Team (3 researchers: technical, security, requirements) | User choice |
 | 2026-12-16 | Coverage: post-merge (incl. squash via index) + post-checkout (rebase pulls with local commits, switch to fetched branch); `reset --hard`, submodules, clone documented as gaps | Security research: post-merge does not fire on rebase pulls with local commits; user chose recommended option |
-| 2026-12-16 | Tamper handling: `.githooks/**` changes always reported first as critical + hook self-check against install-time hash in `.git/config`; residual risk documented, blocking stays with miyo-kouzou#59 | Verified: git runs the post-update hook from the working tree, so a pull can replace the checker; moving hooks out of the tree would reopen spec 011 architecture |
+| 2026-12-16 | Tamper handling: `.githooks/**` changes always reported first as critical + hook self-check against install-time hash in `.git/config`; residual risk documented, blocking stays with miyo-kouzou#59 | Verified: git runs the hook file from the updated working tree, so a pull can replace the checker; moving hooks out of the tree would reopen spec 011 architecture |
 | 2026-12-16 | Watched paths: agent harness files at any depth, case-insensitive, plus symlinks into them, files referenced by commands, `.githooks/**`; `package.json` scripts and `.envrc` out of scope | User chose recommended option; keeps scope to agent harness |
 | 2026-12-16 | Config read from pre-pull tree (`ORIG_HEAD`), changes to the config itself always reported; exclusions can never silence the critical tier; `TCS_HARNESS_CHECK=off` as explicit off switch | A pull can edit tracked config together with the attack |
 | 2026-12-16 | PRD approved, continue to SDD | User approved the PRD draft without changes; brainstorm step skipped because research plus four decisions covered it |
 | 2026-12-16 | SDD ADR-1..10 confirmed; F9 (audit trail) deferred to a separate issue; worktree tamper notice accepted; config shape A | User confirmed all recommended options after two follow-up research rounds (git mechanics, integration) |
 | 2026-12-16 | PRD AC-3.4 amended: invalid JSON needs no notice; SDD approved | Reference detection is textual (ADR-5) and cannot fail on invalid JSON; user chose to amend the PRD |
+| 2026-12-16 | Decomposition tier: Incremental | Classifier recommended Incremental (feature_count=7 Must-Have, component_count=2 new units: post-checkout, lib-harness.sh; 43 ACs; no parallel markers). Accepted. |
+| 2026-12-16 | Model tier: hard (override) | Classifier recommended frontier (novel_pattern=true, high_risks=2, adr_count=10). User chose hard (no reason given; assistant noted the difficulty is bash 3.2 and security detail rather than novel logic). |
+| 2026-12-16 | Superseded wording above: the integrity reference is a manifest file under the git common dir (ADR-6, not `.git/config`); the off switch is `TCS_ENABLE_HARNESS_CHECK=0` (ADR-7, not `TCS_HARNESS_CHECK=off`); ranges follow ADR-2 (validated ORIG_HEAD / `HEAD@{1}` / index / merge-base, not only `ORIG_HEAD..HEAD`) | Clarifies history rows; validation finding |
+| 2026-12-16 | Plan written: 3 phases, 14 tasks; F9 deferred to #345 | Incremental tier |
+| 2026-12-16 | Spec validation (3 validators): 4 FAIL, 19 WARN resolved in PRD/SDD/plan; ambiguity 0.8 % | Paths and shellcheck-in-CI claim corrected; reference matching normalised with defined Set C incl. `.claude/hooks/**`; unknown `.githooks/` executables flagged; paths single-quoted; deleted marker; detached HEAD reported; no-op pull silent; shallow/partial/submodule handling; gaps list extended; `_guard_jq` change dropped (YAGNI) |
+| 2026-12-16 | PRD AC-4.3 and AC-4.6 amended: critical list capped at 50 with total (`.githooks/` and settings always in full); `all changes` range command when a list is cut or a name escaped; detached HEAD reported | User chose the recommended options after validation |
 
 ## Context
 

@@ -69,7 +69,7 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 
 ### Value Proposition
 - **Content, not metadata:** the warning is driven by which files changed between the state before and after the pull, so forged commit messages, dates and authors do not hide it.
-- **Ranked:** files that execute code are reported prominently and can never be silenced; instruction-only files get one quiet line.
+- **Ranked:** files that execute code are reported first, in a multi-line block, and can never be silenced; instruction-only files get one quiet line.
 - **Readable by agents:** when Claude Code itself runs `git pull`, the warning tells the agent what to do, not just the human.
 - **Zero setup beyond the existing hook update:** it ships in the hooks the user already installs with `/tcs-git-helpers:git-setup`.
 - **Honest about its limits:** it is an early warning, not a gate; blocking belongs to the session launcher (MMoMM-org/miyo-kouzou#59).
@@ -85,7 +85,7 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 
 #### AI coding agent running the pull
 - **Demographics:** Claude Code (or another agent) executing `git pull` / `git switch` through its shell tool on the owner's behalf; it reads the hook's stderr in the tool result, often before any human sees it.
-- **Goals:** Recognise that the workspace changed in a security-relevant way and act safely.
+- **Goals:** Recognise that the workspace changed in a security-relevant way and stop before opening, running or editing the changed files.
 - **Pain Points:** A warning written only for humans ("do not start an agent") does not tell an already-running agent what to do; repository-controlled text in the warning (file names) could carry instructions.
 
 #### Maintainer configuring tcs-git-helpers for a repository
@@ -154,18 +154,18 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 - **Acceptance Criteria (Gherkin Format):**
   - [ ] Given `.claude/settings.json` (unchanged) whose hook runs `node .github/setup.js`, When a pull changes `.github/setup.js`, Then `.github/setup.js` is reported as critical and marked as referenced by a harness command
   - [ ] Given a pull that adds both a hook and the script it runs, When the pull completes, Then both are reported and the script is marked as referenced
-  - [ ] Given commands that reference files through MCP server definitions, status line or helper commands, When those files change, Then they are reported as referenced
+  - [ ] Given commands that reference files through MCP server definitions (`command`, `args`), the status line command or credential helper commands (`apiKeyHelper` and similar), When those files change, Then they are reported as referenced
   - [ ] Given a harness configuration that is not valid JSON, When the pull completes, Then path-based and reference detection still report as for valid JSON
 
 #### Feature 4: Ranked, safe, actionable warning
-- **User Story:** As a repository owner and as an agent reading tool output, I want a warning that ranks what changed, tells me how to inspect and undo it, and cannot be spoofed by file names, so that I can decide quickly and safely.
+- **User Story:** As a repository owner and as an agent reading tool output, I want a warning that ranks what changed, tells me how to inspect and undo it, and cannot be spoofed by file names, so that I can decide from the warning alone whether to inspect, continue or undo.
 - **Acceptance Criteria (Gherkin Format):**
-  - [ ] Given changes in both tiers, When the warning prints, Then critical files (execute code) appear first in a prominent block and instruction files (steer the model) follow
+  - [ ] Given changes in both tiers, When the warning prints, Then critical files (execute code) appear first in a multi-line block headed by a warning line, and instruction files (steer the model) follow
   - [ ] Given only instruction files changed, When the warning prints, Then it is a single line naming them and the inspection command
-  - [ ] Given any warning, When it prints, Then it contains a copy-pasteable command that shows exactly the reported changes, and the critical block also contains the command to undo the pull
+  - [ ] Given any warning, When it prints, Then it contains a copy-pasteable command that shows the reported changes (and, when the list was cut or a name had to be escaped, a command that shows every change of the range), and for a pull or switch with critical changes the block also contains the command to undo it
   - [ ] Given a critical warning, When it prints, Then it contains a line addressed to AI agents telling them to stop, not open, run or edit the listed files, and report the warning verbatim to the user
   - [ ] Given a file name containing control characters or terminal escape sequences, When it is reported, Then it is shown escaped and cannot alter or erase other output lines
-  - [ ] Given more than ten instruction files changed, When the warning prints, Then the list is cut with a "+N more" count, and critical files are never cut
+  - [ ] Given more than ten instruction files changed, When the warning prints, Then the list is cut with a "+N more" count; given more than 50 critical files, the critical list is cut the same way, except that changes to `.githooks/` and to agent settings files are always listed in full, and the total count is always shown
   - [ ] Given any warning, When the hook finishes, Then nothing is written to standard output
 
 #### Feature 5: Signal tampering with the checker
@@ -216,7 +216,7 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 - **Blocking or refusing** a pull, a checkout or an agent start. Git cannot undo a completed merge from this hook, and blocking an agent start belongs to the session launcher (MMoMM-org/miyo-kouzou#59).
 - **A guard in Claude Code's `SessionStart` hook.** All `SessionStart` hooks run in parallel, so a guard there cannot stop a planted hook.
 - **Moving the hooks out of the tracked tree** (e.g. under `.git/`). That reverses the `core.hooksPath` design of spec 011 and needs its own spec.
-- **Coverage of `reset --hard` to a remote branch, fresh clones, submodule updates, `git am` and conflicted merges** that are completed by hand. These are documented as gaps.
+- **Coverage of `reset --hard` to a remote branch, fresh clones, `git worktree add`, submodule updates, `git am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source`, and conflicted merges** that are completed by hand. These are documented as gaps.
 - **Non-agent execution paths**: `package.json` lifecycle scripts, `.envrc`, `.husky/`.
 - **Suppression by author, committer or signature.** The threat uses the owner's own token and forges metadata.
 - **Plugin hook files distributed through the marketplace** (`plugins/*/hooks/hooks.json`). They reach users through plugin updates, not through a pull in their project.
@@ -232,16 +232,16 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 1. User runs `git pull` (or merge, squash merge, rebase pull, branch switch).
 2. System completes the git operation as usual.
 3. System determines the set of changed paths between before and after (for a squash merge: what is staged).
-4. System reports changes to its own hook files first, then checks hook integrity.
-5. System classifies remaining paths: critical (executes code), instructions (steers the model), or not harness.
+4. System checks the integrity of its own installed hook files before anything else.
+5. System classifies the changed paths: critical (executes code), instructions (steers the model), or not harness.
 6. System resolves files referenced by harness commands in the post-operation state and adds changed ones as critical.
-7. System prints the ranked warning, or nothing when no harness file changed.
+7. System prints the ranked warning, changes to its own hook files first, or nothing when no harness file changed.
 8. User inspects with the printed command and continues or undoes the pull.
 
 **Business Rules:**
-- Rule 1: **Critical tier** = files that make an agent or editor execute something without a further prompt: agent settings files (`.claude/settings.json`, `.claude/settings.local.json`, `.gemini/settings.json`, `.cursor/mcp.json`), MCP server lists (`.mcp.json`), hook and script directories of agent configurations (`.claude/hooks/**`), `.vscode/tasks.json`, `.githooks/**`, files referenced by any of their commands, and symbolic links located in or pointing into any harness location.
-- Rule 2: **Instruction tier** = files an agent reads as instructions: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/{commands,agents,skills,rules}/**`, `.cursorrules`, `.cursor/rules/**`, `.windsurfrules`, `.github/copilot-instructions.md`, `.github/instructions/**`, `.vscode/settings.json`, `.vscode/extensions.json`, remaining files under `.gemini/` and `.cursor/`.
-- Rule 3: All patterns match at any directory depth and regardless of letter case.
+- Rule 1: **Critical tier** = files that make an agent or editor execute something without a further prompt: agent settings files (`.claude/settings.json`, `.claude/settings.local.json`, `.gemini/settings.json`, `.cursor/mcp.json`), MCP server lists (`.mcp.json`), hook and script directories of agent configurations (`.claude/hooks/**`), `.vscode/tasks.json`, `.githooks/**`, files referenced by any of their commands, symbolic links located in or pointing into any harness location, and symbolic links pointing outside the repository.
+- Rule 2: **Instruction tier** = files an agent reads as instructions: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/{commands,agents,skills,rules}/**`, `.cursorrules`, `.cursor/rules/**`, `.windsurfrules`, `.github/copilot-instructions.md`, `.github/instructions/**`, `.vscode/settings.json`, `.vscode/extensions.json`, and every other file under `.gemini/` or `.cursor/` not listed in Rule 1.
+- Rule 3: All patterns match at any directory depth and regardless of letter case, except `.githooks/**`, which matches only at the repository root (the location the hooks are installed from).
 - Rule 4: A path belongs to the highest tier any rule assigns to it.
 - Rule 5: Changes to `.githooks/**` and to the harness configuration are reported first and cannot be excluded.
 - Rule 6: Configuration (extensions, exclusions, off switch) is taken from the state before the operation; with no prior state, built-in defaults apply.
@@ -252,10 +252,13 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 **Edge Cases:**
 - Pull brings no new commits → Expected: no output from the check.
 - State before the operation unknown or not an ancestor → Expected: one skip line naming the reason; no guess.
-- Deleted harness file → Expected: reported in its tier as deleted (removing a guard file can matter).
+- Deleted harness file → Expected: reported in its tier, marked "(deleted)" (removing a guard file can matter).
 - Thousands of changed files → Expected: critical list complete, instruction list capped with a count; runtime stays within the post-merge budget.
 - Binary or large files → Expected: reported by path; content is not shown.
-- Detached HEAD or initial checkout after clone → Expected: no report (clone is a documented gap).
+- Switch to a detached HEAD (e.g. `git checkout --detach origin/x`) → Expected: reported like any branch switch.
+- Initial checkout after clone or `git worktree add` → Expected: no report (documented gap).
+- Pull that brings no new commits → Expected: no output at all.
+- Shallow clone where the common ancestor is missing → Expected: one skip line naming the reason.
 - Harness configuration invalid JSON → Expected: path-based and reference detection still report (reference matching is textual).
 
 ## Success Metrics
