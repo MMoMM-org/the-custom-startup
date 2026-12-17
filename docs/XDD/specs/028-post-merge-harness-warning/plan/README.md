@@ -145,7 +145,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 
 - [x] [Phase 1: Harness library core](phase-1.md)
 - [x] [Phase 2: Hook integration and installation](phase-2.md)
-- [ ] [Phase 3: Attack corpus, documentation and final validation](phase-3.md)
+- [x] [Phase 3: Attack corpus, documentation and final validation](phase-3.md)
 
 ---
 

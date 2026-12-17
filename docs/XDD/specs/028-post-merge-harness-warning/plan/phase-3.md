@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Attack corpus, documentation and final validation"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 3
 ---
@@ -48,7 +48,7 @@ Proves the feature against the attack shapes end to end, documents it for users 
   4. Validate: docs_smoke.bats passes
   5. Success: `[ref: PRD/AC-5.5]`; user can configure without reading code `[ref: PRD/Persona Maintainer]`
 
-- [ ] **T3.3 Final validation and metrics** `[activity: validate]`
+- [x] **T3.3 Final validation and metrics** `[activity: validate]`
 
   - Run `./scripts/dev/test.sh` (pytest + bats) and confirm macOS (bash 3.2) and ubuntu (bash 5) CI green `[ref: PRD/AC-7.5]`.
   - Replay the last 3 months of `main` first-parent history through `harness_check` (scratch script, not committed): critical tier fires on 0 commits, instruction tier at most one line per pull `[ref: PRD/KPI Engagement]`.
