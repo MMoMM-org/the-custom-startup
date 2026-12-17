@@ -45,6 +45,9 @@ setup() {
   # Isolate git identity + config.
   export GIT_CONFIG_GLOBAL=/dev/null
   export GIT_CONFIG_SYSTEM=/dev/null
+  # Git still reads ~/.config/git/ignore without a global config; a host
+  # ignore of .claude/settings.local.json would keep it out of the fixtures.
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"
   export GIT_AUTHOR_NAME="tcs-test"
   export GIT_AUTHOR_EMAIL="test@tcs.invalid"
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
