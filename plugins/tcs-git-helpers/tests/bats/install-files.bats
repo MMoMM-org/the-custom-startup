@@ -25,6 +25,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/helpers'
+load 'lib/harness_fixtures'
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -51,6 +52,10 @@ setup() {
   # Isolate git identity.
   export GIT_CONFIG_GLOBAL=/dev/null
   export GIT_CONFIG_SYSTEM=/dev/null
+  # Host git excludes/attributes ($XDG_CONFIG_HOME/git/ignore, else
+  # ~/.config/git/ignore) apply even with GIT_CONFIG_GLOBAL=/dev/null;
+  # a nonexistent XDG dir keeps them out of fixture commits.
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"
   export GIT_AUTHOR_NAME="tcs-test"
   export GIT_AUTHOR_EMAIL="test@tcs.invalid"
   export GIT_COMMITTER_NAME="tcs-test"
@@ -250,16 +255,6 @@ _run_install() {
 # ---------------------------------------------------------------------------
 
 _MANIFEST_ENTRIES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
-
-# Absolute git common dir of the repo at $1.
-_common_dir() {
-  local d
-  d="$(git -C "$1" rev-parse --git-common-dir)"
-  case "$d" in
-    /*) printf '%s' "$d" ;;
-    *)  (cd "$1/$d" && pwd) ;;
-  esac
-}
 
 @test "IF6 installs five hooks executable incl post-checkout" {
   _run_install

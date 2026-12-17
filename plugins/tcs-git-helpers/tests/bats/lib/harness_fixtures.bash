@@ -38,14 +38,14 @@ _stage_bundle() {
   printf 'h14\n' > "$repo/.githooks/tcs-git-helpers-version"
 }
 
-# Absolute git common dir of the repo at $1 (no --path-format: git < 2.31).
+# Absolute, symlink-free git common dir of the repo at $1 (no --path-format:
+# git < 2.31). Physical, because git prints a linked worktree's common dir
+# resolved (/private/var/...) but a main repo's as a relative .git that
+# would join a symlinked $TMPDIR (/var/... on macOS).
 _common_dir() {
   local d
-  d="$(git -C "$1" rev-parse --git-common-dir)"
-  case "$d" in
-    /*) printf '%s' "$d" ;;
-    *)  (cd "$1/$d" && pwd) ;;
-  esac
+  d="$(git -C "$1" rev-parse --git-common-dir)" || return 1
+  (cd "$1" && cd "$d" && pwd -P)
 }
 
 # Manifest of the files in $1/.githooks (default $REPO) under its git

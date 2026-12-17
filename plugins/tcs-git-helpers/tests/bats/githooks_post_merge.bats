@@ -61,6 +61,10 @@ setup() {
 
   export GIT_CONFIG_GLOBAL=/dev/null
   export GIT_CONFIG_SYSTEM=/dev/null
+  # Host git excludes/attributes ($XDG_CONFIG_HOME/git/ignore, else
+  # ~/.config/git/ignore) apply even with GIT_CONFIG_GLOBAL=/dev/null;
+  # a nonexistent XDG dir keeps them out of fixture commits.
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"
   export GIT_AUTHOR_NAME="tcs-test"
   export GIT_AUTHOR_EMAIL="test@tcs.invalid"
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"

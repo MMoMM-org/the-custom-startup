@@ -23,6 +23,10 @@ setup() {
   PLUGIN_ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
   LIB="$PLUGIN_ROOT/templates/githooks/lib-harness.sh"
   export TESTS_DIR PLUGIN_ROOT LIB
+  # Host git excludes/attributes ($XDG_CONFIG_HOME/git/ignore, else
+  # ~/.config/git/ignore) apply even with GIT_CONFIG_GLOBAL=/dev/null;
+  # a nonexistent XDG dir keeps them out of fixture commits.
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"
   HARNESS_EXTEND=""
   HARNESS_EXCLUDE=""
   # shellcheck source=/dev/null
@@ -1941,6 +1945,18 @@ _SETTINGS_PRETTY='{
   _has "$CFG_OUT" "EXTEND=[tools/*]"
   _has "$CFG_OUT" "EXCLUDE=[docs/*]"
   _has "$CFG_OUT" "ENABLED=0"
+}
+
+# bash 3.2 `read` ends a line at a NUL byte, bash 5 drops the byte and keeps
+# the rest: the copy the read loops see must hold no NUL, whatever the bash.
+@test "load_config reads a copy of the config with the NUL bytes removed" {
+  _cfg_init
+  printf -- '-docs/\000*\n' > "$REPO/.githooks/harness-paths"
+  _commit "nul"
+  (cd "$REPO" && _harness_cfg_read "$(_head)" .githooks/harness-paths \
+    "$BATS_TEST_TMPDIR/copy")
+  printf -- '-docs/*\n' > "$BATS_TEST_TMPDIR/want"
+  cmp "$BATS_TEST_TMPDIR/want" "$BATS_TEST_TMPDIR/copy"
 }
 
 # ---------------------------------------------------------------------------

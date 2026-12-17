@@ -384,7 +384,10 @@ _harness_cfg_skip() {
 # Write blob <rev>:<path> to file <tmp>. Returns 0 when written. A path
 # missing in <rev> returns 1 silently (defaults, not an error); a blob over
 # _HARNESS_CFG_MAX_BYTES or a failed read returns 1 after one skip line.
-# `cat-file blob` instead of `git show`: no textconv, no pager.
+# `cat-file blob` instead of `git show`: no textconv, no pager. NUL bytes
+# are removed from the copy: bash 3.2 `read` ends a line at a NUL, bash 5
+# drops the byte, so only a NUL-free copy reads the same on both. Removing
+# bytes keeps the size cap (checked on the blob) and the line cap valid.
 _harness_cfg_read() {
   local size
   GIT_NO_LAZY_FETCH=1 git cat-file -e "$1:$2" 2>/dev/null || return 1
@@ -396,8 +399,9 @@ _harness_cfg_read() {
         _harness_cfg_skip "$2 is larger than 64 KiB" "Defaults apply"
         return 1
       fi
-      GIT_NO_LAZY_FETCH=1 git cat-file blob "$1:$2" > "$3" 2>/dev/null \
-        && return 0 ;;
+      ( set -o pipefail
+        GIT_NO_LAZY_FETCH=1 git cat-file blob "$1:$2" 2>/dev/null \
+          | tr -d '\000' ) > "$3" && return 0 ;;
   esac
   _harness_cfg_skip "could not read $2" "Defaults apply"
   return 1
