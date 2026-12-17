@@ -56,6 +56,7 @@
 | 2026-12-17 | T3.3 timing (owner approved, measured in the container, load ~1.0-1.5): post-merge median over 11 runs, 5-commit range without harness changes: old 6-9 ms (early return), new 207-274 ms → added 201-265 ms vs the <200 ms p50 target; harness_check alone 110-200 ms, gate hashing ~5 ms. Not a gate (CON-6) | Reported to the owner; host measurement pending |
 | 2026-12-17 | T3.3 suite gate: one new failure (git-setup SKILL.md body 17143 > 17000 bytes) fixed in a68b3b12; remaining failures are the baseline pre_push test and timing tests. AC→test matrix complete except AC-7.5 (macOS CI run) and deferred F9 (#345). shellcheck not in CI: step proposed to the owner (workflows permission) | Phase 3 drift: docs verified against code by the T3.2 spec reviews; no SDD change in phase 3 |
 | 2026-12-17 | Implementation complete | PR #347 (branch docs/spec-post-merge-harness-warning); tcs-git-helpers 2.7.0, bundle h14; lib-harness.sh, post-checkout, integrity gate + hooks manifest, attack corpus suite, references/harness-check.md |
+| 2026-12-17 | AC-7.5 verified on the owner's Mac (bash 3.2): GitHub assigned no macOS runner twice, so the owner ran bats locally; 3 macOS-only failures fixed in 62c0ec57 (host git ignore leak in fixtures, NUL truncation by bash 3.2 `read` in lib-harness config reading, /var vs /private/var in a test helper) and 3 pre-existing pre-commit fixture failures (same ignore leak) in fe5e6a22; final run green except 2 timing tests | Owner ran the suite and confirmed |
 
 ## Context
 
