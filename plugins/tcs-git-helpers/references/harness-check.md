@@ -188,9 +188,113 @@ The check does not cover these; inspect by hand (`git diff`, `git log -p`) after
 
 A pull that replaces an entry hook file completely (`.githooks/post-merge` itself) skips the
 integrity gate, because the replaced file is the one that runs it. The change is invisible to this
-layer. Blocking protection against it is not in this plugin: it is the launcher check tracked in
-[MMoMM-org/miyo-kouzou#59](https://github.com/MMoMM-org/miyo-kouzou/issues/59). Until it exists, treat
-this check as a warning layer, not a barrier.
+layer, and the replaced hook has already run by the time anything could report it. Protection
+against it lies outside this plugin (see [Recommended setup around it](#recommended-setup-around-it)):
+fetch and review before merging, so a replaced hook never runs unreviewed, and a check outside the
+repository, run before an agent starts, that fingerprints the hook and MCP configuration and stops
+for review when it changed. Treat this check as a warning layer, not a barrier.
+
+## What this protects against — and what it does not
+
+The check warns **after** git has written the files. It prevents nothing: the protection is a
+human who reads the warning before an agent session starts or resumes in the repository.
+
+| Covered: the check reports it | Not covered: what to do instead |
+|---|---|
+| `git pull` (merge, fast-forward, rebase), `git merge`, `git merge --squash`, `git switch`, `git checkout <branch>` | A fresh `git clone` has no hooks installed yet, so there is no check at all. This is the main path for a compromised repository. Review the harness files and run `git-setup` before the first agent session ([Git workflow](#git-workflow)). |
+| Forged commit metadata: detection reads the changed content, not message, author or date | An agent session already running in the repository. Claude Code reloads settings edits live ([settings](https://code.claude.com/docs/en/settings.md)), so a pulled hook change can take effect before anyone reads the warning. Do not pull inside a running agent session, or fetch and review first ([Git workflow](#git-workflow)). |
+| Watched paths at any depth and in any letter case; renames | A folder that is already trusted. Claude Code does not ask again when pulled hooks change: trust is keyed on the git root and covers the whole repository ([workspace trust](https://code.claude.com/docs/en/permissions.md#project-allow-rules-and-workspace-trust)). There is no approval step for changed hook entries; `/hooks` only shows them read-only ([the hooks menu](https://code.claude.com/docs/en/hooks.md#the-hooks-menu)). Review before you resume, or isolate the session ([Agent settings](#agent-settings-claude-code)). |
+| Symlinks into harness locations, and symlinked harness directories or submodules | Hooks that run in the same operation. `core.hooksPath=.githooks` points at a tracked directory, so a pulled `post-merge` runs in that same pull, and a pulled `pre-commit` or `pre-push` runs on the next commit or push. The integrity gate catches changed libraries, but a fully replaced entry hook runs anyway ([Residual risk](#residual-risk)). Fetch and review before merging; block at the launcher ([Runtime isolation](#runtime-isolation)). |
+| Payload swaps behind an unchanged configuration: a changed file named by a harness command | The operations in [Gaps](#gaps): inspect them by hand. |
+| Tampered libraries in `.githooks/` (integrity manifest) | References the textual search cannot resolve ([unresolved reference encodings](#referenced-payloads)). |
+| Hostile file names: shown quoted and escaped, never as terminal escapes or instructions | A push made with a stolen token never passes through your hooks. Repository settings stop it ([GitHub repository settings](#github-repository-settings)). |
+
+## Recommended setup around it
+
+The check is one layer. The settings below are what make a planted harness change hard to land
+and hard to run. They are recommendations, not something this plugin installs.
+
+### Git workflow
+
+Fetch, review, then merge, instead of `git pull`:
+
+```bash
+git fetch
+git diff --stat HEAD...@{u} -- .githooks .claude .gemini .cursor .vscode .mcp.json CLAUDE.md AGENTS.md
+git diff HEAD...@{u} -- .githooks .claude .mcp.json     # read what changed
+git merge --ff-only @{u}
+```
+
+The pathspecs match these names at the repository root only; the harness check also matches them
+deeper in the tree. `git diff --stat HEAD...@{u}` lists everything that arrives. A plain alias saves
+typing:
+
+```bash
+git config alias.harness-diff 'diff --stat HEAD...@{u} -- .githooks .claude .gemini .cursor .vscode .mcp.json CLAUDE.md AGENTS.md'
+```
+
+Keep it a plain alias: an alias starting with `!` runs a shell command, which is one of the
+`.git/config` keys a hardened launcher refuses ([Runtime isolation](#runtime-isolation)).
+
+After a fresh clone, read the harness files (`.githooks/`, `.claude/`, `.mcp.json`, the agent
+instruction files) and run `/tcs-git-helpers:git-setup` **before** the first agent session in the
+repository. Do not pull from inside a running agent session.
+
+### GitHub repository settings
+
+These stop the push itself, which a local hook cannot. Worms in the AI-Hulud pattern push with
+stolen tokens, so a protection that runs only on your machine never sees their commits.
+
+- **Ruleset on the default branch:** require a pull request with at least one approving review;
+  dismiss stale approvals when new commits are pushed; require approval of the most recent push, so
+  the pusher cannot approve their own last change. Require code-owner review and put CODEOWNERS
+  entries on `.githooks/`, `.claude/`, `.mcp.json`, `.github/` and the agent instruction files
+  (`CLAUDE.md`, `AGENTS.md`, ...).
+- **Block force pushes and deletions** on the default branch.
+- **Separate identities.** The agent or bot that writes code is not the identity that approves it:
+  a dedicated reviewer bot or a human approves. Arm auto-merge (squash) only behind the required
+  review.
+- **Tokens:** short-lived, fine-grained, scoped to one repository, issued per command rather than
+  stored. Give agents no `workflows` permission, so they cannot change CI. Owner-only actions
+  (merging where no guard exists, force-push, rulesets, repository settings) stay with a human.
+- **Signed commits** (optional): require them on the default branch.
+
+### Agent settings (Claude Code)
+
+- **Headless runs.** `claude -p` has no trust dialog: project hooks run and `.mcp.json` servers
+  connect without approval ([headless](https://code.claude.com/docs/en/headless.md),
+  [hooks and workspace trust](https://code.claude.com/docs/en/hooks.md#workspace-trust)). For
+  automation, isolate it ([CLI reference](https://code.claude.com/docs/en/cli-reference.md)):
+  `--setting-sources user` (omitting `project` drops project hooks and `.mcp.json`),
+  `--settings '{"disableAllHooks": true}'`, `--strict-mcp-config`.
+- **`disableAllHooks` in a settings file is no defence against a hostile project file.** A
+  project value can override a user value, and only a managed-level value disables managed hooks
+  ([disableAllHooks](https://code.claude.com/docs/en/settings-reference.md#disableallhooks)). Set
+  it through `--settings` or managed settings.
+- **Managed hooks only.** `allowManagedHooksOnly: true` in managed settings blocks user, project
+  and local hooks ([allowManagedHooksOnly](https://code.claude.com/docs/en/settings-reference.md#allowmanagedhooksonly)).
+- **MCP servers.** Interactive sessions ask before connecting `.mcp.json` servers; a project's
+  settings cannot pre-approve its own servers in an untrusted folder; `disabledMcpjsonServers` wins
+  over approvals. Avoid `enableAllProjectMcpServers`
+  ([project server approvals](https://code.claude.com/docs/en/mcp.md#project-server-approvals-and-workspace-trust)).
+- **Audit reloads.** A `ConfigChange` hook in user or managed settings can audit or block a
+  settings reload ([ConfigChange](https://code.claude.com/docs/en/hooks.md#configchange)).
+
+### Runtime isolation
+
+A pattern for the machine that starts agents; any container or VM launcher can implement it:
+
+- Run agents in a container or VM, not on the host.
+- Mount `.githooks/` and the host's own hook scripts read-only inside the sandbox.
+- Refuse to start when `.git/config` contains keys that make git run a program: `core.hooksPath`
+  pointing anywhere other than the expected directory, credential helpers, `!` aliases, filters,
+  `include.path`, `core.sshCommand`.
+- Before starting an agent, fingerprint the project's hook and MCP configuration (`.githooks/`,
+  `.claude/settings*.json`, `.claude/hooks/`, `.mcp.json`) and stop for review when it changed. This
+  is the blocking counterpart to this warning. It also stops an agent start after a fully
+  replaced entry hook; it cannot undo a hook that already ran during the pull.
+- Allow outbound traffic only to an allowlist of hosts.
+- Keep no long-lived credentials inside the sandbox; issue short-lived tokens from outside it.
 
 ## Why
 

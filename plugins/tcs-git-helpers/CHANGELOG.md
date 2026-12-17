@@ -18,9 +18,21 @@
   **What to know:** some ways commits arrive are not checked (`worktree add`, clone,
   `reset --hard`, `am`, `cherry-pick`, `stash pop`, ...); the full gap list is in
   `references/harness-check.md`. A pull that replaces an entry hook file completely skips the
-  integrity check (blocking protection: MMoMM-org/miyo-kouzou#59).
+  integrity check. The check warns after the fact and does not cover a fresh clone; the new sections
+  "What this protects against — and what it does not" and "Recommended setup around it" in
+  `references/harness-check.md` list the gaps and the git workflow, GitHub repository settings,
+  Claude Code settings and runtime isolation to put around it.
   **Action:** run `/tcs-git-helpers:git-setup --update` in each repo to install `post-checkout`,
   `lib-harness.sh` and the manifest.
+
+### Fixed
+
+- **`pre-commit` no longer misses a credential early in a large `.claude/` JSON file (#343).** The
+  scan of staged `.claude/*.json` and `.claude/*.jsonl` files (at any depth) piped `git show` into
+  `grep -q` under `set -o pipefail`. In a file larger than the pipe buffer, `grep -q` exited at the
+  first match, `git show` died of SIGPIPE, the pipeline read as "no match", and the file was
+  committed without a word. `grep` now reads through process substitution. The scan of added lines
+  in other files was not affected.
 
 ## [2.6.4] - 2026-11-30
 

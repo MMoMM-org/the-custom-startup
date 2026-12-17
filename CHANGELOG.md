@@ -16,8 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.claude/settings.json`, `.mcp.json`, hook scripts, `.githooks/*`, `CLAUDE.md`, `AGENTS.md` or similar
   files change, with an `inspect` and an `undo` command and a line for an AI agent that ran the pull.
   `TCS_ENABLE_HARNESS_CHECK` and `.githooks/harness-paths` tune it. Update tcs-git-helpers and run
-  `/tcs-git-helpers:git-setup --update` in each repo. Gaps and residual risk:
-  `plugins/tcs-git-helpers/references/harness-check.md`.
+  `/tcs-git-helpers:git-setup --update` in each repo. Gaps, residual risk and the recommended git,
+  GitHub, agent and runtime setup around the check: `plugins/tcs-git-helpers/references/harness-check.md`.
+
+### Fixed
+
+- **tcs-git-helpers `pre-commit` no longer misses a credential early in a staged `.claude/` JSON or
+  JSONL file larger than the pipe buffer (#343).**
 
 ## [Unreleased] — prompt-author
 

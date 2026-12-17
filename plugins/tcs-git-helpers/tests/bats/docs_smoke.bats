@@ -124,11 +124,26 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
   _has "$(cat "${PLUGIN_ROOT}/README.md")" "unresolved reference encodings"
 }
 
-@test "docs: README states residual risk and links miyo-kouzou#59" {
+@test "docs: README states residual risk and links the recommended setup" {
   local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
   _has "$readme" "**Residual risk.** A pull that replaces an entry hook file completely"
-  _has "$readme" "Blocking protection against it is the launcher check, tracked in [miyo-kouzou#59](https://github.com/MMoMM-org/miyo-kouzou/issues/59)"
-  _has "$readme" "https://github.com/MMoMM-org/miyo-kouzou/issues/59"
+  _has "$readme" "](references/harness-check.md#recommended-setup-around-it)"
+  _has "$readme" "](references/harness-check.md#what-this-protects-against--and-what-it-does-not)"
+  _has "$readme" "**What it does not do.**"
+}
+
+@test "docs: harness-check.md has the protection and setup sections" {
+  local ref; ref="$(cat "${PLUGIN_ROOT}/references/harness-check.md")"
+  _has "$ref" "## What this protects against — and what it does not"
+  _has "$ref" "## Recommended setup around it"
+  _has "$ref" "](#recommended-setup-around-it)"
+}
+
+@test "docs: plugin docs do not name the internal launcher project" {
+  local f
+  for f in README.md references/harness-check.md CHANGELOG.md; do
+    _lacks "$(cat "${PLUGIN_ROOT}/${f}")" "miyo-kouzou"
+  done
 }
 
 @test "docs: .config.example documents TCS_ENABLE_HARNESS_CHECK" {
