@@ -11,6 +11,8 @@
 #     to the plugin root
 #   - CHANGELOG has the `## [1.0.0] - 2026-MM-DD` entry
 
+load 'lib/helpers'
+
 PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 
 # ---------------------------------------------------------------------------
@@ -67,4 +69,68 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 
 @test "CHANGELOG.md exists" {
   [ -f "${PLUGIN_ROOT}/CHANGELOG.md" ]
+}
+
+# ---------------------------------------------------------------------------
+# Spec 028 — harness check documentation (#343)
+# ---------------------------------------------------------------------------
+
+@test "docs: references/harness-check.md exists and is linked from references/INDEX.md" {
+  [ -f "${PLUGIN_ROOT}/references/harness-check.md" ]
+  _has "$(cat "${PLUGIN_ROOT}/references/INDEX.md")" "](harness-check.md)"
+}
+
+@test "docs: README names post-checkout and five hooks" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "post-checkout"
+  _has "$readme" "Five hooks"
+  _lacks "$readme" "Four hooks"
+  _lacks "$readme" "all four hooks"
+}
+
+@test "docs: README names both tiers critical and instructions" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "critical"
+  _has "$readme" "instructions"
+}
+
+@test "docs: README documents TCS_ENABLE_HARNESS_CHECK and .githooks/harness-paths" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "TCS_ENABLE_HARNESS_CHECK"
+  _has "$readme" ".githooks/harness-paths"
+}
+
+@test "docs: README lists every ADR-10 gap" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "worktree add"
+  _has "$readme" "clone"
+  _has "$readme" "reset --hard"
+  _has "$readme" "submodule"
+  _has "$readme" "git am"
+  _has "$readme" "cherry-pick"
+  _has "$readme" "stash pop"
+  _has "$readme" "checkout <rev> -- <path>"
+  _has "$readme" "restore --source"
+  _has "$readme" "conflicted merge"
+  _has "$readme" "shallow"
+}
+
+@test "docs: README names unresolved reference encodings" {
+  _has "$(cat "${PLUGIN_ROOT}/README.md")" "unresolved reference encodings"
+}
+
+@test "docs: README states residual risk and links miyo-kouzou#59" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "residual risk"
+  _has "$readme" "https://github.com/MMoMM-org/miyo-kouzou/issues/59"
+}
+
+@test "docs: .config.example documents TCS_ENABLE_HARNESS_CHECK" {
+  _has "$(cat "${PLUGIN_ROOT}/templates/githooks/.config.example")" "TCS_ENABLE_HARNESS_CHECK"
+}
+
+@test "docs: plugin CHANGELOG mentions h14 and git-setup --update" {
+  local log; log="$(cat "${PLUGIN_ROOT}/CHANGELOG.md")"
+  _has "$log" "h14"
+  _has "$log" "git-setup --update"
 }

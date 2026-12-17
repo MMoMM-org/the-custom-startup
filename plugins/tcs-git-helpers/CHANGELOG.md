@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.7.0] - 2026-12-17
+
+### Added
+
+- **A pull, merge or switch that changes agent harness files now warns (#343).** `post-merge` and the
+  new `post-checkout` hook list changed paths from the content, not the commit message, and print a
+  warning when `.claude/settings.json`, `.mcp.json`, `.claude/hooks/*`, `.githooks/*` and similar
+  files that run code (tier `critical`), or `CLAUDE.md`, `AGENTS.md`, `.claude/skills/*` and similar
+  instruction files (tier `instructions`) change; a file named by a harness command counts as
+  critical, and so does a symlink into these locations. The warning carries an `inspect` command,
+  an `undo` command and a line addressed to an AI agent that ran the pull. It never blocks.
+  `TCS_ENABLE_HARNESS_CHECK=0|1` in `.githooks/.config` and `.githooks/harness-paths` (`+glob`,
+  `-glob`) tune it; both are read from the state before the pull. `git-setup` writes an integrity
+  manifest under the git directory, and the hooks print a tamper notice when an installed file
+  differs. Hook bundle marker `h14`.
+  **What to know:** not covered are `worktree add`/clone, `reset --hard`, submodule contents,
+  `am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source` and a conflicted
+  merge completed by hand. A pull that replaces an entry hook file completely skips the integrity
+  check (blocking protection: MMoMM-org/miyo-kouzou#59). See `references/harness-check.md`.
+  **Action:** run `/tcs-git-helpers:git-setup --update` in each repo to install `post-checkout`,
+  `lib-harness.sh` and the manifest.
+
 ## [2.6.4] - 2026-11-30
 
 ### Fixed

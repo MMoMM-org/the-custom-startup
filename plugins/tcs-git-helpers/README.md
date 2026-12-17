@@ -97,10 +97,10 @@ and the reasoning: [sandbox-and-git-config.md](references/sandbox-and-git-config
 
 `/tcs-git-helpers:git-setup` installs a self-contained bundle into `.githooks/` that works independently of the Claude Code plugin:
 
-- **Self-contained install:** Four hooks (`pre-commit`, `pre-push`, `commit-msg`, `post-merge`) plus two shared libraries (`lib-bundle.sh`, `lib-config-parser.sh`) are copied directly into the target repo's `.githooks/` directory. The hooks require no environment variables from the harness and work in any shell.
+- **Self-contained install:** Five hooks (`pre-commit`, `pre-push`, `commit-msg`, `post-merge`, `post-checkout`) plus three shared libraries (`lib-bundle.sh`, `lib-config-parser.sh`, `lib-harness.sh`) are copied directly into the target repo's `.githooks/` directory. The hooks require no environment variables from the harness and work in any shell.
 - **Bundle versioning:** A version marker file `.githooks/tcs-git-helpers-version` (e.g., `h1`) tracks the bundle's code version independently of the plugin's semantic version. This allows users to stay on older plugin versions while receiving hook improvements.
 - **Drift detection:** When you run hook-dependent skills (`/tcs-git-helpers:git-audit --cleanup`, `--default`, or `--json`), the skill checks if the installed bundle matches its expectations. If the versions differ, a prompt informs you to re-run `/tcs-git-helpers:git-setup` to update the hooks. This check fires at skill invocation time, not at session start, keeping your SessionStart brief silent.
-- **Updates:** Run `/tcs-git-helpers:git-setup` again to refresh all four hooks and the version marker atomically.
+- **Updates:** Run `/tcs-git-helpers:git-setup` again to refresh all five hooks and the version marker atomically. Setup also records a hash of every installed file in an integrity manifest under the git directory (see [Harness check](#harness-check)).
 
 ## Defense in Depth
 
@@ -111,9 +111,23 @@ The installed hooks enforce their rules **even when the Claude Code plugin is di
 | `pre-commit` | Direct commits to protected branches; staged secret files (`.env*`, `credentials.json`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, SSH keys); Claude Code's `.claude/settings.local.json`, which stores approved commands verbatim; credential-shaped values (GitHub, Anthropic, OpenAI, AWS, Slack, GitLab tokens, private keys) in staged `.claude/*.json` and `*.jsonl`, and on lines added to any other staged file. Removing a leaked file or key is never blocked; `.githooks/exclude-paths` exempts a path. A commit that mixes `.githooks/*` with other paths, usually a half-failed sandboxed branch switch; the files git-setup writes next to the hooks do not count (`TCS_ALLOW_MIXED_HOOK_COMMIT=1` allows it) |
 | `pre-push` | Push-to-closed-PR, force-push to protected branch |
 | `commit-msg` | Conventional Commits format (allowlisted types; merge commits exempt; `[skip-format-check]` escape; optional `TCS_REQUIRE_SCOPE=1`) |
-| `post-merge` | Stale-merged branch surfacing + branch awareness brief |
+| `post-merge` | Stale-merged branch surfacing + branch awareness brief; after `git pull`/`git merge`, a warning when agent harness files changed (see [Harness check](#harness-check)) |
+| `post-checkout` | The same harness warning after `git switch`/`git checkout <branch>` and after the checkout step of a rebase pull |
 
 Each hook carries a banner comment identifying its bundle version (e.g., `# tcs-git-helpers: h1`); `/tcs-git-helpers:git-setup` stamps the banner at install time.
+
+## Harness check
+
+`post-merge` and `post-checkout` warn, never block, when a pull, merge, switch or rebase pull changes files that make a coding agent run code or obey instructions. The check reads the content that changed, so forged commit metadata cannot hide a planted hook. Nothing harness-related changed: no output.
+
+- **Two tiers.** `critical`: files that run code or grant permissions (`.claude/settings.json`, `.mcp.json`, `.claude/hooks/*`, `.gemini/settings.json`, `.cursor/mcp.json`, `.vscode/tasks.json`, everything under `.githooks/`, symlinks into these, and files such a command names). `instructions`: files an agent reads (`CLAUDE.md`, `AGENTS.md`, `.claude/skills/*`, `.cursor/rules/*`, ...). Instruction-only changes print one line; critical changes print a block with an `inspect` command, an `undo` command and a line addressed to an AI agent that ran the pull.
+- **Configuration.** `TCS_ENABLE_HARNESS_CHECK=0|1` in `.githooks/.config` (default 1) and `.githooks/harness-paths` (`+glob` extends the critical tier, `-glob` hides instruction paths; copy `harness-paths.example`). Both are read from the state before the pull, so a pull cannot disable its own warning, and exclusions never hide a critical file.
+- **Tamper notice.** Before the check, the hook compares `.githooks/` with the integrity manifest `git-setup` wrote under the git directory; a changed, replaced or unknown executable file gives a notice. After review, run `/tcs-git-helpers:git-setup --update`.
+- **Gaps.** Not covered: `git worktree add` and clone, `reset --hard`, submodule contents, `git am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source`, a conflicted merge completed by hand; a shallow clone without a common ancestor is skipped with a notice. Inspect these by hand.
+- **Reference detection limits (unresolved reference encodings).** A file is reported as referenced only when a harness command names its path in plain text (JSON-escaped slashes, `./` and `//` are normalised); paths built from variables or encoded otherwise are not found.
+- **Residual risk.** A pull that replaces an entry hook file completely (for example `.githooks/post-merge`) skips the integrity check, so this layer cannot see it. Blocking protection is the launcher check tracked in [miyo-kouzou#59](https://github.com/MMoMM-org/miyo-kouzou/issues/59).
+
+Watched paths, grammar, notices and examples: [references/harness-check.md](references/harness-check.md).
 
 ## Overrides
 
@@ -148,6 +162,7 @@ Cited from denial messages by absolute plugin path. See [references/INDEX.md](re
 | `stale-branch-cleanup.md` | How stale branches accumulate and how `--cleanup` surfaces them |
 | `working-tree-hygiene.md` | Clean-tree discipline, stash vs branch, `.orig` leak detection |
 | `pr-vs-commit-messages.md` | Why PR title becomes the commit on squash-merge |
+| `harness-check.md` | Harness warning after pull/switch: watched paths per tier, config grammar, tamper notices, gaps, residual risk |
 | `sandbox-and-git-config.md` | Claude Code sandbox interactions, `core.hooksPath` deny semantics, sandbox settings template, repair script |
 | `gh-token-hygiene.md` | Required scopes for `--with-branch-protection`, excessive-scope detection |
 | `best-practices.md` | Overview philosophy and four core principles |
@@ -161,7 +176,7 @@ plugins/tcs-git-helpers/tests/e2e/dogfood.sh
 
 ## Maintenance
 
-**Hook bundle version contract:** Any change to files under `templates/githooks/` (the four hook scripts, shared libraries, or the version marker file) MUST be accompanied by a bump to `templates/githooks/tcs-git-helpers-version`. The CI check at `scripts/ci/check-hook-bundle-version.sh` enforces this and fails the build on mismatch.
+**Hook bundle version contract:** Any change to files under `templates/githooks/` (the five hook scripts, shared libraries, or the version marker file) MUST be accompanied by a bump to `templates/githooks/tcs-git-helpers-version`. The CI check at `scripts/ci/check-hook-bundle-version.sh` enforces this and fails the build on mismatch.
 
 The rationale: hook bundles are installed into user repos independently and are versioned separately from the plugin's semantic version. Without this strict contract, drift between what a user has installed and what the plugin expects can silently accumulate. The version marker lets skills detect and surface outdated bundles at runtime.
 
