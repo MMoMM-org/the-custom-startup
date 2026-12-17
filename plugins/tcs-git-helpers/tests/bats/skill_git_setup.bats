@@ -475,17 +475,33 @@ _make_clean_repo() {
   [ "$status" -eq 3 ]
 }
 
+@test "C20g detect_conflicts recognises a post-checkout tcs banner as ours (spec-028)" {
+  _make_clean_repo "$TEST_TMP/pc-only"
+  cd "$TEST_TMP/pc-only"
+  mkdir -p .githooks
+  local want
+  want="$(grep -E '"version"[[:space:]]*:' "$PLUGIN_ROOT/.claude-plugin/plugin.json" \
+    | head -1 | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
+  printf '#!/bin/bash\n# tcs-git-helpers: v%s\nexit 0\n' "$want" > .githooks/post-checkout
+  run "$LIB_DIR/detect_conflicts.sh"
+  [ "$status" -eq 0 ]
+  _lacks "$output" "CONFLICT"
+  _has "$output" "up to date"
+}
+
 # --- install_files.sh on a clean repo ---
 
 @test "C21 install_files on clean repo writes .githooks/* with markers" {
   cd "$(_use_fixture clean-repo)"
   run "$LIB_DIR/install_files.sh"
   [ "$status" -eq 0 ]
-  [ -f .githooks/pre-commit ]
-  [ -f .githooks/pre-push ]
-  [ -f .githooks/commit-msg ]
-  [ -f .githooks/post-merge ]
-  head -3 .githooks/pre-commit | grep -q 'tcs-git-helpers: v'
+  local h count=0
+  for h in pre-commit pre-push commit-msg post-merge post-checkout; do
+    [ -f ".githooks/$h" ] || { echo "missing hook: $h"; return 1; }
+    head -3 ".githooks/$h" | grep -q 'tcs-git-helpers: v'
+    count=$((count + 1))
+  done
+  [ "$count" -eq 5 ]
 }
 
 @test "C22 install_files sets core.hooksPath=.githooks" {

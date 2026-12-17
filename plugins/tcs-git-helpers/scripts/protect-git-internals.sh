@@ -10,6 +10,9 @@
 #   - <repo>/.githooks/.config        (config file under the hooks dir)
 #   - <repo>/.git/config              (per-repo git config)
 #   - <repo>/.git/hooks/<anything>    (built-in git hooks dir)
+#   - <common-dir>/tcs-git-helpers/<anything>  (integrity manifest written by
+#     git-setup; spec-028 ADR-6 — <common-dir> is the main repo's .git, also
+#     for a linked worktree)
 # Any other path: ALLOW (exit 0 without writing to stdout).
 #
 # Spec refs:
@@ -68,6 +71,7 @@ case "$FILE_PATH" in
   */.githooks/*)        PATTERN=".githooks/*" ;;
   */.git/config)        PATTERN=".git/config" ;;
   */.git/hooks/*)       PATTERN=".git/hooks/*" ;;
+  */.git/tcs-git-helpers/*) PATTERN=".git/tcs-git-helpers/*" ;;
 esac
 
 # Not a sensitive path → allow silently.

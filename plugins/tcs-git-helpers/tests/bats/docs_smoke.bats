@@ -11,6 +11,8 @@
 #     to the plugin root
 #   - CHANGELOG has the `## [1.0.0] - 2026-MM-DD` entry
 
+load 'lib/helpers'
+
 PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 
 # ---------------------------------------------------------------------------
@@ -67,4 +69,94 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 
 @test "CHANGELOG.md exists" {
   [ -f "${PLUGIN_ROOT}/CHANGELOG.md" ]
+}
+
+# ---------------------------------------------------------------------------
+# Spec 028 — harness check documentation (#343)
+# ---------------------------------------------------------------------------
+
+@test "docs: references/harness-check.md exists and is linked from references/INDEX.md" {
+  [ -f "${PLUGIN_ROOT}/references/harness-check.md" ]
+  _has "$(cat "${PLUGIN_ROOT}/references/INDEX.md")" "](harness-check.md)"
+}
+
+@test "docs: README names post-checkout and five hooks" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "post-checkout"
+  _has "$readme" "Five hooks"
+  _lacks "$readme" "Four hooks"
+  _lacks "$readme" "all four hooks"
+}
+
+@test "docs: README names both tiers critical and instructions" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "**Two tiers.** \`critical\`"
+  _has "$readme" "\`instructions\`: files an agent reads"
+}
+
+@test "docs: README documents TCS_ENABLE_HARNESS_CHECK and .githooks/harness-paths" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "TCS_ENABLE_HARNESS_CHECK"
+  _has "$readme" ".githooks/harness-paths"
+}
+
+@test "docs: harness-check.md lists every ADR-10 gap; README summarises and links" {
+  local ref readme
+  ref="$(cat "${PLUGIN_ROOT}/references/harness-check.md")"
+  readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$ref" "worktree add"
+  _has "$ref" "clone"
+  _has "$ref" "reset --hard"
+  _has "$ref" "submodule"
+  _has "$ref" "git am"
+  _has "$ref" "cherry-pick"
+  _has "$ref" "stash pop"
+  _has "$ref" "checkout <rev> -- <path>"
+  _has "$ref" "restore --source"
+  _has "$ref" "conflicted merge"
+  _has "$ref" "shallow"
+  _has "$ref" "symlinked hook"
+  _has "$readme" "**Gaps.**"
+  _has "$readme" "](references/harness-check.md#gaps)"
+}
+
+@test "docs: README names unresolved reference encodings" {
+  _has "$(cat "${PLUGIN_ROOT}/README.md")" "unresolved reference encodings"
+}
+
+@test "docs: README states residual risk and links the recommended setup" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "**Residual risk.** A pull that replaces an entry hook file completely"
+  _has "$readme" "](references/harness-check.md#recommended-setup-around-it)"
+  _has "$readme" "](references/harness-check.md#what-this-protects-against--and-what-it-does-not)"
+  _has "$readme" "**What it does not do.**"
+}
+
+@test "docs: harness-check.md has the protection and setup sections" {
+  local ref; ref="$(cat "${PLUGIN_ROOT}/references/harness-check.md")"
+  _has "$ref" "## What this protects against — and what it does not"
+  _has "$ref" "## Recommended setup around it"
+  _has "$ref" "](#recommended-setup-around-it)"
+}
+
+@test "docs: plugin docs do not name the internal launcher project" {
+  local f
+  for f in README.md references/harness-check.md CHANGELOG.md; do
+    _lacks "$(cat "${PLUGIN_ROOT}/${f}")" "miyo-kouzou"
+  done
+}
+
+@test "docs: .config.example documents TCS_ENABLE_HARNESS_CHECK" {
+  _has "$(cat "${PLUGIN_ROOT}/templates/githooks/.config.example")" "TCS_ENABLE_HARNESS_CHECK"
+}
+
+@test "docs: plugin CHANGELOG mentions h14 and git-setup --update" {
+  local log; log="$(cat "${PLUGIN_ROOT}/CHANGELOG.md")"
+  _has "$log" "h14"
+  _has "$log" "git-setup --update"
+}
+
+@test "docs: harness-check.md has no harness-paths rule line with a trailing comment" {
+  run grep -nE '^[+-][A-Za-z0-9_./*-]+[[:space:]]+#' "${PLUGIN_ROOT}/references/harness-check.md"
+  [ "$status" -eq 1 ]
 }

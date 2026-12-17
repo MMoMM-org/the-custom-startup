@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.7.0] - 2026-12-17
+
+### Added
+
+- **A pull, merge or switch that changes agent harness files now warns (#343).** `post-merge` and the
+  new `post-checkout` hook list changed paths from the content, not the commit message, and print a
+  warning when `.claude/settings.json`, `.mcp.json`, `.claude/hooks/*`, `.githooks/*` and similar
+  files that run code (tier `critical`), or `CLAUDE.md`, `AGENTS.md`, `.claude/skills/*` and similar
+  instruction files (tier `instructions`) change; a file named by a harness command counts as
+  critical, and so does a symlink into these locations. The warning carries an `inspect` command,
+  an `undo` command and a line addressed to an AI agent that ran the pull. It never blocks.
+  `TCS_ENABLE_HARNESS_CHECK=0|1` in `.githooks/.config` and `.githooks/harness-paths` (`+glob`,
+  `-glob`) tune it; both are read from the state before the pull. `git-setup` writes an integrity
+  manifest under the git directory, and the hooks print a tamper notice when an installed file
+  differs. Hook bundle marker `h14`.
+  **What to know:** some ways commits arrive are not checked (`worktree add`, clone,
+  `reset --hard`, `am`, `cherry-pick`, `stash pop`, ...); the full gap list is in
+  `references/harness-check.md`. A pull that replaces an entry hook file completely skips the
+  integrity check. The check warns after the fact and does not cover a fresh clone; the new sections
+  "What this protects against — and what it does not" and "Recommended setup around it" in
+  `references/harness-check.md` list the gaps and the git workflow, GitHub repository settings,
+  Claude Code settings and runtime isolation to put around it.
+  **Action:** run `/tcs-git-helpers:git-setup --update` in each repo to install `post-checkout`,
+  `lib-harness.sh` and the manifest.
+
+### Fixed
+
+- **`pre-commit` no longer misses a credential early in a large `.claude/` JSON file (#343).** The
+  scan of staged `.claude/*.json` and `.claude/*.jsonl` files (at any depth) piped `git show` into
+  `grep -q` under `set -o pipefail`. In a file larger than the pipe buffer, `grep -q` exited at the
+  first match, `git show` died of SIGPIPE, the pipeline read as "no match", and the file was
+  committed without a word. `grep` now reads through process substitution. The scan of added lines
+  in other files was not affected.
+
 ## [2.6.4] - 2026-11-30
 
 ### Fixed

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — tcs-git-helpers harness check
+
+### Added
+
+- **tcs-git-helpers warns when a pull, merge or switch changes agent harness files (#343).** The new
+  `post-checkout` hook and the extended `post-merge` hook print a warning, never a block, when
+  `.claude/settings.json`, `.mcp.json`, hook scripts, `.githooks/*`, `CLAUDE.md`, `AGENTS.md` or similar
+  files change, with an `inspect` and an `undo` command and a line for an AI agent that ran the pull.
+  `TCS_ENABLE_HARNESS_CHECK` and `.githooks/harness-paths` tune it. Update tcs-git-helpers and run
+  `/tcs-git-helpers:git-setup --update` in each repo. Gaps, residual risk and the recommended git,
+  GitHub, agent and runtime setup around the check: `plugins/tcs-git-helpers/references/harness-check.md`.
+
+### Fixed
+
+- **tcs-git-helpers `pre-commit` no longer misses a credential early in a staged `.claude/` JSON or
+  JSONL file larger than the pipe buffer (#343).**
+
 ## [Unreleased] — prompt-author
 
 ### Changed

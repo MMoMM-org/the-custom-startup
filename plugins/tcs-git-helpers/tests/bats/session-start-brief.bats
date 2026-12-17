@@ -237,6 +237,20 @@ _run_hook() {
   printf '%s' "$output" | grep -q "run /tcs-git-helpers:git-setup --update"
 }
 
+# spec-028: post-checkout is a bundle hook too; its banner alone must be read.
+@test "drift hint reads the banner of a post-checkout-only .githooks/" {
+  mkdir -p "$TEST_REPO/.githooks"
+  printf '#!/bin/bash\n# tcs-git-helpers: 2.0.0\nexit 0\n' > "$TEST_REPO/.githooks/post-checkout"
+  local now_iso
+  now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  _write_test_cache "$now_iso"
+
+  _run_hook
+
+  [ "$status" -eq 0 ]
+  _ssb_has "$(_ssb_sysmsg)" "hooks v2.0.0"
+}
+
 # #221: hooks newer than the plugin mean the plugin is stale; --update would
 # downgrade them, so the hint must point at the plugin instead.
 @test "drift hint for hooks newer than the plugin advises a plugin update, not --update" {

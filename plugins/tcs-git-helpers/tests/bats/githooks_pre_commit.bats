@@ -45,6 +45,9 @@ setup() {
   # Isolate git identity + config.
   export GIT_CONFIG_GLOBAL=/dev/null
   export GIT_CONFIG_SYSTEM=/dev/null
+  # Git still reads ~/.config/git/ignore without a global config; a host
+  # ignore of .claude/settings.local.json would keep it out of the fixtures.
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"
   export GIT_AUTHOR_NAME="tcs-test"
   export GIT_AUTHOR_EMAIL="test@tcs.invalid"
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
@@ -645,6 +648,22 @@ _run_hook() {
   _stage_file ".claude/settings.json" "{\"env\":{\"AWS_ACCESS_KEY_ID\":\"AKIA$(_fake '' 16 | tr x Q)\"}}"
   _run_hook
   [ "$status" -eq 1 ]
+}
+
+# grep -q stops reading at the first match; under pipefail the writer it
+# leaves behind dies of SIGPIPE and the pipeline reads as "no match". A
+# credential on line one of a file larger than the pipe buffer exposes it.
+@test "blocks a credential early in a staged .claude transcript larger than the pipe buffer" {
+  git -C "$REPO" checkout -q -b feat/large-transcript
+  mkdir -p "$REPO/.claude/sessions"
+  {
+    printf '{"command":"export GH_TOKEN=%s"}\n' "$(_fake ghp_ 36)"
+    awk 'BEGIN { for (i = 0; i < 80000; i++) print "{\"note\":\"filler line for a transcript larger than any pipe buffer\"}" }'
+  } > "$REPO/.claude/sessions/big.jsonl"
+  git -C "$REPO" add .claude/sessions/big.jsonl
+  _run_hook
+  [ "$status" -eq 1 ]
+  _has "$output" "credential-shaped value"
 }
 
 @test "allows a clean staged .claude/settings.json" {

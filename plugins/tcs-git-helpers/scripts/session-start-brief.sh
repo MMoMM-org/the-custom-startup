@@ -176,7 +176,7 @@ if [ -n "$repo_top" ] && [ -d "$repo_top/.githooks" ]; then
     # Banner pattern is "# tcs-git-helpers: <version>" — historically documented
     # as "vX.Y.Z" but install_files.sh currently writes bare "X.Y.Z". Match both.
     found_version=""
-    for _h in pre-commit pre-push commit-msg post-merge; do
+    for _h in pre-commit pre-push commit-msg post-merge post-checkout; do
       if [ -r "$repo_top/.githooks/$_h" ]; then
         _marker="$(head -3 "$repo_top/.githooks/$_h" 2>/dev/null \
           | grep -E '^#[[:space:]]*tcs-git-helpers:[[:space:]]*v?[0-9]' \

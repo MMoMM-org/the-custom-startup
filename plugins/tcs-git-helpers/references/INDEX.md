@@ -40,6 +40,7 @@ core principles that the rest of these docs apply to specific failure modes.
 - [migrating-from-husky.md](migrating-from-husky.md) — why setup aborts when Husky / lefthook / pre-commit / simple-git-hooks is detected, and the per-tool removal procedure. *Covers PRD M10.*
 - [sandbox-and-git-config.md](sandbox-and-git-config.md) — Claude Code sandbox interactions with `git config core.hooksPath`, why `git -c core.hooksPath=…` is denied, override semantics, and the sandbox settings template and repair script. *Covers PRD CON-7, M10, M7.*
 - [ask-guard.md](ask-guard.md) — the opt-in ask prompt for infra, migration and IAM commands and paths: config format, regex rules, override. *Covers #299.*
+- [harness-check.md](harness-check.md) — the post-merge / post-checkout warning when a pull changes agent harness files: watched paths per tier, `harness-paths` grammar, tamper notices, accepted gaps, residual risk. *Covers #343.*
 - [gh-token-hygiene.md](gh-token-hygiene.md) — required scopes for `--with-branch-protection`, how setup detects excessive scopes, and the `gh auth refresh` recovery. *Covers PRD S1.*
 
 ### Landing

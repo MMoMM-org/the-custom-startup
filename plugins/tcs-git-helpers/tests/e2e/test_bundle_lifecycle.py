@@ -169,6 +169,8 @@ def bundle_repo(tmp_path_factory: pytest.TempPathFactory):
     assert (repo_dir / ".githooks" / "post-merge").exists(), "post-merge hook missing"
     assert (repo_dir / ".githooks" / "lib-bundle.sh").exists(), "lib-bundle.sh missing"
     assert (repo_dir / ".githooks" / "tcs-git-helpers-version").exists(), "version file missing"
+    assert (repo_dir / ".githooks" / "post-checkout").exists(), "post-checkout hook missing"
+    assert (repo_dir / ".githooks" / "lib-harness.sh").exists(), "lib-harness.sh missing"
 
     # ------------------------------------------------------------------ #
     # 5. Fire the installed post-merge hook via a real `git merge --no-ff`.
@@ -399,3 +401,67 @@ def test_cleanup_falls_back_to_post_merge_cache_when_gh_unauth(bundle_repo):
         f"stdout: {result.stdout}\n"
         f"stderr: {result.stderr}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Test 5: install ships the harness check (spec 028) and git runs it
+# ---------------------------------------------------------------------------
+
+def test_install_ships_harness_check(bundle_repo):
+    """
+    install_files.sh must install post-checkout (executable) and
+    lib-harness.sh, record both in the integrity manifest under the git
+    common dir with their `git hash-object --no-filters` ids, and a real
+    `git checkout` of a branch that adds .mcp.json must print the critical
+    harness warning on stderr through the installed post-checkout.
+
+    Validates spec 028 T2.4 installer contract and ADR-1/ADR-6 end to end.
+    """
+    ctx = bundle_repo
+    repo_dir = ctx["repo_dir"]
+    env = ctx["base_env"]
+    githooks = repo_dir / ".githooks"
+
+    post_checkout = githooks / "post-checkout"
+    assert post_checkout.is_file(), "post-checkout hook missing"
+    assert os.access(post_checkout, os.X_OK), "post-checkout is not executable"
+    assert (githooks / "lib-harness.sh").is_file(), "lib-harness.sh missing"
+
+    manifest = repo_dir / ".git" / "tcs-git-helpers" / "hooks.manifest"
+    assert manifest.is_file(), f"integrity manifest missing: {manifest}"
+    entries = {}
+    for line in manifest.read_text().splitlines():
+        blob, name = line.split(" ", 1)
+        entries[name] = blob
+    for name in ("post-checkout", "lib-harness.sh"):
+        assert name in entries, f"{name} not in manifest: {sorted(entries)}"
+        actual = _run(
+            ["git", "hash-object", "--no-filters", f".githooks/{name}"],
+            cwd=repo_dir, env=env,
+        ).stdout.strip()
+        assert entries[name] == actual, f"manifest id for {name} does not match the installed file"
+
+    # A fetched-branch-like switch: branch with .mcp.json, back to main,
+    # then switch to it through the installed hooks (core.hooksPath).
+    steps = [
+        ["git", "checkout", "-q", "-b", "e2e/harness"],
+        ["git", "commit", "--allow-empty", "-q", "-m", "chore: base for harness switch"],
+    ]
+    for cmd in steps:
+        assert _run(cmd, cwd=repo_dir, env=env).returncode == 0, cmd
+    (repo_dir / ".mcp.json").write_text('{"mcpServers":{}}\n')
+    for cmd in (
+        ["git", "add", ".mcp.json"],
+        ["git", "commit", "-q", "-m", "chore: add mcp config"],
+        ["git", "checkout", "-q", "main"],
+    ):
+        assert _run(cmd, cwd=repo_dir, env=env).returncode == 0, cmd
+    try:
+        switch = _run(["git", "checkout", "-q", "e2e/harness"], cwd=repo_dir, env=env)
+        assert switch.returncode == 0, switch.stderr
+        assert switch.stdout == "", f"hook wrote to stdout: {switch.stdout!r}"
+        assert "agent harness changed by this checkout" in switch.stderr, switch.stderr
+        assert "critical: '.mcp.json'" in switch.stderr, switch.stderr
+    finally:
+        _run(["git", "checkout", "-q", "main"], cwd=repo_dir, env=env)
+        _run(["git", "branch", "-q", "-D", "e2e/harness"], cwd=repo_dir, env=env)

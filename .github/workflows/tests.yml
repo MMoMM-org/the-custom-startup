@@ -163,6 +163,14 @@ jobs:
           printf 'grep:         %s\n' "$(grep --version 2>&1 | head -1)"
           printf 'sed:          %s\n' "$(sed --version 2>&1 | head -1 || echo 'BSD sed (no --version)')"
 
+      - name: shellcheck the git hook templates
+        run: |
+          cd plugins/tcs-git-helpers/templates/githooks
+          shellcheck -x -s bash --severity=warning \
+            lib-harness.sh lib-config-parser.sh lib-bundle.sh \
+            post-merge post-checkout pre-commit pre-push commit-msg
+
+
       # The suite's wall-clock budgets come from SDD requirements measured on a
       # developer machine. A hosted runner is shared hardware and the timing
       # harness itself costs milliseconds, so the raw numbers measure the runner
@@ -189,3 +197,4 @@ jobs:
       - name: Check every planned bats test reported a result
         if: always()
         run: python3 scripts/ci/check-tap-plan.py "$RUNNER_TEMP/bats.tap"
+        
