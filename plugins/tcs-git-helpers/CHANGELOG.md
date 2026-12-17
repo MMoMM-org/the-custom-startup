@@ -15,10 +15,10 @@
   `-glob`) tune it; both are read from the state before the pull. `git-setup` writes an integrity
   manifest under the git directory, and the hooks print a tamper notice when an installed file
   differs. Hook bundle marker `h14`.
-  **What to know:** not covered are `worktree add`/clone, `reset --hard`, submodule contents,
-  `am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source`, a conflicted
-  merge completed by hand and content re-activated by switching back to an older branch. A pull that replaces an entry hook file completely skips the integrity
-  check (blocking protection: MMoMM-org/miyo-kouzou#59). See `references/harness-check.md`.
+  **What to know:** some ways commits arrive are not checked (`worktree add`, clone,
+  `reset --hard`, `am`, `cherry-pick`, `stash pop`, ...); the full gap list is in
+  `references/harness-check.md`. A pull that replaces an entry hook file completely skips the
+  integrity check (blocking protection: MMoMM-org/miyo-kouzou#59).
   **Action:** run `/tcs-git-helpers:git-setup --update` in each repo to install `post-checkout`,
   `lib-harness.sh` and the manifest.
 

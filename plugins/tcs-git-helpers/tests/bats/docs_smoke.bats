@@ -90,8 +90,8 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 
 @test "docs: README names both tiers critical and instructions" {
   local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
-  _has "$readme" "critical"
-  _has "$readme" "instructions"
+  _has "$readme" "**Two tiers.** \`critical\`"
+  _has "$readme" "\`instructions\`: files an agent reads"
 }
 
 @test "docs: README documents TCS_ENABLE_HARNESS_CHECK and .githooks/harness-paths" {
@@ -100,19 +100,24 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
   _has "$readme" ".githooks/harness-paths"
 }
 
-@test "docs: README lists every ADR-10 gap" {
-  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
-  _has "$readme" "worktree add"
-  _has "$readme" "clone"
-  _has "$readme" "reset --hard"
-  _has "$readme" "submodule"
-  _has "$readme" "git am"
-  _has "$readme" "cherry-pick"
-  _has "$readme" "stash pop"
-  _has "$readme" "checkout <rev> -- <path>"
-  _has "$readme" "restore --source"
-  _has "$readme" "conflicted merge"
-  _has "$readme" "shallow"
+@test "docs: harness-check.md lists every ADR-10 gap; README summarises and links" {
+  local ref readme
+  ref="$(cat "${PLUGIN_ROOT}/references/harness-check.md")"
+  readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$ref" "worktree add"
+  _has "$ref" "clone"
+  _has "$ref" "reset --hard"
+  _has "$ref" "submodule"
+  _has "$ref" "git am"
+  _has "$ref" "cherry-pick"
+  _has "$ref" "stash pop"
+  _has "$ref" "checkout <rev> -- <path>"
+  _has "$ref" "restore --source"
+  _has "$ref" "conflicted merge"
+  _has "$ref" "shallow"
+  _has "$ref" "symlinked hook"
+  _has "$readme" "**Gaps.**"
+  _has "$readme" "](references/harness-check.md#gaps)"
 }
 
 @test "docs: README names unresolved reference encodings" {
@@ -121,7 +126,7 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 
 @test "docs: README states residual risk and links miyo-kouzou#59" {
   local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
-  _has "$readme" "residual risk"
+  _has "$readme" "**Residual risk.** A pull that replaces an entry hook file completely"
   _has "$readme" "https://github.com/MMoMM-org/miyo-kouzou/issues/59"
 }
 
@@ -136,6 +141,6 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 }
 
 @test "docs: harness-check.md has no harness-paths rule line with a trailing comment" {
-  run grep -nE '^[+-][^#]*#' "${PLUGIN_ROOT}/references/harness-check.md"
+  run grep -nE '^[+-][A-Za-z0-9_./*-]+[[:space:]]+#' "${PLUGIN_ROOT}/references/harness-check.md"
   [ "$status" -eq 1 ]
 }

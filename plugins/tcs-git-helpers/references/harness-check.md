@@ -114,7 +114,8 @@ file takes effect on the next run. A file larger than 64 KiB is ignored with a n
 **`.githooks/.config`**
 
 ```
-TCS_ENABLE_HARNESS_CHECK=1    # default; 0 switches the check off
+# default 1; 0 switches the check off
+TCS_ENABLE_HARNESS_CHECK=1
 ```
 
 With `0`, every merge or switch prints `tcs-git-helpers: harness check disabled by .githooks/.config`
@@ -136,7 +137,7 @@ file only, not in the environment.
 - `+<glob>`: matching paths are critical. `-<glob>`: matching instruction-tier paths are dropped; an
   exclusion never hides a critical path.
 - Shell globs, anchored at the repository root, case-insensitive; `*` also crosses `/`.
-* `#` starts a comment only at the start of a line. A trailing `# …` after a glob becomes part of the glob and the rule never matches (unlike `.githooks/.config`, whose parser strips inline comments).
+- `#` starts a comment only at the start of a line. A trailing `# …` after a glob becomes part of the glob and the rule never matches (unlike `.githooks/.config`, whose parser strips inline comments).
 - Any other line is ignored; one notice per run counts them (`N unrecognised line(s) … Use +<glob> or -<glob>`).
 - A pull that changes either file is itself reported, because both live under `.githooks/`.
 
@@ -172,6 +173,8 @@ The check does not cover these; inspect by hand (`git diff`, `git log -p`) after
 - `git checkout <rev> -- <path>` and `git restore --source`
 - a conflicted merge completed by hand
 - a shallow clone where the common ancestor is missing (skipped with a notice)
+- a symlinked hook: a symlink under `.claude/hooks/` (or any watched path) is reported as critical itself,
+  but the reference check does not read the link target's content, so scripts called by a symlinked hook are not marked as referenced
 
 ## Residual risk
 
