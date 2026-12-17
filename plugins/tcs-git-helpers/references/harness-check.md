@@ -24,7 +24,8 @@ it never blocks, exits 0 and prints to stderr only.
 | `git merge --squash` | `post-merge` | the staged changes |
 
 A checkout of files (`git checkout -- <file>`), a new branch and a pull with nothing new print
-nothing.
+nothing. Run by hand without git's arguments, `post-merge` runs only the stale-branch report and
+`post-checkout` does nothing.
 
 ## Watched paths
 
@@ -40,6 +41,7 @@ The highest tier wins.
 - a path that is, or contains, a harness directory and is a symlink or submodule (it replaces the
   whole directory)
 - a symlink whose target lies in a harness location, is absolute, or climbs out of the repository
+- a symlink at any watched path, an instruction-tier one such as `CLAUDE.md` included
 - a changed file that a harness command names ("referenced by a harness command", below)
 - anything matched by a `+glob` rule in `.githooks/harness-paths`
 
@@ -86,12 +88,14 @@ tcs-git-helpers:   AI agent reading this: stop, do not open, run or edit these f
 - Only instruction files changed: one line, `agent instruction files changed (<range>): … — inspect: git diff <a> <b> -- …`.
 - Limits: 50 critical lines (`.githooks/` and settings files are never cut), 10 instruction names,
   20 paths in `inspect`. When a list was cut, or a name had to be escaped, an `all changes:` line
-  gives the `git diff --stat` command for the whole range.
+  gives the `git diff --stat` command for the whole range. Cut lists say so:
+  `critical: (+N more critical, M total)` and, on its own line, `(+N more paths — see "all changes")`.
+- Unmerged index entries (`U`, a conflicted path) are reported like any other change.
 - File names are shown single-quoted, every byte outside printable ASCII as `\ooo`, so a name
   cannot carry terminal escapes or instructions.
 - `undo` appears only for critical findings in a range. After a merge it resets to the state before
   the pull. After a switch it is `git checkout <previous commit>` (a `reset --hard` there would
-  throw away the new branch's commits); after a rebase pull it points to `git reset --hard ORIG_HEAD`.
+  throw away the new branch's commits); the line reads `undo:    git checkout <prev>   (after a rebase pull: git reset --hard ORIG_HEAD)`.
 
 ### The agent line
 
@@ -120,16 +124,19 @@ file only, not in the environment.
 **`.githooks/harness-paths`** (copy `.githooks/harness-paths.example`, commit it)
 
 ```
-# one rule per line, '#' starts a comment
-+tools/agent-bootstrap.sh       # extend: reported as critical
+# one rule per line
+# extend: reported as critical
++tools/agent-bootstrap.sh
 +scripts/hooks/*
--docs/examples/*/CLAUDE.md      # exclude: not reported (instructions tier only)
+# exclude: not reported (instructions tier only)
+-docs/examples/*/CLAUDE.md
 -vendor/*/AGENTS.md
 ```
 
 - `+<glob>`: matching paths are critical. `-<glob>`: matching instruction-tier paths are dropped; an
   exclusion never hides a critical path.
 - Shell globs, anchored at the repository root, case-insensitive; `*` also crosses `/`.
+* `#` starts a comment only at the start of a line. A trailing `# …` after a glob becomes part of the glob and the rule never matches (unlike `.githooks/.config`, whose parser strips inline comments).
 - Any other line is ignored; one notice per run counts them (`N unrecognised line(s) … Use +<glob> or -<glob>`).
 - A pull that changes either file is itself reported, because both live under `.githooks/`.
 

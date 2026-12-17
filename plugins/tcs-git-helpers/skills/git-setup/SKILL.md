@@ -136,7 +136,7 @@ After this step, the repo has:
 
 - `<repo>/.githooks/{pre-commit,pre-push,commit-msg,post-merge,post-checkout}` (executable, version banner substituted from `plugin.json` at install time — see ADR-13)
 - `<repo>/.githooks/.config.example`, `exclude-paths.example`, `ask-guard.conf.example` and `harness-paths.example`, plus the libraries `lib-bundle.sh`, `lib-config-parser.sh` and `lib-harness.sh`
-- the integrity manifest `$(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest` (hashes of the installed hook files; `post-merge` and `post-checkout` compare `.githooks/` against it and print a tamper notice on a difference; see `references/harness-check.md`)
+- the integrity manifest `$(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest` (hashes of the installed hook files, the three libraries and the version marker; `post-merge` and `post-checkout` compare `.githooks/` against it and print a tamper notice on a difference; see `references/harness-check.md`)
 - `<repo>/.claude/.gitignore` with a `settings.local.json` rule (an existing file is kept and the rule added once). Claude Code's approval file holds approved commands verbatim, and its own ignore lives only in the machine's global excludes. Tell the user to commit `.claude/.gitignore` so every clone inherits the rule
 - `<repo>/.git/config` with `[core] hooksPath = .githooks`
 

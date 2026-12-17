@@ -7,7 +7,8 @@
 # The check reads this file from the tree BEFORE the pull or checkout, so a
 # pulled change to it only takes effect on the next run.
 #
-# Grammar: one rule per line; `#` starts a comment; blank lines are ignored.
+# Grammar: one rule per line; `#` starts a comment only at the
+# start of a line (no trailing comments after a glob); blank lines are ignored.
 #   +<glob>   extend: matching paths are reported as critical
 #   -<glob>   exclude: matching instruction-tier paths are not reported;
 #             never silences a critical path

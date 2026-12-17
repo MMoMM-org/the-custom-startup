@@ -134,3 +134,8 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
   _has "$log" "h14"
   _has "$log" "git-setup --update"
 }
+
+@test "docs: harness-check.md has no harness-paths rule line with a trailing comment" {
+  run grep -nE '^[+-][^#]*#' "${PLUGIN_ROOT}/references/harness-check.md"
+  [ "$status" -eq 1 ]
+}

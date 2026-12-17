@@ -16,8 +16,8 @@
   manifest under the git directory, and the hooks print a tamper notice when an installed file
   differs. Hook bundle marker `h14`.
   **What to know:** not covered are `worktree add`/clone, `reset --hard`, submodule contents,
-  `am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source` and a conflicted
-  merge completed by hand. A pull that replaces an entry hook file completely skips the integrity
+  `am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source`, a conflicted
+  merge completed by hand and content re-activated by switching back to an older branch. A pull that replaces an entry hook file completely skips the integrity
   check (blocking protection: MMoMM-org/miyo-kouzou#59). See `references/harness-check.md`.
   **Action:** run `/tcs-git-helpers:git-setup --update` in each repo to install `post-checkout`,
   `lib-harness.sh` and the manifest.
