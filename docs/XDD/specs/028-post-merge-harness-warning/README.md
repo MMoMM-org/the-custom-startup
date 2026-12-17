@@ -5,10 +5,10 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-16 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
-| **Last Updated** | 2026-12-16 |
+| **Last Updated** | 2026-12-17 |
 
 ## Documents
 
@@ -55,6 +55,7 @@
 | 2026-12-17 | T3.3 history replay (189 first-parent commits of main, 3 months): critical fired on 6 commits, all hook-bundle refreshes changing `.githooks/` (intended: a hook update should be reviewed); instruction tier fired on 13 commits with exactly one line each (mostly AGENTS.md). KPI 'critical on 0 commits' read as 'no false critical outside hook updates' | Owner informed; the 6 firings are the designed behaviour |
 | 2026-12-17 | T3.3 timing (owner approved, measured in the container, load ~1.0-1.5): post-merge median over 11 runs, 5-commit range without harness changes: old 6-9 ms (early return), new 207-274 ms → added 201-265 ms vs the <200 ms p50 target; harness_check alone 110-200 ms, gate hashing ~5 ms. Not a gate (CON-6) | Reported to the owner; host measurement pending |
 | 2026-12-17 | T3.3 suite gate: one new failure (git-setup SKILL.md body 17143 > 17000 bytes) fixed in a68b3b12; remaining failures are the baseline pre_push test and timing tests. AC→test matrix complete except AC-7.5 (macOS CI run) and deferred F9 (#345). shellcheck not in CI: step proposed to the owner (workflows permission) | Phase 3 drift: docs verified against code by the T3.2 spec reviews; no SDD change in phase 3 |
+| 2026-12-17 | Implementation complete | PR #347 (branch docs/spec-post-merge-harness-warning); tcs-git-helpers 2.7.0, bundle h14; lib-harness.sh, post-checkout, integrity gate + hooks manifest, attack corpus suite, references/harness-check.md |
 
 ## Context
 
