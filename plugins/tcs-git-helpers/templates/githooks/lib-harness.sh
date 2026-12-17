@@ -144,7 +144,7 @@ _harness_resolve_target() {
 _harness_record_tier() {
   local lp tier flags="" kind=""
   _harness_lower_into "$3"; lp=$_harness_lc
-  case "$2" in 120000|160000) kind=link ;; esac
+  case "$2" in 120000|160000) kind='link' ;; esac
 
   _harness_path_tier "$lp" "$kind"
   tier=$_harness_tier

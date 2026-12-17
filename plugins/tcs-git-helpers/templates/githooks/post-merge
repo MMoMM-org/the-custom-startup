@@ -259,13 +259,13 @@ _stale_branch_main() {
     [ -z "$ref_name" ] && continue
 
     # Is this branch a local branch?
-    if ! printf '%s\n' "$local_branches_raw" | grep -qxF "$ref_name" 2>/dev/null; then
+    if ! grep -qxF -- "$ref_name" <<< "$local_branches_raw" 2>/dev/null; then
       continue
     fi
 
     # Is this branch checked out in a worktree? If so, exclude (M6 AC3).
     if [ -n "$worktree_branches" ] && \
-       printf '%s\n' "$worktree_branches" | grep -qxF "$ref_name" 2>/dev/null; then
+       grep -qxF -- "$ref_name" <<< "$worktree_branches" 2>/dev/null; then
       continue
     fi
 

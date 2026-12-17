@@ -650,6 +650,22 @@ _run_hook() {
   [ "$status" -eq 1 ]
 }
 
+# grep -q stops reading at the first match; under pipefail the writer it
+# leaves behind dies of SIGPIPE and the pipeline reads as "no match". A
+# credential on line one of a file larger than the pipe buffer exposes it.
+@test "blocks a credential early in a staged .claude transcript larger than the pipe buffer" {
+  git -C "$REPO" checkout -q -b feat/large-transcript
+  mkdir -p "$REPO/.claude/sessions"
+  {
+    printf '{"command":"export GH_TOKEN=%s"}\n' "$(_fake ghp_ 36)"
+    awk 'BEGIN { for (i = 0; i < 80000; i++) print "{\"note\":\"filler line for a transcript larger than any pipe buffer\"}" }'
+  } > "$REPO/.claude/sessions/big.jsonl"
+  git -C "$REPO" add .claude/sessions/big.jsonl
+  _run_hook
+  [ "$status" -eq 1 ]
+  _has "$output" "credential-shaped value"
+}
+
 @test "allows a clean staged .claude/settings.json" {
   git -C "$REPO" checkout -q -b feat/clean-settings
   mkdir -p "$REPO/.claude"
