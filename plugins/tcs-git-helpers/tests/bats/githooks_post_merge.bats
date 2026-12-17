@@ -27,6 +27,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/helpers'
+load 'lib/harness_fixtures'
 
 # ---------------------------------------------------------------------------
 # Setup / teardown
@@ -619,32 +620,9 @@ _assert_cache_untouched() {
 # the installed hook is invoked directly, with git's squash-flag argument.
 # ---------------------------------------------------------------------------
 
-_BUNDLE_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
-_EM=$'\342\200\224'
-_WARN=$'\342\232\240'
-
-_write_manifest() {
-  local dir="$REPO/.git/tcs-git-helpers" f id
-  mkdir -p "$dir"
-  : > "$dir/hooks.manifest"
-  for f in $_BUNDLE_FILES; do
-    id="$(git -C "$REPO" hash-object --no-filters ".githooks/$f")"
-    printf '%s %s\n' "$id" "$f" >> "$dir/hooks.manifest"
-  done
-}
-
 _install_bundle() {
-  local tpl="$PLUGIN_ROOT/templates/githooks" f
-  mkdir -p "$REPO/.githooks"
-  for f in post-merge post-checkout pre-commit pre-push commit-msg; do
-    cp "$tpl/$f" "$REPO/.githooks/$f"
-    chmod +x "$REPO/.githooks/$f"
-  done
-  for f in lib-bundle.sh lib-config-parser.sh lib-harness.sh; do
-    cp "$tpl/$f" "$REPO/.githooks/$f"
-  done
-  printf 'h14\n' > "$REPO/.githooks/tcs-git-helpers-version"
-  _write_manifest
+  _stage_bundle "$REPO"
+  _write_manifest "$REPO"
 }
 
 # Run the installed post-merge from the repo root with git's arguments.
@@ -671,11 +649,6 @@ _ff_pull_adding() {
   _commit_file "$1" '{}'
   git -C "$REPO" checkout -q main
   git -C "$REPO" merge -q --ff-only incoming
-}
-
-_tamper_line() {
-  printf 'tcs-git-helpers: %s installed hook file differs from setup: .githooks/%s %s review it, then re-run /tcs-git-helpers:git-setup --update' \
-    "$_WARN" "$1" "$_EM"
 }
 
 _stderr_line_count() {

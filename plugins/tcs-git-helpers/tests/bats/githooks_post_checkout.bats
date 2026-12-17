@@ -24,6 +24,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/helpers'
+load 'lib/harness_fixtures'
 
 setup_file() {
   TESTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")" && pwd)"
@@ -68,83 +69,15 @@ teardown() {
   fi
 }
 
-_config_identity() {
-  git -C "$1" config commit.gpgsign false
-  git -C "$1" config user.name "$GIT_AUTHOR_NAME"
-  git -C "$1" config user.email "$GIT_AUTHOR_EMAIL"
-}
-
-_BUNDLE_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
-_EM=$'\342\200\224'
-_WARN=$'\342\232\240'
-
-# Manifest of the files in $1/.githooks under $1's git common dir.
-_write_manifest() {
-  local repo="${1:-$REPO}" common dir f id
-  common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)"
-  dir="$common/tcs-git-helpers"
-  mkdir -p "$dir"
-  : > "$dir/hooks.manifest"
-  for f in $_BUNDLE_FILES; do
-    id="$(git -C "$repo" hash-object --no-filters ".githooks/$f")"
-    printf '%s %s\n' "$id" "$f" >> "$dir/hooks.manifest"
-  done
-}
-
-# Install the bundle into $1/.githooks and a .git/hooks wrapper that runs
-# the installed post-checkout with git's arguments and captures its
-# stdout, stderr and exit status in $CAP.
+# Install the bundle into $1/.githooks (default $REPO) and a .git/hooks
+# wrapper that runs the installed post-checkout with git's arguments and
+# captures its stdout, stderr and exit status in $CAP.
 _install_bundle() {
-  local repo="${1:-$REPO}" f wrapper
-  mkdir -p "$repo/.githooks"
-  for f in post-merge post-checkout pre-commit pre-push commit-msg; do
-    cp "$TPL/$f" "$repo/.githooks/$f"
-    chmod +x "$repo/.githooks/$f"
-  done
-  for f in lib-bundle.sh lib-config-parser.sh lib-harness.sh; do
-    cp "$TPL/$f" "$repo/.githooks/$f"
-  done
-  printf 'h14\n' > "$repo/.githooks/tcs-git-helpers-version"
+  local repo="${1:-$REPO}"
+  _stage_bundle "$repo"
   _write_manifest "$repo"
-
-  wrapper="$repo/.git/hooks/post-checkout"
-  mkdir -p "$repo/.git/hooks"
-  {
-    printf '#!/bin/sh\n'
-    printf '"%s/.githooks/post-checkout" "$@" >>"%s/out" 2>>"%s/err"\n' "$repo" "$CAP" "$CAP"
-    printf 'printf "%%s\\n" "$?" >>"%s/status"\n' "$CAP"
-    printf 'exit 0\n'
-  } > "$wrapper"
-  chmod +x "$wrapper"
+  _wrap_hook "$repo" post-checkout "$CAP"
   _reset_capture
-}
-
-_reset_capture() {
-  : > "$CAP/out"
-  : > "$CAP/err"
-  : > "$CAP/status"
-}
-
-# Load the capture of the last operation: $hook_out, $hook_err,
-# $hook_status and the array hook_err_lines.
-_load_capture() {
-  hook_out="$(cat "$CAP/out")"
-  hook_err="$(cat "$CAP/err")"
-  hook_status="$(cat "$CAP/status")"
-  hook_err_lines=()
-  local line
-  while IFS= read -r line; do
-    hook_err_lines+=("$line")
-  done < "$CAP/err"
-}
-
-# The hook ran exactly once, exited 0 and wrote nothing on stdout.
-_assert_ran_once_clean() {
-  _load_capture
-  [ "$hook_status" = "0" ] \
-    || { printf 'hook status record: [%s]\n' "$hook_status" >&2; return 1; }
-  [ -z "$hook_out" ] \
-    || { printf 'hook stdout: [%s]\n' "$hook_out" >&2; return 1; }
 }
 
 _up_commit() {
@@ -171,15 +104,6 @@ _fetched_branch_with_mcp() {
   git -C "$REPO" fetch -q origin
 }
 
-_tamper_line() {
-  printf 'tcs-git-helpers: %s installed hook file differs from setup: .githooks/%s %s review it, then re-run /tcs-git-helpers:git-setup --update' \
-    "$_WARN" "$1" "$_EM"
-}
-
-_short() {
-  git -C "$REPO" rev-parse --short "$1"
-}
-
 @test "switch to fetched branch with changed .mcp.json warns critical" {
   _install_bundle
   _fetched_branch_with_mcp
@@ -188,7 +112,7 @@ _short() {
 
   git -C "$REPO" checkout -q x
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   _has "${hook_err_lines[0]}" "$_WARN agent harness changed by this checkout ($(_short "$BASE")..$(_short x))"
   _has "$hook_err" "critical: '.mcp.json'"
   _has "$hook_err" "undo:    git checkout $(_short "$prev")"
@@ -204,7 +128,7 @@ _short() {
 
   git -C "$REPO" checkout -q main
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ -z "$hook_err" ]
 }
 
@@ -214,7 +138,7 @@ _short() {
 
   git -C "$REPO" checkout -- README.md
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ -z "$hook_err" ]
 }
 
@@ -226,7 +150,7 @@ _short() {
 
   git -C "$REPO" checkout -q -b y
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ -z "$hook_err" ]
 }
 
@@ -242,7 +166,7 @@ _short() {
 
   git -C "$REPO" pull -q --rebase origin main
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ "${#hook_err_lines[@]}" -eq 1 ]
   _has "$hook_err" "agent instruction files changed ($(_short "$BASE")..$(_short "$up")): 'CLAUDE.md'"
   _lacks "$hook_err" "AGENTS.md"
@@ -256,7 +180,7 @@ _short() {
 
   git -C "$REPO" worktree add -q "$wt" -b wt-x origin/x
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ -z "$hook_err" ]
 }
 
@@ -268,7 +192,7 @@ _short() {
 
   git -C "$REPO" checkout -q --detach origin/x
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   _has "${hook_err_lines[0]}" "$_WARN agent harness changed by this checkout ($(_short "$BASE")..$(_short origin/x))"
   _has "$hook_err" "critical: '.mcp.json'"
   _has "$hook_err" "undo:    git checkout $(_short "$prev")"
@@ -288,7 +212,7 @@ _short() {
 
   git -C "$shallow" checkout -q --detach origin/side
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ "$hook_err" = "tcs-git-helpers: harness check skipped $_EM shallow clone: common ancestor missing. Inspect the change manually with git log." ]
 }
 
@@ -299,7 +223,7 @@ _short() {
 
   git -C "$REPO" checkout -q x
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ "${hook_err_lines[0]}" = "$(_tamper_line lib-bundle.sh)" ]
   _has "${hook_err_lines[1]}" "$_WARN agent harness changed by this checkout"
   _has "$hook_err" "critical: '.mcp.json'"
@@ -312,14 +236,14 @@ _short() {
 
   git -C "$REPO" checkout -- README.md
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ "$hook_err" = "$(_tamper_line lib-harness.sh)" ]
 
   rm "$REPO/.git/tcs-git-helpers/hooks.manifest"
   _reset_capture
   git -C "$REPO" checkout -q -b z
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ "$hook_err" = "tcs-git-helpers: integrity check unavailable $_EM run /tcs-git-helpers:git-setup --update to enable it" ]
 }
 
@@ -331,7 +255,7 @@ _short() {
 
   git -C "$REPO" checkout -q x
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ "$hook_err" = "tcs-git-helpers: harness check skipped $_EM internal error (exit 7). Inspect the change manually with git log." ]
 }
 
@@ -342,7 +266,7 @@ _short() {
 
   git -C "$REPO" checkout -q x
 
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   _has "$hook_err" "tcs-git-helpers: harness check skipped $_EM lib-harness.sh missing in .githooks/"
   [ "$(printf '%s\n' "$hook_err" | grep -c 'harness check skipped' || true)" -eq 1 ]
 }
@@ -353,19 +277,19 @@ _short() {
 
   # Critical warning.
   git -C "$REPO" checkout -q x
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ -n "$hook_err" ]
 
   # No-ops: branch back, -b, file checkout.
   _reset_capture
   git -C "$REPO" checkout -q main
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   _reset_capture
   git -C "$REPO" checkout -q -b w
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   _reset_capture
   git -C "$REPO" checkout -- README.md
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
 
   # Tamper notice plus unknown executable.
   printf '# planted\n' >> "$REPO/.githooks/lib-bundle.sh"
@@ -373,14 +297,14 @@ _short() {
   chmod +x "$REPO/.githooks/post-commit"
   _reset_capture
   git -C "$REPO" checkout -q --detach origin/x
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   [ -n "$hook_err" ]
 
   # Internal error in the harness stage, with a stdout write.
   printf 'harness_check() { printf leak; return 3; }\n' >> "$REPO/.githooks/lib-harness.sh"
   _reset_capture
   git -C "$REPO" checkout -q main
-  _assert_ran_once_clean
+  _assert_ran_once_clean post-checkout
   _has "$hook_err" "internal error (exit 3)"
   _has "$hook_err" "leak"
 
