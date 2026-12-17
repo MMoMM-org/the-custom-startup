@@ -17,3 +17,5 @@
 
 <!-- 2026-10-23 -->
 - **A fixed file name under `$TMPDIR` is shared by every session** — a failed write leaves another session's file in place, and `git commit -F` commits its message. → Write message and scratch files to the session scratchpad.
+
+- **Git reads `~/.config/git/ignore` even with `GIT_CONFIG_GLOBAL=/dev/null`** — a dev's global ignore drops fixture files only on their machine. → In bats `setup()`: `export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"` (nonexistent dir).
