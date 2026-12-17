@@ -125,7 +125,7 @@ Each hook carries a banner comment identifying its bundle version (e.g., `# tcs-
 - **Tamper notice.** Before the check, the hook compares `.githooks/` with the integrity manifest `git-setup` wrote under the git directory; a changed, replaced or unknown executable file gives a notice. After review, run `/tcs-git-helpers:git-setup --update`.
 - **Gaps.** Pulls that arrive through `worktree add`, clone, `reset --hard`, `git am`, `cherry-pick`, `stash pop` and similar are not checked; inspect them by hand. Full list: [references/harness-check.md](references/harness-check.md#gaps).
 - **Reference detection limits (unresolved reference encodings).** A file is reported as referenced only when a harness command names its path in plain text (JSON-escaped slashes, `./` and `//` are normalised); paths built from variables or encoded otherwise are not found.
-- **Residual risk.** A pull that replaces an entry hook file completely (for example `.githooks/post-merge`) skips the integrity check, so this layer cannot see it. Blocking protection is the launcher check tracked in [miyo-kouzou#59](https://github.com/MMoMM-org/miyo-kouzou/issues/59).
+- **Residual risk.** A pull that replaces an entry hook file completely (for example `.githooks/post-merge`) skips the integrity check, so this layer cannot see it. Blocking protection against it is the launcher check, tracked in [miyo-kouzou#59](https://github.com/MMoMM-org/miyo-kouzou/issues/59).
 
 Watched paths, grammar, notices and examples: [references/harness-check.md](references/harness-check.md).
 

@@ -141,6 +141,14 @@ file only, not in the environment.
 - Any other line is ignored; one notice per run counts them (`N unrecognised line(s) … Use +<glob> or -<glob>`).
 - A pull that changes either file is itself reported, because both live under `.githooks/`.
 
+## Installed files
+
+Setup writes into `.githooks/`: the five hooks, the libraries `lib-bundle.sh`, `lib-config-parser.sh`
+and `lib-harness.sh`, the examples `.config.example`, `exclude-paths.example`, `ask-guard.conf.example`
+and `harness-paths.example`, and the marker `tcs-git-helpers-version`. The manifest
+`$(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest` holds the hash of the hooks, the three
+libraries and the version marker; `post-merge` and `post-checkout` compare `.githooks/` against it.
+
 ## Tamper notices
 
 `/tcs-git-helpers:git-setup` records a hash of every installed hook and library in a manifest at

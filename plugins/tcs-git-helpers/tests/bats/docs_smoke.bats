@@ -127,6 +127,7 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
 @test "docs: README states residual risk and links miyo-kouzou#59" {
   local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
   _has "$readme" "**Residual risk.** A pull that replaces an entry hook file completely"
+  _has "$readme" "Blocking protection against it is the launcher check, tracked in [miyo-kouzou#59](https://github.com/MMoMM-org/miyo-kouzou/issues/59)"
   _has "$readme" "https://github.com/MMoMM-org/miyo-kouzou/issues/59"
 }
 
