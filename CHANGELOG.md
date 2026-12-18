@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **tcs-git-helpers `pre-commit` no longer misses a credential early in a staged `.claude/` JSON or
   JSONL file larger than the pipe buffer (#343).**
+- **tcs-git-helpers `post-checkout` no longer reports your own changes after your branch was
+  squash-merged (#352).** Switching to the updated `main` listed every harness file the pull request
+  touched as "changed by this checkout", with an `undo` that restored nothing. Paths identical before
+  and after the checkout are now left out. Run `/tcs-git-helpers:git-setup --update` (bundle `h15`).
 
 ## [Unreleased] — prompt-author
 
