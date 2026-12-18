@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.7.1] - 2026-12-18
+
+### Fixed
+
+- **Switching to `main` after your branch was squash-merged no longer warns about your own
+  changes (#352).** `post-checkout` checked `merge-base(prev, new)..new`; a squash commit is not a
+  descendant of your branch, so the merge-base predated your own commit and every harness file the
+  PR touched was listed as "changed by this checkout", with an `undo` that restored nothing. The
+  check now leaves out every path identical before and after the checkout, so the list is exactly
+  what the checkout changed and `undo: git checkout <prev>` restores exactly that. If git cannot
+  compare the two commits, nothing is left out. `post-merge` is unchanged. Hook bundle marker `h15`.
+  **Action:** run `/tcs-git-helpers:git-setup --update` in each repo.
+
 ## [2.7.0] - 2026-12-17
 
 ### Added

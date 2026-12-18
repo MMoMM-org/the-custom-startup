@@ -966,6 +966,41 @@ _harness_merge() {
   cat "$dir/refs"
 }
 
+# _harness_keep_live <dir> <prev> <new>   (checkout mode, SDD ADR-2 amended
+# for #352). Rewrites $dir/recs to the records whose path differs between
+# <prev> and <new>: the merge-base range can list content the user already
+# had, e.g. their own branch squash-merged into the new HEAD. A path with a
+# newline is always kept; any failure keeps every record (fail open towards
+# reporting).
+_harness_keep_live() {
+  local dir="$1" rec rest p n want st=0
+  GIT_NO_LAZY_FETCH=1 git diff-tree -r -z --no-renames --name-only "$2" "$3" \
+    > "$dir/live.z" 2>/dev/null || return 0
+  # "/" is never a git path; it stands for, and so keeps, newline paths.
+  { printf '/\n'
+    while IFS= read -r -d '' p; do
+      case "$p" in *$'\n'*) ;; *) printf '%s\n' "$p" ;; esac
+    done < "$dir/live.z"; } > "$dir/livepaths"
+  while IFS= read -r -d '' rec; do
+    rest=${rec#*$'\t'}; rest=${rest#*$'\t'}; p=${rest%$'\t'*}
+    case "$p" in *$'\n'*|'') printf '/\n' ;; *) printf '%s\n' "$p" ;; esac
+  done < "$dir/recs" > "$dir/recpaths"
+  grep -a -n -x -F -f "$dir/livepaths" "$dir/recpaths" > "$dir/hits" || st=$?
+  [ "$st" -le 1 ] || return 0
+  cut -d: -f1 < "$dir/hits" > "$dir/keep" || return 0
+  n=0
+  exec 5< "$dir/keep"
+  IFS= read -r want <&5 || want=""
+  while IFS= read -r -d '' rec; do
+    n=$((n + 1))
+    [ "$n" = "$want" ] || continue
+    printf '%s\0' "$rec"
+    IFS= read -r want <&5 || want=""
+  done < "$dir/recs" > "$dir/recs.live"
+  exec 5<&-
+  mv -f "$dir/recs.live" "$dir/recs" 2>/dev/null || :
+}
+
 # One ADR-6 skip line for harness_check.
 _harness_check_skip() {
   printf 'tcs-git-helpers: harness check skipped \342\200\224 %s. Inspect the change manually with git log.\n' \
@@ -981,7 +1016,9 @@ _harness_check_skip() {
 #   before tree prints one line and nothing else. SKIP prints one skip line
 #   and reads no config.
 # Reads HARNESS_OP / HARNESS_PREV (see harness_render); HARNESS_PREV is
-#   shortened, and dropped when it does not name a commit.
+#   shortened, and dropped when it does not name a commit. With
+#   HARNESS_OP=checkout, a RANGE drops every path identical at
+#   HARNESS_PREV and <b> (_harness_keep_live, #352).
 # Writes only to stderr, never to stdout. Returns 0, or 2 on a usage error.
 harness_check() {
   _harness_check_run "$@" 1>&2
@@ -1044,15 +1081,19 @@ _harness_check_run() {
     _harness_check_skip "could not list the changes (git exit $st)"
     return 0
   fi
-  harness_classify < "$dir/recs" > "$dir/cls" 2>> "$dir/diag"
-  harness_resolve_refs "${b:-INDEX}" < "$dir/recs" > "$dir/refs" 2>> "$dir/diag"
-
   if [ -n "${HARNESS_PREV:-}" ]; then
     _harness_rev_into "$HARNESS_PREV"
     if [ -n "$_harness_rev" ]; then
       sp=$(GIT_NO_LAZY_FETCH=1 git rev-parse --short "$_harness_rev" 2>/dev/null) || sp=""
+      if [ "$mode" = "RANGE" ] && [ "${HARNESS_OP:-}" = "checkout" ] \
+         && [ "$_harness_rev" != "$a" ]; then
+        _harness_keep_live "$dir" "$_harness_rev" "$b"
+      fi
     fi
   fi
+  harness_classify < "$dir/recs" > "$dir/cls" 2>> "$dir/diag"
+  harness_resolve_refs "${b:-INDEX}" < "$dir/recs" > "$dir/refs" 2>> "$dir/diag"
+
   if [ "$mode" = "RANGE" ]; then
     sa=$(GIT_NO_LAZY_FETCH=1 git rev-parse --short "$a" 2>/dev/null) || sa=$a
     sb=$(GIT_NO_LAZY_FETCH=1 git rev-parse --short "$b" 2>/dev/null) || sb=$b

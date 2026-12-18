@@ -136,6 +136,49 @@ _fetched_branch_with_mcp() {
   [ -z "$hook_err" ]
 }
 
+# Local branch feat commits .claude/settings.json; upstream main receives the
+# same change as a squash commit (not a descendant of feat), and the clone
+# moves its main there. Sets PREV to the feat tip.
+_squash_merged_feat() {
+  git -C "$REPO" checkout -q -b feat
+  _commit ".claude/settings.json" '{"squashed":true}'
+  PREV="$(git -C "$REPO" rev-parse HEAD)"
+  # Own message: with the fixed fixture dates an identical message would
+  # recreate the feat commit itself instead of a squash commit.
+  mkdir -p "$UP/.claude"
+  printf '%s\n' '{"squashed":true}' > "$UP/.claude/settings.json"
+  git -C "$UP" add -- .claude/settings.json
+  git -C "$UP" commit -q -m "chore: squash feat (#1)"
+}
+
+@test "switch to main after own branch was squash-merged is silent (#352)" {
+  _install_bundle
+  _squash_merged_feat
+  git -C "$REPO" fetch -q origin
+  git -C "$REPO" branch -f main origin/main
+  _reset_capture
+
+  git -C "$REPO" checkout -q main
+
+  _assert_ran_once_clean post-checkout
+  [ -z "$hook_err" ]
+}
+
+@test "after a squash merge only changes the checkout brings are listed (#352)" {
+  _install_bundle
+  _squash_merged_feat
+  _up_commit "CLAUDE.md" '# teammate'
+  git -C "$REPO" fetch -q origin
+  git -C "$REPO" branch -f main origin/main
+  _reset_capture
+
+  git -C "$REPO" checkout -q main
+
+  _assert_ran_once_clean post-checkout
+  _has "$hook_err" "'CLAUDE.md'"
+  _lacks "$hook_err" "settings.json"
+}
+
 @test "checkout -- file is silent" {
   _install_bundle
   printf 'edited\n' > "$REPO/README.md"

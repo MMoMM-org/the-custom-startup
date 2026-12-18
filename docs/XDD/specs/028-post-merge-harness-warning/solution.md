@@ -782,6 +782,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
   - Rationale: observed that no operation fires both hooks (dedupe by construction); merge-base shows only what arrived and hides the user's own commits.
   - Trade-offs: squash may over-report pre-staged files; re-activated old content on switch is not re-reported (ADR-10).
   - User confirmed: **CONFIRMED 2026-12-16**
+  - Amended 2026-12-18 (#352, user confirmed): post-checkout additionally drops every path identical at `$1` and `$2` (one `git diff-tree --name-only $1 $2`; on failure nothing is dropped). After a squash merge the merge-base predates the user's own commit, so `merge-base..$2` listed the user's own, already present content as arrived, and `undo: git checkout $1` restored nothing. With the filter the list is exactly what the checkout changed in the tree and the undo restores exactly that. Post-merge is unchanged.
 
 - [x] **ADR-3 Change listing via plumbing: `git diff-tree -r -z --no-renames --raw` / `git diff-index --cached -z --no-renames --raw HEAD`; statuses A/M/D/T; symlinks via mode 120000 + `cat-file -p`**
   - Rationale: independent of user diff config (`diff.renames`, `core.quotePath`); safe with hostile names.
