@@ -20,7 +20,7 @@ it never blocks, exits 0 and prints to stderr only.
 | Operation | Hook | Range checked |
 |---|---|---|
 | `git pull`, fast-forward or merge commit | `post-merge` | `ORIG_HEAD..HEAD` (before, after) |
-| `git pull --rebase`, `git switch`, `git checkout <branch>` | `post-checkout` | `merge-base(prev, new)..new`, i.e. what arrived, not your own commits |
+| `git pull --rebase`, `git switch`, `git checkout <branch>` | `post-checkout` | `merge-base(prev, new)..new`, i.e. what arrived, not your own commits; a path identical before and after the checkout is left out, so your own branch squash-merged into `main` is not reported again (#352) |
 | `git merge --squash` | `post-merge` | the staged changes |
 
 A checkout of files (`git checkout -- <file>`), a new branch and a pull with nothing new print

@@ -2672,3 +2672,55 @@ M|100644|docs/claude.md||critical|ref" ] || { printf 'got:\n%s\n' "$out" >&2; re
   [ "$(_n_lines "$CERR")" -eq 1 ]
   _has "$CERR" "harness config skipped"
 }
+
+# --- checkout mode: only paths that differ between prev and new (#352) -------
+
+@test "check checkout op drops paths identical at prev and new, keeps the rest (#352)" {
+  _chk_init
+  _put .claude/settings.json '{"own":1}'
+  _commit "own branch"
+  P=$(_head)
+  git -C "$REPO" checkout -q -b squashed "$A"
+  _put .claude/settings.json '{"own":1}'
+  _put .mcp.json '{}'
+  _commit "squash plus teammate"
+  HARNESS_OP=checkout HARNESS_PREV="$P" _chk RANGE "$A" "$(_head)"
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  _has "$CERR" "critical: '.mcp.json'"
+  _lacks "$CERR" "settings.json"
+  _has "$CERR" "undo:    git checkout $(_short "$P")"
+}
+
+@test "check without the checkout op does not filter by HARNESS_PREV (#352)" {
+  _chk_init
+  _put .claude/settings.json '{"own":1}'
+  _commit "own branch"
+  P=$(_head)
+  git -C "$REPO" checkout -q -b squashed "$A"
+  _put .claude/settings.json '{"own":1}'
+  _commit "squash"
+  HARNESS_PREV="$P" _chk RANGE "$A" "$(_head)"
+  _has "$CERR" "critical: '.claude/settings.json'"
+}
+
+@test "keep_live keeps a newline path and fails open on a git error (#352)" {
+  _chk_init
+  _put "$(printf 'a\nb/CLAUDE.md')" 'x'
+  _put docs/CLAUDE.md 'x'
+  _commit "two"
+  B=$(_head)
+  d="$BATS_TEST_TMPDIR/kl"
+  mkdir -p "$d"
+  ( cd "$REPO" && harness_collect RANGE "$A" "$B" ) > "$d/recs"
+  cp "$d/recs" "$d/orig"
+  # prev == new: no path differs, so only the newline path survives.
+  ( cd "$REPO" && _harness_keep_live "$d" "$B" "$B" )
+  out=$(tr '\0\t' '\n|' < "$d/recs")
+  _has "$out" "CLAUDE.md"
+  _lacks "$out" "docs/CLAUDE.md"
+  [ "$(tr -cd '\0' < "$d/recs" | wc -c | tr -d ' ')" -eq 1 ]
+  # An unknown revision keeps every record.
+  cp "$d/orig" "$d/recs"
+  ( cd "$REPO" && _harness_keep_live "$d" deadbeef "$B" )
+  cmp -s "$d/orig" "$d/recs"
+}
