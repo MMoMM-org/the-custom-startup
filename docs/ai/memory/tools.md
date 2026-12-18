@@ -1,5 +1,5 @@
 # Tools — the-custom-startup
-<!-- CI, build pipeline, API clients, local dev setup. Updated: 2026-10-30 -->
+<!-- CI, build pipeline, API clients, local dev setup. Updated: 2026-12-18 -->
 <!-- What goes here: commands that are non-obvious, tool quirks, CI gotchas, env var names -->
 <!-- What does NOT go here: domain rules (→ domain.md), code style (→ general.md) -->
 <!-- Form: one rule + its tell, ≤ 250 chars, no spec refs. See memory-add/reference/category-formats.md -->
@@ -65,7 +65,6 @@
 - **`cp -n` skipping a file exits 1 on BSD and 0 on GNU** — a `cp -p` → `cp -n -p` mutant is a silent no-op only on Linux, so on macOS it fails both tests and proves nothing. → Mutate to an early `return 0`.
 - **A plugin can ship themes** — every `themes/<slug>.json` in an enabled plugin is auto-discovered into `/theme` (Claude Code ≥ 2.1.118), with no `plugin.json` entry. → User-global themes go in `~/.claude/themes/`.
 - **`claude -p --output-format json` wraps the model's output** — the payload is a JSON string under `.result`. → `jq -c 'try (.result | fromjson) catch empty'`; a test stub must emit the same envelope.
-- **`GIT_CONFIG_GLOBAL=/dev/null` does not isolate ignore rules** — `~/.config/git/ignore` still applies to `check-ignore`. → Add `-c core.excludesFile=/dev/null` in fixtures that assert ignore status.
 - **A pre-push hook gets remote sha `000…0` for a new branch** — `git rev-list $local --not $remote` fails, and `|| true` turns that into "nothing to check". → Use the empty tree, `4b825dc642cb6eb9a060e54bf8d69288fbee4904`.
 - **Editing a hook's `command` in `.claude/settings.json` can take effect in the running session.** → Make the change and watch for the hook to fire before telling anyone to restart.
 - **Each shell exec in the hook path costs ~2.4 ms on macOS, ~0.2 ms on Linux**, `#!/usr/bin/env bash` adds another exec, and a new file's first exec costs 150-290 ms once. → Warm fresh fixtures with a throwaway exec before timing.
@@ -84,7 +83,7 @@
 - **`_write_pr_state_cache` replaces a branch's entry, never merges** — a caller that omits a field silently drops it. → Read the existing entry and pass every field back in.
 
 <!-- 2026-11-06 -->
-- **`plugin eval --max-cost-usd` below the run's cost skips the paid graders** — in-flight runs finish, their llm graders record "skipped: cost ceiling" (unjudged), and `-j 4` overshoots by up to 30%. → Set the ceiling above the expected cost; cap spend with `--runs`/cases instead.
+- **`plugin eval --max-cost-usd` below the run's cost skips the paid graders** — in-flight runs finish ungraded ("skipped: cost ceiling"); `-j 4` overshoots up to 30%. → Set the ceiling above the expected cost; cap spend with `--runs`/cases.
 
 <!-- 2026-11-08 -->
 - **A foreground Bash call dies at 10 min, killing a long eval with exit 143** — a `plugin eval` or `prompt_eval.py` run with 3 runs per arm outlasts it. → Launch with `setsid nohup`, write `exit $?` to its log, wait on that line.
@@ -95,10 +94,10 @@
 - **`rg -c` prints nothing, not `0`, when nothing matches** — a wait loop `until [ "$(gh pr checks N | rg -c pending)" = 0 ]` never ends. → Test the match itself: `until ! gh pr checks N | rg -q pending`.
 
 <!-- 2026-11-28 -->
-- **On macOS, `claude` under a scratch HOME/CLAUDE_CONFIG_DIR cannot see the keychain login** — `claude -p` prints "Not logged in · Please run /login". → Export `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` before the run.
+- **On macOS, `claude` under a scratch HOME/CLAUDE_CONFIG_DIR cannot see the keychain login** — `claude -p` prints "Not logged in". → Export `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) or `ANTHROPIC_API_KEY` first.
 
 <!-- 2026-11-30 -->
-- **The Docker container mounts `.githooks/` and `.git/hooks` read-only** — writes fail with `Read-only file system` even with `dangerouslyDisableSandbox` or `!`. → Run `git-setup` from a host terminal; after a hook PR merges, `git branch -f main origin/main` before switching.
+- **The Docker container mounts `.githooks/` and `.git/hooks` read-only** — `Read-only file system`, even unsandboxed or via `!`. → Run `git-setup` on the host; after a hook PR merges, `git branch -f main origin/main`, then switch.
 - **In the container a child `claude -p` persists transcripts only under this repo's project dir** — `--resume` says "No conversation found"; `/compact` fails with EROFS. → Run the child with the repo root as cwd; delete its transcript after.
 <!-- 2026-12-04 -->
 - **Claude Code reads `autoCompactWindow` from settings files only at session start** — a mid-session edit leaves `/autocompact` on the old value. → Use `/autocompact <value>` to change it live (persists per model in user settings).
