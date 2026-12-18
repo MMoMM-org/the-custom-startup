@@ -1,5 +1,5 @@
 # General — the-custom-startup
-<!-- Conventions, naming rules, code style, git workflow. Updated: 2026-10-29 -->
+<!-- Conventions, naming rules, code style, git workflow. Updated: 2026-12-18 -->
 <!-- What goes here: how files are named, folder structure, style choices, branch conventions -->
 <!-- What does NOT go here: tool-specific quirks (→ tools.md), domain rules (→ domain.md) -->
 <!-- Form: one rule + its tell, ≤ 250 chars, no spec refs. See memory-add/reference/category-formats.md -->
@@ -33,4 +33,7 @@
 - **A subagent's reported test count is a claim** — an implementer's "N passed" can be wrong by hundreds. → At every gate, run the full suite yourself and report your own number.
 
 <!-- 2026-12-18 -->
-- **Pinned `GIT_*_DATE`, author and message give two commits with the same parent and tree one hash** — a simulated squash commit is the branch tip, so the test passes before the fix. → Give each simulated commit its own message; see it fail first.
+- **Pinned `GIT_*_DATE`, author and message give same-parent, same-tree commits one hash** — a simulated squash commit is the branch tip, so the test passes before the fix. → Give each simulated commit its own message; see it fail first.
+
+<!-- 2026-12-18 -->
+- **Scope reviewer prompts to a commit range, not the working tree** — reviewers scan by path and then flag a teammate's uncommitted work as your task's extras. → Name the range, the expected files, and say to ignore the rest.
