@@ -1,6 +1,6 @@
 #!/bin/bash
-# tcs-git-helpers: v2.7.0
-# tcs-git-helpers-bundle: h14
+# tcs-git-helpers: v2.7.1
+# tcs-git-helpers-bundle: h15
 # post-checkout — tcs-git-helpers repo-side hook: integrity gate, agent
 # harness check after a checkout
 #
@@ -17,7 +17,8 @@
 #   2. Harness check, in a subshell: sources lib-config-parser.sh and
 #      lib-harness.sh, resolves the range (ADR-2: nothing for a file
 #      checkout, an unchanged HEAD or an all-zero $1, else
-#      merge-base($1,$2)..$2) and warns about changed agent harness files.
+#      merge-base($1,$2)..$2, minus paths identical at $1 and $2 (#352))
+#      and warns about changed agent harness files.
 #      A failure prints one skip line.
 # Run by hand without git's arguments, nothing runs: there is no checkout
 # to check.
