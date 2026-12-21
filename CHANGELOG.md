@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   squash-merged (#352).** Switching to the updated `main` listed every harness file the pull request
   touched as "changed by this checkout", with an `undo` that restored nothing. Paths identical before
   and after the checkout are now left out. Run `/tcs-git-helpers:git-setup --update` (bundle `h15`).
+- **tcs-git-helpers `MERGE_WITH_FINDINGS` no longer blocks the merge an approving review approved
+  (#358).** A review in state `APPROVED` with a body ("Approved `<sha>` — no findings") counted as a
+  new comment and denied `gh pr merge --auto`. Approving reviews no longer count; commenting reviews
+  with a body still do. Update the plugin; no `git-setup --update` needed.
 
 ## [Unreleased] — prompt-author
 
