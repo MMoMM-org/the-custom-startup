@@ -61,7 +61,7 @@ there are:
 - unresolved review threads that are not outdated
 - reviewers whose latest review is `CHANGES_REQUESTED`
 - reviews or comments by anyone other than the author after the last commit (bots included,
-  hidden comments excluded)
+  hidden comments and approving reviews excluded)
 - open code-scanning alerts on `refs/pull/<n>/merge`
 - checks still running on the head commit
 

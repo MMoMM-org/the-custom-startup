@@ -89,6 +89,16 @@ _gh_calls() { cat "$GH_STUB_ARGV_LOG"; }
   _lacks "$reason" "review by github-advanced-security"
 }
 
+@test "merge with findings: an approving review with a body is not a finding, a commenting one is (#358)" {
+  export GH_STUB_SCENARIO="merge-review-bodies"
+  run --separate-stderr _run_hook_with_cmd "gh pr merge 52 --auto --squash"
+  _assert_deny_for_rule "MERGE_WITH_FINDINGS"
+  reason="$(_reason)"
+  _has "$reason" "PR #52 is not ready: 1 new comment(s)"
+  _has "$reason" "review by erin after the last commit: Consider renaming the helper."
+  _lacks "$reason" "dave"
+}
+
 @test "merge with findings: the denial stays within 15 lines" {
   run --separate-stderr _run_hook_with_cmd "gh pr merge 50"
   [ "$(_reason | wc -l | tr -d ' ')" -le 15 ]

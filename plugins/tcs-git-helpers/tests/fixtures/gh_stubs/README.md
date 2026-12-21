@@ -48,6 +48,7 @@ Each scenario is a directory under `responses/`. The wrapper looks up
 | `branch-protected`      | S1 branch-protection PUT response | `api` returns successful PUT envelope |
 | `merge-findings`        | MERGE_WITH_FINDINGS deny | `pr-view` (PR #50) with a change request, comments around the last commit and running checks; `graphql` review threads (unresolved, resolved, outdated); `code-scanning` one open alert |
 | `merge-clean`           | MERGE_WITH_FINDINGS allow | `pr-view` approved, checks complete; `graphql` resolved threads only; no `code-scanning` (404) |
+| `merge-review-bodies`   | MERGE_WITH_FINDINGS review states (#358) | `pr-view` (PR #52) with an approving and a commenting review, both with a body after the last commit; `graphql` resolved threads only |
 | `merge-no-threads`      | MERGE_WITH_FINDINGS partial lookup | `pr-view` with a change request; no `graphql` response, so the thread lookup fails |
 
 ## Failure scenarios (non-zero exit)
