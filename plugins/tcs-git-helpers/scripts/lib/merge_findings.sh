@@ -6,6 +6,7 @@
 #   - unresolved, non-outdated review threads
 #   - a reviewer whose latest review is CHANGES_REQUESTED
 #   - reviews or comments by someone other than the author after the last commit
+#     (an APPROVED review does not count, even with a body: #358)
 #   - open code-scanning alerts on refs/pull/<n>/merge
 #   - checks still running on the head commit (findings often arrive with them)
 #
@@ -58,6 +59,7 @@ def first_line: (. // "") | split("\n") | map(select(test("\\S"))) | (.[0] // ""
     | "code scanning alert #\(.number) \(.rule.id // "?") \(.most_recent_instance.location.path // "?"):\(.most_recent_instance.location.start_line // "?")" ] as $alerts
 | [ (($pr.reviews // [])[]
       | select((.author.login // "") != $author and (.submittedAt // "") > $last
+               and (.state // "") != "APPROVED"
                and ((.body // "") | test("\\S")))
       | "review by \(.author.login // "?") after the last commit: \(.body | first_line)"),
     (($pr.comments // [])[]

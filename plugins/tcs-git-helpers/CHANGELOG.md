@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.7.2] - 2026-12-21
+
+### Fixed
+
+- **An approving review no longer blocks the merge it approved (#358).** `MERGE_WITH_FINDINGS`
+  counted every review with a body after the last commit as a new comment, whatever its state, so
+  a reviewer that explains its approval ("Approved `<sha>` — no findings") denied
+  `gh pr merge --auto`. Reviews in state `APPROVED` no longer count; `COMMENTED` reviews with a
+  body still do, and `CHANGES_REQUESTED` stays a change request. Plugin hook only, no
+  `git-setup --update` needed.
+
 ## [2.7.1] - 2026-12-18
 
 ### Fixed
