@@ -265,6 +265,23 @@ run_parser() {
   [[ "$output" == *"TCS_MAX_SUBJECT_LENGTH=72"* ]]
 }
 
+@test "REJECT: a line over 320 chars before trimming, blank padding included (#346)" {
+  # The cap applies before the whitespace trims, so their cost is bounded:
+  # a blank-padded line used to take seconds to trim and was then accepted.
+  printf '%*s%s\n%s\n' 302 '' 'TCS_REQUIRE_SCOPE=1' 'TCS_MAX_SUBJECT_LENGTH=72' >"$CFG"
+  run run_parser
+  _has "$output" "TCS_REQUIRE_SCOPE=<unset>"
+  _has "$output" "TCS_MAX_SUBJECT_LENGTH=72"
+  _has "$(cat "$STDERR")" "ignoring line 1 (over 320 chars)"
+}
+
+@test "ACCEPT: a padded line of exactly 320 chars (#346)" {
+  printf '%*s%s\n' 301 '' 'TCS_REQUIRE_SCOPE=1' >"$CFG"
+  [ "$(head -1 "$CFG" | tr -d '\n' | wc -c | tr -d ' ')" -eq 320 ]
+  run run_parser
+  _has "$output" "TCS_REQUIRE_SCOPE=1"
+}
+
 @test "ACCEPT: CRLF line endings tolerated" {
   printf 'TCS_REQUIRE_SCOPE=1\r\n' >"$CFG"
   run run_parser

@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.7.3] - 2026-12-21
+
+### Fixed
+
+- **A long blank-padded line in `.githooks/.config` no longer stalls `pre-commit` and `commit-msg`
+  (#346).** The config parser stripped whitespace one character per loop iteration before its
+  320-character line cap, which is quadratic in the line length: 15 000 blanks took seconds, 64 KiB
+  about 100 s. The cap now applies to the raw line before any trimming, so a 64 KiB line is
+  rejected in a fraction of a second. Padding and comments now count towards the 320 characters;
+  a longer line is ignored with the existing `over 320 chars` warning. The trim suggested in the
+  issue (`${s%%[![:space:]]*}`) was measured and is quadratic as well, so it was not used. Hook
+  bundle marker `h16`. **Action:** run `/tcs-git-helpers:git-setup --update` in each repo.
+
 ## [2.7.2] - 2026-12-21
 
 ### Fixed
