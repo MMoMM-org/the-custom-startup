@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **tcs-git-helpers config parser no longer stalls on a long blank-padded `.githooks/.config` line
   (#346).** The 320-character cap now applies before whitespace trimming, whose cost grew with the
   square of the line length. Run `/tcs-git-helpers:git-setup --update` (bundle `h16`).
+- **tcs-git-helpers cleanup hints name the hook or plugin update `git-audit --cleanup` needs first
+  (#341).** The SessionStart brief, the nudge after `gh pr merge` and the refusal itself now say
+  what to update, then to run the cleanup.
+
+### Changed
+
+- **tcs-git-helpers `/git-setup` installs on its own branch (#340).** On the default or a protected
+  branch it creates `chore/git-hooks-<plugin version>` before writing, so the hooks land in their own
+  pull request.
 
 ## [Unreleased] — prompt-author
 

@@ -26,6 +26,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -89,22 +90,41 @@ def _drift_gate(repo_path: str, *, silent: bool):
     drift = check_hook_bundle(Path(repo_path), EXPECTED_HOOK_BUNDLE_VERSION)
     if silent:
         return drift
+    # #341: name the step that unblocks the command, then the re-run.
     if drift.status.value == "MISSING":
         print(
             "tcs-git-helpers: hooks not installed in this repo. "
-            "Run /tcs-git-helpers:git-setup to install.",
+            "Run /tcs-git-helpers:git-setup to install, then run this command again.",
             file=sys.stderr,
         )
         sys.exit(1)
     if drift.status.value == "DRIFT":
+        installed = drift.installed_version
+        if _bundle_marker_newer(installed, EXPECTED_HOOK_BUNDLE_VERSION):
+            # git-setup refuses to downgrade hooks (#221): the plugin is stale.
+            step = (
+                "These hooks are newer than this plugin: update the tcs-git-helpers "
+                "plugin (/plugin, then /reload-plugins), then run this command again."
+            )
+        else:
+            step = "Run /tcs-git-helpers:git-setup --update, then run this command again."
         print(
-            f"tcs-git-helpers: installed hooks are {drift.installed_version}; "
-            f"this command needs {EXPECTED_HOOK_BUNDLE_VERSION}. "
-            "Run /tcs-git-helpers:git-setup to update.",
+            f"tcs-git-helpers: installed hooks are {installed}; "
+            f"this command needs {EXPECTED_HOOK_BUNDLE_VERSION}. {step}",
             file=sys.stderr,
         )
         sys.exit(1)
     return drift
+
+
+def _bundle_marker_newer(installed: str | None, expected: str) -> bool:
+    """True when hook bundle marker `installed` (e.g. "h17") is newer than
+    `expected` ("h16"). Anything not of the form h<digits> is not newer, so
+    the caller falls back to the git-setup advice."""
+    pattern = re.compile(r"h([0-9]+)", re.ASCII)
+    a = pattern.fullmatch(installed or "")
+    b = pattern.fullmatch(expected)
+    return bool(a and b) and int(a.group(1)) > int(b.group(1))
 
 
 def _ensure_drift_check_loaded() -> None:

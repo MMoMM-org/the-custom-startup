@@ -143,6 +143,18 @@ _assert_stderr_empty() {
   _assert_stderr_contains "stale-branch-cleanup.md"
 }
 
+@test "gh pr merge with older hooks names the hook update before the cleanup (#341)" {
+  local repo="$BATS_TEST_TMPDIR/repo"
+  git init -q "$repo"
+  mkdir -p "$repo/.githooks"
+  printf 'h1\n' > "$repo/.githooks/tcs-git-helpers-version"
+  local input
+  input=$(jq -n '{tool_name:"Bash", tool_input:{command:"gh pr merge --squash"}}')
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | bash "$3"' _ "$repo" "$input" "$HOOK"
+  [ "$status" -eq 0 ]
+  _assert_stderr_contains "update the hooks first (/tcs-git-helpers:git-setup --update), then run /tcs-git-helpers:git-audit --cleanup"
+}
+
 # ----------------------------------------------------------------------
 # Trigger map — AC4 (verify-history)
 # ----------------------------------------------------------------------

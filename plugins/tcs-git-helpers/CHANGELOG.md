@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.7.5] - 2026-12-22
+
+### Changed
+
+- **`/tcs-git-helpers:git-setup` puts the install on its own branch (#340).** On the default or a
+  protected branch it now runs `git switch -c chore/git-hooks-<plugin version>` before writing any
+  file, so the setup output is ready for its own pull request instead of sitting on `main`. With
+  tracked changes in the working tree it stops and asks; on any other branch it asks whether to
+  install there. A noop, an abort or a declined conflict creates no branch. The summary names the
+  branch and the next steps. Step 6 (`--with-branch-protection`) is condensed to stay within the
+  skill size budget; its behaviour is unchanged.
+
+### Fixed
+
+- **The stale-branch cleanup hint no longer sends you into a refusal when the hooks are out of date
+  (#341).** `git-audit --cleanup` refuses while the repo's hook bundle differs from the plugin's,
+  but the SessionStart brief and the nudge after `gh pr merge` still said only "run
+  /tcs-git-helpers:git-audit --cleanup". Both now name the step that has to come first, using the
+  same marker comparison as the refusal: `git-setup --update` for older hooks, a plugin update for
+  newer ones, `git-setup` when none are installed. The refusal itself now names that step too and
+  ends with "then run this command again"; for hooks newer than the plugin it points to a plugin
+  update instead of `git-setup`, which would refuse to downgrade them. New shared
+  `scripts/lib/cleanup_hint.sh`. Plugin-side only, no `git-setup --update` needed.
+
 ## [2.7.3] - 2026-12-21
 
 ### Fixed

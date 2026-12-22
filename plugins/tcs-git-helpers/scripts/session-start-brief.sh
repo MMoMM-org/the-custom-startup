@@ -80,6 +80,16 @@ else
   _version_newer() { return 1; }
 fi
 
+# Cleanup hint that names the update git-audit --cleanup needs first (#341).
+# Fail-open: without the lib, the bare command — the pre-#341 hint.
+# shellcheck source=lib/cleanup_hint.sh
+if [ -f "$_SCRIPT_DIR/lib/cleanup_hint.sh" ]; then
+  # shellcheck disable=SC1091
+  source "$_SCRIPT_DIR/lib/cleanup_hint.sh"
+else
+  cleanup_hint() { printf 'run /tcs-git-helpers:git-audit --cleanup\n'; }
+fi
+
 # Fail-open wrapper: any unexpected error exits 0 with no output.
 trap 'exit 0' ERR
 
@@ -138,12 +148,15 @@ if [ -n "$stale_rows" ]; then
 fi
 
 # ----------------------------------------------------------------------
-# 7. Cleanup suggestion when stale-count > 0
+# 7. Cleanup suggestion when stale-count > 0. git-audit --cleanup refuses
+# while the hook bundle is out of date, so the hint names that update first
+# (#341).
 # ----------------------------------------------------------------------
 
+repo_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 cleanup_seg=""
 if [ "$stale_count" -gt 0 ]; then
-  cleanup_seg=" • run /tcs-git-helpers:git-audit --cleanup"
+  cleanup_seg=" • $(cleanup_hint "$repo_top" "$_SCRIPT_DIR/..")"
 fi
 
 # ----------------------------------------------------------------------
@@ -151,7 +164,6 @@ fi
 # ----------------------------------------------------------------------
 
 setup_seg=""
-repo_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -n "$repo_top" ] && [ ! -d "$repo_top/.githooks" ]; then
   setup_seg=" • run /tcs-git-helpers:git-setup"
 fi
