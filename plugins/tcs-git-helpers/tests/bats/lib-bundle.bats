@@ -573,7 +573,7 @@ fix/stale-b	40	2026-04-15T09:00:00Z"
   [ "$status" -eq 0 ]
 
   # Output must be valid JSON.
-  printf '%s\n' "$output" | jq -e . >/dev/null
+  _jq_ok "$output" .
 
   # version must be 1.
   local version
@@ -638,10 +638,8 @@ fix/stale-b	40	2026-04-15T09:00:00Z"
   json_out="$(bash -c "source \"$LIB\"; _emit_stale_json \"\$1\" '2026-05-13T12:00:00Z' 'main'" -- "$tsv_rows")"
 
   # Must contain 'stale_branches' key.
-  run bash -c "printf '%s\n' '$json_out' | jq -e 'has(\"stale_branches\")'"
-  [ "$status" -eq 0 ]
+  _jq_ok "$json_out" 'has("stale_branches")'
 
   # Must NOT contain legacy 'entries' key.
-  run bash -c "printf '%s\n' '$json_out' | jq -e 'has(\"entries\") | not'"
-  [ "$status" -eq 0 ]
+  _jq_ok "$json_out" 'has("entries") | not'
 }

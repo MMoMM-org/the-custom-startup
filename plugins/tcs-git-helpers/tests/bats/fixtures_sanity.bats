@@ -404,14 +404,14 @@ $(awk '/^# --- Failure scenarios/,/^esac/' "$GH_STUB" \
 @test "gh_stubs/gh: GH_STUB_SCENARIO=closed-pr pr list returns CLOSED PR" {
   run env GH_STUB_SCENARIO=closed-pr "$GH_STUB" pr list --head feat/closed-pr-branch --state all --json state,number --limit 1
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | jq -e '.[0].state == "CLOSED"' >/dev/null
-  printf '%s\n' "$output" | jq -e '.[0].number == 42' >/dev/null
+  _jq_ok "$output" '.[0].state == "CLOSED"'
+  _jq_ok "$output" '.[0].number == 42'
 }
 
 @test "gh_stubs/gh: GH_STUB_SCENARIO=merged-pr pr view returns mergeCommit object" {
   run env GH_STUB_SCENARIO=merged-pr "$GH_STUB" pr view 43 --json mergeCommit
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | jq -e '.mergeCommit.oid' >/dev/null
+  _jq_ok "$output" '.mergeCommit.oid'
 }
 
 @test "gh_stubs/gh: GH_STUB_SCENARIO=no-auth exits 4 with auth error" {

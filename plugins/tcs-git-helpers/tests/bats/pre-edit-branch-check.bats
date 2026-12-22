@@ -17,6 +17,8 @@
 
 bats_require_minimum_version 1.5.0
 
+load 'lib/helpers'
+
 setup() {
   PLUGIN_ROOT="$(cd "${BATS_TEST_FILENAME%/*}/../.." && pwd)"
   HOOK="$PLUGIN_ROOT/scripts/pre-edit-branch-check.sh"
@@ -164,8 +166,8 @@ _run_hook() {
   cd "$MADE_REPO_PATH"
   _run_hook "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$MADE_REPO_PATH/foo.txt\"}}"
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.hookSpecificOutput.hookEventName == "PreToolUse"' >/dev/null
-  printf '%s' "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
+  _jq_ok "$output" '.hookSpecificOutput.hookEventName == "PreToolUse"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
   printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "main"
   printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "Write"
   printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "foo.txt"
@@ -177,7 +179,7 @@ _run_hook() {
   cd "$MADE_REPO_PATH"
   _run_hook "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$MADE_REPO_PATH/foo.txt\"}}"
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
   printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "master"
 }
 
@@ -186,7 +188,7 @@ _run_hook() {
   cd "$MADE_REPO_PATH"
   _run_hook "{\"tool_name\":\"NotebookEdit\",\"tool_input\":{\"file_path\":\"$MADE_REPO_PATH/nb.ipynb\"}}"
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
   printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "NotebookEdit"
 }
 
@@ -361,7 +363,7 @@ _run_hook() {
   INPUT_JSON=$(jq -nc --arg fp "$TARGET" '{tool_name:"Write",tool_input:{file_path:$fp}}')
   _run_hook "$INPUT_JSON"
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
   REASON=$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')
   # The reason must contain the literal tab-bearing relpath, NOT the
   # backslash-t escape that @tsv would have produced.

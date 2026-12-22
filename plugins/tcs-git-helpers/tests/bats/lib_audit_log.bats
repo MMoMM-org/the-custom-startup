@@ -4,6 +4,8 @@
 
 bats_require_minimum_version 1.5.0
 
+load 'lib/helpers'
+
 setup() {
   PLUGIN_ROOT="$(cd "${BATS_TEST_FILENAME%/*}/../.." && pwd)"
   LIB="$PLUGIN_ROOT/scripts/lib/audit_log.sh"
@@ -51,7 +53,7 @@ teardown() {
 
   while IFS= read -r line; do
     [ -n "$line" ]
-    printf '%s\n' "$line" | jq -e -c . >/dev/null
+    _jq_ok "$line" .
   done < "$AUDIT_FILE"
 }
 

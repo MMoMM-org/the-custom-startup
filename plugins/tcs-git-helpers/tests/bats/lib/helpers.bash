@@ -26,6 +26,17 @@ _lacks() {
   fi
 }
 
+# JSON assertion: passes when jq filter $2 is true for JSON text $1. Use it
+# instead of `… | jq -e '<filter>'`: jq 1.6 exits 0 on empty input, so a
+# hook that printed nothing passed every such check (#348). Empty input
+# fails here. tests/test_bats_blind_assertions.py rejects `jq -e` elsewhere.
+_jq_ok() {
+  [ -n "$1" ] \
+    || { printf 'expected JSON for jq [%s], got empty output\n' "$2" >&2; return 1; }
+  printf '%s' "$1" | jq -e "$2" >/dev/null \
+    || { printf 'jq [%s] is not true for [%s]\n' "$2" "$1" >&2; return 1; }
+}
+
 # Build a tool_input JSON envelope and pipe it to the hook.
 # $1 = bash command string. Returns the hook's stdout/stderr/exit via $output etc.
 _run_hook_with_cmd() {
