@@ -10,8 +10,8 @@ Claude has no persistent memory across sessions and reflexively reproduces a sma
 
 | Skill | Description |
 |-------|-------------|
-| `/tcs-git-helpers:git-setup` | Per-repo install — writes `.githooks/`, sets `core.hooksPath`, detects and aborts on Husky/lefthook/pre-commit/simple-git-hooks conflicts. Offers sandbox-compatible git settings for `.claude/settings.json` (see below). Optional `--with-branch-protection` (GitHub single-coder preset) and `--with-gha` (PR-title check workflow). |
-| `/tcs-git-helpers:git-audit` | Per-repo health check — branch state, stale-merged branches, override audit. `--cleanup` to interactively delete stale branches; `--overrides` to review recent override consumption events. |
+| `/tcs-git-helpers:git-setup` | Per-repo install — on the default branch it first creates `chore/git-hooks-<version>`, then writes `.githooks/`, sets `core.hooksPath`, detects and aborts on Husky/lefthook/pre-commit/simple-git-hooks conflicts. Offers sandbox-compatible git settings for `.claude/settings.json` (see below). Optional `--with-branch-protection` (GitHub single-coder preset) and `--with-gha` (PR-title check workflow). |
+| `/tcs-git-helpers:git-audit` | Per-repo health check — branch state, stale-merged branches, override audit. `--cleanup` to interactively delete stale branches (with outdated hooks it names the update to run first); `--overrides` to review recent override consumption events. |
 
 ## Hooks
 
