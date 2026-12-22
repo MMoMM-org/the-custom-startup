@@ -65,6 +65,7 @@ Spec refs:
 **Always:**
 - Acquire `<repo>/.githooks/.setup.lock` via `lib/lock.sh acquire` BEFORE any write. Reclaim stale locks (>5 min OR dead PID) automatically.
 - Run `lib/detect_conflicts.sh` BEFORE `lib/install_files.sh`. Branch on the exit code: 0 = clean install or up-to-date noop; 2 = abort with reference doc; 3 = conflict (per-file diff / `--update` flow); 4 = warn + confirm.
+- Before any write to `.githooks/`, move off the default or a protected branch (step 3b), `--update` included.
 - Wrap every filesystem write to `.githooks/*` and `.git/config` in a subshell that exports `TCS_GIT_HELPERS_SETUP_ACTIVE=1` (ADR-11). The skill's `lib/install_files.sh` already does this — call it directly rather than re-implementing.
 - Print a structured summary listing what was copied, the configured `core.hooksPath`, and any conflicts/warnings encountered (M10 AC1).
 - For `--with-gha`: call `lib/with_gha.sh` after the core install completes successfully.
@@ -124,6 +125,16 @@ Per ADR-10 + sandbox-and-git-config.md:
 - **Claude invoking:** Print the conflict summary and the planned actions. Wait for user `y`/`yes` confirmation in chat before proceeding past any non-`OK` finding. The Bash hook `protect-git-internals.sh` denies the actual write anyway unless the sentinel is set, so confirmation is procedural — but the skill must not act surprised when the hook denies an unprompted Edit/Write call.
 - **Marcus invoking directly:** Same prompt; Marcus types the response.
 
+### 3b. Put the install on its own branch
+
+Only when step 4 will write files, so a noop, an abort or a declined conflict leaves no empty branch. The setup output belongs in its own pull request, and `pre-commit` refuses commits on a protected branch:
+
+- On the default or a protected branch (`TCS_PROTECTED_BRANCHES`), no tracked changes: `git switch -c chore/git-hooks-<plugin version>` (from `plugin.json`; add `-2` if taken). Untracked files (`.setup.lock`) don't count.
+- Same, with tracked changes: stop and ask, because they would move onto the new branch.
+- On any other branch: ask whether to install there or on a new `chore/git-hooks-<plugin version>`.
+
+Run `git switch -c` as its own Bash call, because chained the sandbox can leave it half-done; confirm with `git branch --show-current`.
+
 ### 4. (Subshell) install hooks
 
 ```bash
@@ -166,18 +177,13 @@ Copies `templates/github-actions/pr-title-check.yml` into `<repo>/.github/workfl
 "${CLAUDE_PLUGIN_ROOT}/skills/git-setup/lib/with_branch_protection.sh"
 ```
 
-Applies the ADR-12 single-coder branch-protection preset to the repo's default branch via `gh api PUT /repos/:owner/:repo/branches/<default>/protection`. Behavior:
-
-- **Pre-flight scope check.** Requires `repo` scope; warns (but proceeds with confirm) on excessive scopes such as `admin:org` or `delete_repo`. Cites `references/gh-token-hygiene.md` in both the missing-scope abort and the excessive-scope warning.
-- **Plan + confirm.** Prints the planned ruleset and waits for `y`/`yes` before writing. Set `TCS_BP_YES=1` to skip the prompt for non-interactive use (e.g. scripted setup).
-- **Idempotent.** If the existing protection on the default branch already matches the preset, the helper exits 0 with an "already up to date" message and issues no `PUT`. Re-running is safe.
-- **Best-effort `delete_branch_on_merge`.** PATCHes the repo setting to enable auto-delete on merge; failure is non-fatal (logged, helper continues).
-- **Failure mode.** If `gh api` fails (network error, auth error, rate-limit, 422), the helper exits non-zero. The surrounding setup state — installed `.githooks/*` files, `core.hooksPath = .githooks`, and any `--with-gha` workflow already copied — is **not** rolled back. Marcus reviews the error, fixes the underlying issue (re-auth, scope upgrade, network), and re-runs `--with-branch-protection` on its own.
+Applies the ADR-12 single-coder preset to the default branch via `gh api`. The helper requires `repo` scope and warns on excessive ones (`references/gh-token-hygiene.md`), prints the plan and waits for `yes` (`TCS_BP_YES=1` skips the prompt), is a no-op when protection already matches, and enables `delete_branch_on_merge` best-effort. When `gh api` fails it exits non-zero and rolls nothing back: the hooks, `core.hooksPath` and any `--with-gha` workflow stay. Fix the cause (auth, scope, network) and re-run `--with-branch-protection` on its own.
 
 ### 7. Print summary + release lock
 
 Always print a structured summary listing:
 
+- The branch the files are on (step 3b), and the next steps: commit there, push, open a pull request.
 - Files copied (with destination paths).
 - `core.hooksPath` value.
 - Sandbox git settings: applied, already up to date, or declined.
