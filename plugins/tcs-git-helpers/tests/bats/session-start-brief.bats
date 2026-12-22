@@ -387,7 +387,7 @@ _run_hook() {
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$output" | python3 -c 'import json,sys;json.loads(sys.stdin.read())'
   elif command -v jq >/dev/null 2>&1; then
-    printf '%s' "$output" | jq -e . >/dev/null
+    _jq_ok "$output" .
   else
     skip "Neither python3 nor jq available to validate JSON"
   fi

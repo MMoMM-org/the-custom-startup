@@ -20,6 +20,8 @@
 
 bats_require_minimum_version 1.5.0
 
+load 'lib/helpers'
+
 setup() {
   TESTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")" && pwd)"
   PLUGIN_ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
@@ -75,26 +77,26 @@ _invoke_hook() {
   run _invoke_hook Edit "$REPO/.githooks/pre-commit"
   [ "$status" -eq 0 ]
   [ -n "$output" ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
-  echo "$output" | jq -e '.hookSpecificOutput.hookEventName == "PreToolUse"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.hookEventName == "PreToolUse"'
 }
 
 @test "Write <repo>/.githooks/.config denied when sentinel unset" {
   run _invoke_hook Write "$REPO/.githooks/.config"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "Edit <repo>/.git/config denied when sentinel unset" {
   run _invoke_hook Edit "$REPO/.git/config"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "Edit <repo>/.git/hooks/post-merge denied when sentinel unset" {
   run _invoke_hook Edit "$REPO/.git/hooks/post-merge"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "denial reason mentions TCS_GIT_HELPERS_SETUP_ACTIVE" {
@@ -153,7 +155,7 @@ _invoke_hook() {
   [ "$status" -eq 0 ]
   # jq 1.6 -e exits 0 on empty input: require a decision first.
   [ -n "$output" ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "Write to .git/tcs-git-helpers/hooks.manifest denied" {
@@ -161,7 +163,7 @@ _invoke_hook() {
   [ "$status" -eq 0 ]
   # jq 1.6 -e exits 0 on empty input: require a decision first.
   [ -n "$output" ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "worktree common-dir manifest path denied" {
@@ -172,7 +174,7 @@ _invoke_hook() {
   [ "$status" -eq 0 ]
   # jq 1.6 -e exits 0 on empty input: require a decision first.
   [ -n "$output" ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 # ----------------------------------------------------------------------
@@ -211,7 +213,7 @@ _invoke_hook() {
 @test "NotebookEdit on .git/hooks/foo denied when sentinel unset" {
   run _invoke_hook NotebookEdit "$REPO/.git/hooks/post-merge"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "NotebookEdit on .git/hooks/foo allowed when sentinel=1" {
@@ -252,21 +254,21 @@ _invoke_hook() {
   export TCS_GIT_HELPERS_SETUP_ACTIVE=0
   run _invoke_hook Edit "$REPO/.git/config"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "sentinel set to 'true' → deny (only literal '1' allows)" {
   export TCS_GIT_HELPERS_SETUP_ACTIVE=true
   run _invoke_hook Edit "$REPO/.git/config"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 @test "sentinel set to '' → deny" {
   export TCS_GIT_HELPERS_SETUP_ACTIVE=""
   run _invoke_hook Edit "$REPO/.git/config"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$output" '.hookSpecificOutput.permissionDecision == "deny"'
 }
 
 # ----------------------------------------------------------------------

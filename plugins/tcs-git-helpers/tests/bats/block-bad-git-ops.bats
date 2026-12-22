@@ -823,10 +823,10 @@ EOF
   [ "$status" -eq 0 ]
   # Stash $output before re-using `run`, which rebinds $output each call.
   local raw="$output"
-  printf '%s' "$raw" | jq -e . >/dev/null
-  printf '%s' "$raw" | jq -e '.hookSpecificOutput.hookEventName == "PreToolUse"' >/dev/null
-  printf '%s' "$raw" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
-  printf '%s' "$raw" | jq -e '.hookSpecificOutput.permissionDecisionReason | type == "string"' >/dev/null
+  _jq_ok "$raw" .
+  _jq_ok "$raw" '.hookSpecificOutput.hookEventName == "PreToolUse"'
+  _jq_ok "$raw" '.hookSpecificOutput.permissionDecision == "deny"'
+  _jq_ok "$raw" '.hookSpecificOutput.permissionDecisionReason | type == "string"'
 }
 
 @test "denial reason mentions override env-var name" {

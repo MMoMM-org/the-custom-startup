@@ -14,6 +14,16 @@ Use `_has` / `_lacks` (plugins/*/tests/bats/lib/) or `[ ]` instead. A line
 that carries its own failure path (`[[ ... ]] || { ...; return 1; }`,
 including across a `\\` continuation) is fine and is not flagged.
 
+Added for #348: `jq -e` reading a pipe is blind wherever it stands. jq 1.6
+exits 0 on empty input, so `printf '%s' "$output" | jq -e '.x == "deny"'`
+passes when the hook under test printed nothing. `jq -e <filter> <file>`
+(a missing file is an error) and `run jq -e` with its status checked are
+out of scope. Use `_jq_ok <json> <filter>`
+(tcs-git-helpers tests/bats/lib/helpers.bash), which fails on empty input;
+its own body is the one place `jq -e` may appear. Combined flags such as
+`jq -er` are not flagged: their result is piped on, typically into grep,
+which fails on empty input by itself.
+
 Body boundaries are taken from layout, not from counting braces: a body runs
 from a column-0 `@test ... {` or `name() {` line to the next column-0 `}`.
 Counting `{` and `}` was tried first and is wrong on 14 bodies in this repo —
@@ -31,6 +41,8 @@ OPENER = re.compile(
 )
 CLOSER = re.compile(r"^\}\s*$")
 GUARDED_BRACKET = re.compile(r"\]\]\s*(?:\|\||&&)")
+JQ_EXIT_STATUS = re.compile(r"\|\s*jq\s+(?:-[A-Za-z-]+\s+)*(?:-e|--exit-status)(?=\s|$)")
+JQ_HELPER = re.compile(r"^_jq_ok\s*\(\)")
 
 
 def _logical_lines(body):
@@ -59,14 +71,14 @@ def _bodies(lines):
         while j < len(lines) and not CLOSER.match(lines[j]):
             body.append((j + 1, lines[j]))
             j += 1
-        yield body
+        yield lines[i], body
         i = j + 1
 
 
 def find_blind(text):
     """Return [(line number, statement)] for every blind assertion in text."""
     found = []
-    for body in _bodies(text.splitlines()):
+    for opener, body in _bodies(text.splitlines()):
         code = [
             (no, stmt)
             for no, stmt in _logical_lines(body)
@@ -77,7 +89,9 @@ def find_blind(text):
                 found.append((no, stmt))
             elif stmt.startswith("! "):
                 found.append((no, stmt))
-    return found
+        if not JQ_HELPER.match(opener):
+            found.extend((no, stmt) for no, stmt in code if JQ_EXIT_STATUS.search(stmt))
+    return sorted(found)
 
 
 def _bats_sources():
@@ -95,7 +109,8 @@ def test_no_blind_assertions_in_bats_suites():
     ]
     assert not findings, (
         "non-final bare [[ ]] / `! cmd` cannot fail a bats test "
-        "(use _has/_lacks or [ ]):\n" + "\n".join(findings)
+        "(use _has/_lacks or [ ]), and `jq -e` passes on empty input "
+        "(use _jq_ok):\n" + "\n".join(findings)
     )
 
 
@@ -151,6 +166,41 @@ def test_body_ends_at_column_zero_brace_not_at_brace_balance():
         "}\n"
         '@test "b" {\n'
         "  true\n"
+        "}\n"
+    )
+    assert find_blind(src) == []
+
+
+def test_flags_jq_exit_status_even_as_the_final_statement():
+    src = (
+        '@test "t" {\n'
+        "  printf '%s' \"$output\" | jq -e '.a == 1' >/dev/null\n"
+        "  echo \"$output\" | jq -c -e .\n"
+        "  printf '%s' \"$output\" | jq --exit-status .a\n"
+        "}\n"
+    )
+    assert _lines(find_blind(src)) == [2, 3, 4]
+
+
+def test_does_not_flag_jq_exit_status_reading_a_file():
+    src = '@test "t" {\n  run jq -e \'.plan[]\' "$PLAN"\n  [ "$status" -ne 0 ]  # jq -e exits 1\n}\n'
+    assert find_blind(src) == []
+
+
+def test_flags_jq_exit_status_inside_a_run_string():
+    src = '@test "t" {\n  run bash -c "printf x | jq -e \'has(1)\'"\n  true\n}\n'
+    assert _lines(find_blind(src)) == [2]
+
+
+def test_exempts_the_jq_ok_helper_body_and_combined_flags():
+    src = (
+        "_jq_ok() {\n"
+        '  [ -n "$1" ] || return 1\n'
+        "  printf '%s' \"$1\" | jq -e \"$2\" >/dev/null\n"
+        "}\n"
+        '@test "t" {\n'
+        "  echo \"$output\" | jq -er '.reason' | grep -q x\n"
+        "  _jq_ok \"$output\" '.a == 1'\n"
         "}\n"
     )
     assert find_blind(src) == []
