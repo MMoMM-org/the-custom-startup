@@ -144,6 +144,9 @@ _install_githooks_at() {
     } > "$TEST_REPO/.githooks/$h"
     chmod +x "$TEST_REPO/.githooks/$h"
   done
+  # The bundle marker git-audit's drift gate reads: current unless a test
+  # overwrites it (#341).
+  cp "$PLUGIN_ROOT/templates/githooks/tcs-git-helpers-version" "$TEST_REPO/.githooks/"
 }
 
 # Install .githooks/ at the plugin.json current version → silences drift_seg.
@@ -367,6 +370,30 @@ _run_hook() {
 
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -q "run /tcs-git-helpers:git-audit --cleanup"
+}
+
+@test "cleanup hint with older hooks names the hook update first (#341)" {
+  _install_githooks_current
+  printf 'h1\n' > "$TEST_REPO/.githooks/tcs-git-helpers-version"
+  _create_branches feat/old-thing
+  _write_test_cache "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "feat/old-thing	38	2026-04-12T10:00:00Z"
+
+  _run_hook
+
+  [ "$status" -eq 0 ]
+  _has "$output" "update the hooks first (/tcs-git-helpers:git-setup --update), then run /tcs-git-helpers:git-audit --cleanup"
+}
+
+@test "cleanup hint with current hooks is the bare command (#341)" {
+  _install_githooks_current
+  _create_branches feat/old-thing
+  _write_test_cache "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "feat/old-thing	38	2026-04-12T10:00:00Z"
+
+  _run_hook
+
+  [ "$status" -eq 0 ]
+  _has "$output" "run /tcs-git-helpers:git-audit --cleanup"
+  _lacks "$output" "first ("
 }
 
 # ----------------------------------------------------------------------

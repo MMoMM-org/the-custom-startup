@@ -2013,3 +2013,54 @@ class TestDriftGateAllModes:
 
         assert exc_info.value.code == 1
         assert "hooks not installed" in "\n".join(stderr_lines)
+
+
+# ===========================================================================
+# #341: the drift gate says what to do first, then to re-run the command
+# ===========================================================================
+
+class TestDriftGateNextStep:
+    """
+    A user who ran /tcs-git-helpers:git-audit --cleanup on a repo with an
+    outdated hook bundle was told only to update. The message now names the
+    update that fits the direction of the drift and says to re-run the
+    command afterwards. Hooks newer than the plugin need a plugin update:
+    git-setup refuses to downgrade them (#221).
+    """
+
+    def _gate(self, gsa, monkeypatch, status_name, installed):
+        gsa._ensure_drift_check_loaded()
+        dc = gsa._drift_check_mod
+        result = dc.DriftResult(status=dc.DriftStatus[status_name], installed_version=installed)
+        monkeypatch.setattr(gsa, "check_hook_bundle", lambda rp, ver: result)
+        monkeypatch.setattr(gsa, "EXPECTED_HOOK_BUNDLE_VERSION", "h16")
+        with pytest.raises(SystemExit) as exc_info:
+            gsa._drift_gate("/fake/repo", silent=False)
+        assert exc_info.value.code == 1
+
+    def test_older_hooks_name_the_update_then_the_rerun(self, gsa, monkeypatch, capsys):
+        self._gate(gsa, monkeypatch, "DRIFT", "h15")
+        err = capsys.readouterr().err
+        assert "installed hooks are h15" in err
+        assert "/tcs-git-helpers:git-setup --update" in err
+        assert "then run this command again" in err
+
+    def test_newer_hooks_name_a_plugin_update_not_git_setup(self, gsa, monkeypatch, capsys):
+        self._gate(gsa, monkeypatch, "DRIFT", "h17")
+        err = capsys.readouterr().err
+        assert "newer than this plugin" in err
+        assert "update the tcs-git-helpers plugin" in err
+        assert "git-setup" not in err
+        assert "then run this command again" in err
+
+    def test_unparsable_marker_reads_as_older(self, gsa, monkeypatch, capsys):
+        self._gate(gsa, monkeypatch, "DRIFT", "v2")
+        err = capsys.readouterr().err
+        assert "/tcs-git-helpers:git-setup --update" in err
+
+    def test_missing_hooks_name_the_install_then_the_rerun(self, gsa, monkeypatch, capsys):
+        self._gate(gsa, monkeypatch, "MISSING", None)
+        err = capsys.readouterr().err
+        assert "hooks not installed" in err
+        assert "/tcs-git-helpers:git-setup" in err
+        assert "then run this command again" in err

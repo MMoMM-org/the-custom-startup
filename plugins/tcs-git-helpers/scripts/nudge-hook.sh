@@ -231,8 +231,16 @@ fi
 # AC3: gh pr merge — cleanup-after-merge nudge with stale-branch-cleanup.md ref
 # S1 fix: ([[:space:]]|$) instead of [[:>:]] — avoids matching gh pr merge-queue.
 if _match_clauses "$_CMD_CLAUSES" 'gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)'; then
+  # #341: git-audit --cleanup refuses while the hook bundle is out of date,
+  # so the hint names that update first. Loaded here only, fail-open.
+  _cleanup_step="run /tcs-git-helpers:git-audit --cleanup"
+  # shellcheck source=./lib/cleanup_hint.sh disable=SC1091
+  if . "$_LIB_DIR/cleanup_hint.sh" 2>/dev/null; then
+    _cleanup_step="$(cleanup_hint "$(git rev-parse --show-toplevel 2>/dev/null || true)" \
+      "$_LIB_DIR/../..")" || _cleanup_step="run /tcs-git-helpers:git-audit --cleanup"
+  fi
   _emit_nudge "cleanup-after-merge" \
-    "PR merged — run /tcs-git-helpers:git-audit --cleanup to surface stale branches" \
+    "PR merged — ${_cleanup_step} to surface stale branches" \
     "stale-branch-cleanup.md"
   exit 0
 fi
