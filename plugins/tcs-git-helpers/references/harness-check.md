@@ -188,7 +188,7 @@ No critical path and no tamper notice: no record.
 | `ts` | UTC timestamp |
 | `repo`, `branch` | repository top-level and branch, as printed text |
 | `hook`, `op` | `post-merge` (`merge`) or `post-checkout` (`checkout`) |
-| `range` | `<before>..<after>` |
+| `range` | `<before>..<after>` (short ids), or `staged changes` for a squash merge |
 | `gate` | `ok`, `tamper` or `unavailable` |
 | `tamper`, `tamper_total` | up to 10 entries `{file, reason}`, each cut at 64 characters, and the real count |
 | `paths`, `paths_total` | up to 20 critical paths and the real count |
@@ -197,7 +197,8 @@ No critical path and no tamper notice: no record.
 
 - Every string is reduced to printable ASCII (200 characters at most) and JSON-escaped, so a file
   name cannot carry terminal escapes, an instruction or a second record.
-- A line stays under 3,500 bytes: paths are dropped from the end, then tamper entries.
+- A line is at most 3,500 bytes including its newline: paths are dropped from the end, then tamper
+  entries; if the line still does not fit, nothing is written.
 - Caps: at most 20 paths and 10 tamper entries per record; the `*_total` fields hold the real counts.
 - Repeat suppression (deduplication): a record without paths that repeats repo, gate and tamper list of the last line is
   skipped, so the same tamper notice on every pull does not fill the log. A record with paths is

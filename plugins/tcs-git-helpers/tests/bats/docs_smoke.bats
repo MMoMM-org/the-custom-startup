@@ -178,10 +178,13 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
   _has "$ref" "[unconfirmed]"
   _has "$ref" "1,024,000"
   _has "$ref" "deduplicat"
-  _has "$ref" "linked worktree"
-  _has "$ref" "same basename"
-  _has "$ref" "container"
   _has "$ref" "lib-audit.sh"
+  local audit; audit="$(sed -n '/^## Audit trail/,/^## Gaps/p' "${PLUGIN_ROOT}/references/harness-check.md")"
+  _has "$audit" "read different logs"
+  _has "$audit" "A linked worktree has its own log"
+  _has "$audit" "same basename"
+  _has "$audit" "staged changes"
+  _has "$audit" "including its newline"
 }
 
 @test "docs: README lists git-audit --harness and the audit library" {
