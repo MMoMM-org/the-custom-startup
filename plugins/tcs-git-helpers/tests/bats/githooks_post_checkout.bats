@@ -379,6 +379,17 @@ _squash_merged_feat() {
   [ "$merge_gate" = "$checkout_gate" ]
 }
 
+@test "_audit_stage byte-identical in post-merge and post-checkout" {
+  local merge_stage checkout_stage
+  merge_stage="$(sed -n '/^_audit_stage() {$/,/^}$/p' "$TPL/post-merge")"
+  checkout_stage="$(sed -n '/^_audit_stage() {$/,/^}$/p' "$TPL/post-checkout")"
+
+  [ -n "$merge_stage" ]
+  _has "$merge_stage" "tcs_audit_record"
+  [ "$(printf '%s\n' "$merge_stage" | tail -n 1)" = "}" ]
+  [ "$merge_stage" = "$checkout_stage" ]
+}
+
 # ---------------------------------------------------------------------------
 # Audit trail of harness warnings (spec 028 F9, #345; SDD ADR-11,
 # Internal API Changes: TCS_AUDIT_TMP, _audit_stage). Records land in
