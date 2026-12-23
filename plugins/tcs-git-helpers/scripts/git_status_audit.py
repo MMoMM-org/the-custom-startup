@@ -1014,6 +1014,11 @@ def cmd_overrides(
 HARNESS_LOG_NAME = "harness.jsonl"
 HARNESS_MAX_LINE = 8192
 _HARNESS_SANITIZE_CAP = 200
+# The hook writes at most this many entries per record (lib-audit.sh
+# _TCS_AUDIT_MAX_TAMPER / _TCS_AUDIT_MAX_PATHS); a hand-written record
+# with more is cut here so it cannot flood the terminal.
+_HARNESS_SHOW_TAMPER = 10
+_HARNESS_SHOW_PATHS = 20
 _HARNESS_TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 # ADR-13 field types. bool is checked apart from int: True is an int in Python.
@@ -1035,6 +1040,8 @@ _HARNESS_FIELDS: dict[str, type] = {
 }
 
 
+# Not _get_repo_toplevel: _run_git decodes strictly as text, and the
+# sanitiser needs the raw bytes the hook saw.
 def _get_repo_toplevel_bytes() -> bytes | None:
     """`git rev-parse --show-toplevel` as raw bytes, trailing newlines cut as `$(...)` does."""
     try:
@@ -1130,8 +1137,9 @@ def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[
     return records
 
 
-def _harness_more(total: int, shown: int) -> str | None:
-    more = total - shown
+def _harness_more(total: int, listed: int, shown: int) -> str | None:
+    """The cut line; a total that undercounts the listed entries is not trusted."""
+    more = max(total, listed) - shown
     return f"    (+{more} more, list cut)" if more > 0 else None
 
 
@@ -1178,14 +1186,16 @@ def cmd_harness(
         if record["gate"] != "ok":
             head += "  [unconfirmed]"
         print(head)
-        for entry in record["tamper"]:
+        tamper = record["tamper"][:_HARNESS_SHOW_TAMPER]
+        for entry in tamper:
             print(f"    tamper: {_harness_quote(entry['file'])} ({_display_safe(entry['reason'])})")
-        more = _harness_more(record["tamper_total"], len(record["tamper"]))
+        more = _harness_more(record["tamper_total"], len(record["tamper"]), len(tamper))
         if more:
             print(more)
-        for path in record["paths"]:
+        paths = record["paths"][:_HARNESS_SHOW_PATHS]
+        for path in paths:
             print(f"    path: {_harness_quote(path)}")
-        more = _harness_more(record["paths_total"], len(record["paths"]))
+        more = _harness_more(record["paths_total"], len(record["paths"]), len(paths))
         if more:
             print(more)
 

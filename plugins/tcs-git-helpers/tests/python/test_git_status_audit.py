@@ -22,6 +22,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -2297,6 +2298,44 @@ class TestHarnessMode:
         assert "    (+2 more, list cut)" in out
         assert "    (+5 more, list cut)" in out
 
+    def test_forged_long_lists_are_cut_at_the_hook_limits(self, gsa, capsys, data_dir):
+        # A hand-written record may carry far more entries than the hook writes
+        # (10 tamper, 20 paths) and totals that undercount them.
+        tamper = [{"file": f"h{i}", "reason": "x"} for i in range(80)]
+        paths = [f"p{i}" for i in range(400)]
+        self._write(data_dir, "harness.jsonl", [_harness_record(
+            self.REPO, "2026-12-01T10:00:00Z", gate="tamper", tamper=tamper, tamper_total=1,
+            paths=paths, paths_total=1, truncated=True,
+        )])
+        out = self._run(gsa, capsys, data_dir)
+        assert sum(1 for l in out if l.strip().startswith("tamper: ")) == 10
+        assert sum(1 for l in out if l.strip().startswith("path: ")) == 20
+        assert "    (+70 more, list cut)" in out
+        assert "    (+380 more, list cut)" in out
+
+    @pytest.mark.parametrize("size,kept", [(8192, True), (8193, False)])
+    def test_line_cap_is_8_kib_without_the_newline(self, gsa, capsys, data_dir, size, kept):
+        assert gsa.HARNESS_MAX_LINE == 8192
+        base = json.dumps(_harness_record(self.REPO, "2026-12-01T10:00:00Z", branch="b-cap"))
+        pad = size - len(base.encode())
+        line = json.dumps(_harness_record(self.REPO, "2026-12-01T10:00:00Z", branch="b-cap" + "x" * pad))
+        assert len(line.encode()) == size
+        self._write(data_dir, "harness.jsonl", [line])
+        out = "\n".join(self._run(gsa, capsys, data_dir))
+        assert ("b-cap" in out) is kept
+
+    @pytest.mark.parametrize("with_record", [False, True])
+    def test_hostile_log_path_is_shown_with_question_marks(self, gsa, capsys, tmp_path, with_record):
+        # The header path comes from HOME / CLAUDE_PLUGIN_DATA, not from the log.
+        hostile = tmp_path / "pd\x1b[31m\u202e"
+        (hostile / "audit").mkdir(parents=True)
+        if with_record:
+            self._write(hostile, "harness.jsonl", [_harness_record(self.REPO, "2026-12-01T10:00:00Z")])
+        out = self._run(gsa, capsys, hostile)
+        assert all(_PRINTABLE_LINE.fullmatch(l) for l in out), out
+        assert "pd?[31m?" in "\n".join(out)
+        assert len(self._record_lines(out)) == (1 if with_record else 0)
+
     def test_quote_in_path_is_escaped_like_the_terminal_warning(self, gsa, capsys, data_dir):
         self._write(data_dir, "harness.jsonl", [_harness_record(
             self.REPO, "2026-12-01T10:00:00Z", paths=["it's"], paths_total=1)])
@@ -2371,5 +2410,6 @@ class TestHarnessMode:
         b"/repo/raw\xff",
         b"",
     ])
+    @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash to run the hook sanitiser")
     def test_sanitize_like_hook_matches_the_bash_function(self, gsa, value):
         assert gsa._sanitize_like_hook(value) == _bash_sanitize(value)
