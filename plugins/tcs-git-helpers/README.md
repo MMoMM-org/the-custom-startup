@@ -11,7 +11,7 @@ Claude has no persistent memory across sessions and reflexively reproduces a sma
 | Skill | Description |
 |-------|-------------|
 | `/tcs-git-helpers:git-setup` | Per-repo install — on the default branch it first creates `chore/git-hooks-<version>`, then writes `.githooks/`, sets `core.hooksPath`, detects and aborts on Husky/lefthook/pre-commit/simple-git-hooks conflicts. Offers sandbox-compatible git settings for `.claude/settings.json` (see below). Optional `--with-branch-protection` (GitHub single-coder preset) and `--with-gha` (PR-title check workflow). |
-| `/tcs-git-helpers:git-audit` | Per-repo health check — branch state, stale-merged branches, override audit. `--cleanup` to interactively delete stale branches (with outdated hooks it names the update to run first); `--overrides` to review recent override consumption events. |
+| `/tcs-git-helpers:git-audit` | Per-repo health check — branch state, stale-merged branches, override audit. `--cleanup` to interactively delete stale branches (with outdated hooks it names the update to run first); `--overrides` to review recent override consumption events; `--harness` to list recorded harness warnings. |
 
 ## Hooks
 
@@ -122,6 +122,7 @@ Each hook carries a banner comment identifying its bundle version (e.g., `# tcs-
 
 - **Two tiers.** `critical`: files that run code or grant permissions (`.claude/settings.json`, `.mcp.json`, `.claude/hooks/*`, `.gemini/settings.json`, `.cursor/mcp.json`, `.vscode/tasks.json`, everything under `.githooks/`, symlinks into these, and files such a command names). `instructions`: files an agent reads (`CLAUDE.md`, `AGENTS.md`, `.claude/skills/*`, `.cursor/rules/*`, ...). Instruction-only changes print one line; critical changes print a block with an `inspect` command, an `undo` command and a line addressed to an AI agent that ran the pull.
 - **Configuration.** `TCS_ENABLE_HARNESS_CHECK=0|1` in `.githooks/.config` (default 1) and `.githooks/harness-paths` (`+glob` extends the critical tier, `-glob` hides instruction paths; copy `harness-paths.example`). Both are read from the state before the pull, so a pull cannot disable its own warning, and exclusions never hide a critical file.
+- **Audit trail.** Each critical warning and tamper notice is also written as one JSON line to `<plugin data dir>/audit/harness.jsonl` (hook bundle h17, via `lib-audit.sh`). `/tcs-git-helpers:git-audit --harness [--limit N]` lists the newest records of this repository; records written while the integrity gate was not ok are marked `[unconfirmed]`. The log is advisory: a missing record proves nothing, and recorded paths are untrusted data. A pull on the host and `git-audit` in a container read different logs. Fields, caps and limits: [references/harness-check.md](references/harness-check.md#audit-trail).
 - **Tamper notice.** Before the check, the hook compares `.githooks/` with the integrity manifest `git-setup` wrote under the git directory; a changed, replaced or unknown executable file gives a notice. After review, run `/tcs-git-helpers:git-setup --update`.
 - **Gaps.** Pulls that arrive through `worktree add`, clone, `reset --hard`, `git am`, `cherry-pick`, `stash pop` and similar are not checked; inspect them by hand. Full list: [references/harness-check.md](references/harness-check.md#gaps).
 - **Reference detection limits (unresolved reference encodings).** A file is reported as referenced only when a harness command names its path in plain text (JSON-escaped slashes, `./` and `//` are normalised); paths built from variables or encoded otherwise are not found.
@@ -163,7 +164,7 @@ Cited from denial messages by absolute plugin path. See [references/INDEX.md](re
 | `stale-branch-cleanup.md` | How stale branches accumulate and how `--cleanup` surfaces them |
 | `working-tree-hygiene.md` | Clean-tree discipline, stash vs branch, `.orig` leak detection |
 | `pr-vs-commit-messages.md` | Why PR title becomes the commit on squash-merge |
-| `harness-check.md` | Harness warning after pull/switch: watched paths per tier, config grammar, tamper notices, gaps, residual risk |
+| `harness-check.md` | Harness warning after pull/switch: watched paths per tier, config grammar, tamper notices, audit trail, gaps, residual risk |
 | `sandbox-and-git-config.md` | Claude Code sandbox interactions, `core.hooksPath` deny semantics, sandbox settings template, repair script |
 | `gh-token-hygiene.md` | Required scopes for `--with-branch-protection`, excessive-scope detection |
 | `best-practices.md` | Overview philosophy and four core principles |

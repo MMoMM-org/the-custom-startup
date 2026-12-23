@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TCS_ENABLE_HARNESS_CHECK` and `.githooks/harness-paths` tune it. Update tcs-git-helpers and run
   `/tcs-git-helpers:git-setup --update` in each repo. Gaps, residual risk and the recommended git,
   GitHub, agent and runtime setup around the check: `plugins/tcs-git-helpers/references/harness-check.md`.
+- **tcs-git-helpers records harness warnings and lists them with `git-audit --harness` (#345).** Each
+  critical warning and each tamper notice is appended as one JSON line to
+  `<plugin data dir>/audit/harness.jsonl`; `/tcs-git-helpers:git-audit --harness` shows the newest
+  records of the repository. The log is advisory (a missing record proves nothing). Hook bundle h17:
+  run `/tcs-git-helpers:git-setup --update` in each repo.
 
 ### Fixed
 

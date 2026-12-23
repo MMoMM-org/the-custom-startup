@@ -160,3 +160,47 @@ PLUGIN_ROOT="${BATS_TEST_DIRNAME}/../.."
   run grep -nE '^[+-][A-Za-z0-9_./*-]+[[:space:]]+#' "${PLUGIN_ROOT}/references/harness-check.md"
   [ "$status" -eq 1 ]
 }
+
+@test "docs: harness-check.md documents the audit trail" {
+  local ref; ref="$(cat "${PLUGIN_ROOT}/references/harness-check.md")"
+  _has "$ref" "## Audit trail"
+  _has "$ref" "audit/harness.jsonl"
+  _has "$ref" "git-audit --harness"
+  _has "$ref" "tamper_total"
+  _has "$ref" "paths_total"
+  _has "$ref" "truncated"
+  _has "$ref" "escaped"
+  _has "$ref" "20 paths"
+  _has "$ref" "10 tamper"
+  _has "$ref" "advisory"
+  _has "$ref" "a missing record proves nothing"
+  _has "$ref" "untrusted"
+  _has "$ref" "[unconfirmed]"
+  _has "$ref" "1,024,000"
+  _has "$ref" "deduplicat"
+  _has "$ref" "linked worktree"
+  _has "$ref" "same basename"
+  _has "$ref" "container"
+  _has "$ref" "lib-audit.sh"
+}
+
+@test "docs: README lists git-audit --harness and the audit library" {
+  local readme; readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" "--harness"
+  _has "$readme" "lib-audit.sh"
+  _has "$readme" "references/harness-check.md#audit-trail"
+}
+
+@test "docs: plugin CHANGELOG records the audit trail with h17 and #345" {
+  local log; log="$(cat "${PLUGIN_ROOT}/CHANGELOG.md")"
+  _has "$log" "## [2.7.6]"
+  _has "$log" "h17"
+  _has "$log" "#345"
+  _has "$log" "git-audit --harness"
+}
+
+@test "docs: root CHANGELOG records the harness audit trail under Unreleased" {
+  local log; log="$(cat "${PLUGIN_ROOT}/../../CHANGELOG.md")"
+  _has "$log" "(#345)"
+  _has "$log" "git-audit --harness"
+}
