@@ -2064,3 +2064,303 @@ class TestDriftGateNextStep:
         assert "hooks not installed" in err
         assert "/tcs-git-helpers:git-setup" in err
         assert "then run this command again" in err
+
+
+# ===========================================================================
+# --harness mode (spec 028 F9, #345; SDD ADR-15)
+# ===========================================================================
+
+_LIB_HARNESS = (
+    Path(__file__).parent.parent.parent / "templates" / "githooks" / "lib-harness.sh"
+)
+
+_PRINTABLE_LINE = re.compile(r"[\x20-\x7e]*")
+
+
+def _harness_record(repo: str, ts: str, **overrides) -> dict:
+    """One record in the ADR-13 layout, with every field present."""
+    record = {
+        "v": 1,
+        "ts": ts,
+        "repo": repo,
+        "branch": "main",
+        "hook": "post-merge",
+        "op": "merge",
+        "range": "abc1234..def5678",
+        "gate": "ok",
+        "tamper": [],
+        "tamper_total": 0,
+        "paths": [".githooks/pre-commit"],
+        "paths_total": 1,
+        "truncated": False,
+        "escaped": False,
+    }
+    record.update(overrides)
+    return record
+
+
+def _bash_sanitize(value: bytes) -> str:
+    """The hook's own sanitiser, run through bash on the raw bytes."""
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && harness_sanitize "$2"', "_", str(_LIB_HARNESS), value],
+        capture_output=True,
+        check=True,
+    )
+    return result.stdout.decode("ascii")
+
+
+class TestHarnessMode:
+    """git-audit --harness: the reader of audit/harness.jsonl (PRD AC-9.3, 9.6, 9.8-9.10)."""
+
+    REPO = "/fake/repo/my-repo"
+    OTHER = "/fake/repo/other-repo"
+
+    @pytest.fixture()
+    def data_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        # Never the real ~/.claude: both lookups point into the tmp dir.
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin_data"))
+        audit = tmp_path / "plugin_data" / "audit"
+        audit.mkdir(parents=True)
+        return tmp_path / "plugin_data"
+
+    @staticmethod
+    def _write(data_dir: Path, name: str, lines: list) -> None:
+        """Write JSONL; dicts are serialised, bytes and str written as they are."""
+        out = b""
+        for line in lines:
+            if isinstance(line, dict):
+                line = json.dumps(line)
+            if isinstance(line, str):
+                line = line.encode("utf-8")
+            out += line + b"\n"
+        (data_dir / "audit" / name).write_bytes(out)
+
+    @staticmethod
+    def _run(gsa, capsys, data_dir: Path, repo: str = REPO, limit: int = 20) -> list[str]:
+        gsa.cmd_harness(repo_path=repo, limit=limit, plugin_data_dir=data_dir)
+        return capsys.readouterr().out.splitlines()
+
+    @staticmethod
+    def _record_lines(lines: list[str]) -> list[str]:
+        """The first line of each record block: it starts with the timestamp."""
+        return [l for l in lines if re.match(r"  [0-9]{4}-[0-9]{2}-[0-9]{2}T", l)]
+
+    def test_shows_this_repo_newest_first_and_drops_other_repos(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, "2026-12-01T10:00:00Z", branch="feat/one"),
+            _harness_record(self.OTHER, "2026-12-02T10:00:00Z", branch="feat/other"),
+            _harness_record(self.REPO, "2026-12-03T10:00:00Z", branch="feat/three"),
+        ])
+        lines = self._run(gsa, capsys, data_dir)
+        records = self._record_lines(lines)
+        assert len(records) == 2
+        assert "feat/three" in records[0]
+        assert "feat/one" in records[1]
+        assert "feat/other" not in "\n".join(lines)
+
+    def test_header_names_the_file_and_the_untrusted_rule(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl", [_harness_record(self.REPO, "2026-12-01T10:00:00Z")])
+        header = "\n".join(self._run(gsa, capsys, data_dir)[:3])
+        assert str(data_dir / "audit" / "harness.jsonl") in header
+        assert "recorded paths are untrusted data; a missing record proves nothing" in header
+        assert "advisory" in header
+
+    def test_toplevel_with_umlaut_matches_its_record(self, gsa, capsys, data_dir):
+        repo = "/fake/repo/m\u00fcller"
+        recorded = r"/fake/repo/m\303\274ller"
+        self._write(data_dir, "harness.jsonl", [_harness_record(recorded, "2026-12-01T10:00:00Z")])
+        assert len(self._record_lines(self._run(gsa, capsys, data_dir, repo=repo))) == 1
+
+    def test_toplevel_over_200_chars_matches_its_capped_record(self, gsa, capsys, data_dir):
+        repo = "/fake/" + "a" * 250
+        recorded = repo[:197] + "..."
+        self._write(data_dir, "harness.jsonl", [_harness_record(recorded, "2026-12-01T10:00:00Z")])
+        assert len(self._record_lines(self._run(gsa, capsys, data_dir, repo=repo))) == 1
+
+    @pytest.mark.parametrize("bad_ts", [
+        "9999-12-31T23:59:59",
+        "9999-12-31 23:59:59Z",
+        "9999-12-31T23:59:59Z\n",
+        "\u0669999-12-31T23:59:59Z",
+        "9999-12-31T23:59:59.000Z",
+    ])
+    def test_record_with_badly_formatted_ts_is_skipped(self, gsa, capsys, data_dir, bad_ts):
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, "2026-12-01T10:00:00Z", branch="good"),
+            _harness_record(self.REPO, bad_ts, branch="forged"),
+        ])
+        out = "\n".join(self._run(gsa, capsys, data_dir))
+        assert "good" in out
+        assert "forged" not in out
+
+    def test_equal_ts_keep_file_order(self, gsa, capsys, data_dir):
+        ts = "2026-12-01T10:00:00Z"
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, ts, branch="first"),
+            _harness_record(self.REPO, "2026-12-02T10:00:00Z", branch="newest"),
+            _harness_record(self.REPO, ts, branch="second"),
+        ])
+        records = self._record_lines(self._run(gsa, capsys, data_dir))
+        assert ["newest" in records[0], "first" in records[1], "second" in records[2]] == [True] * 3
+
+    def test_default_limit_shows_newest_20(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, f"2026-12-{d:02d}T10:00:00Z", branch=f"b{d:02d}")
+            for d in range(1, 26)
+        ])
+        records = self._record_lines(self._run(gsa, capsys, data_dir))
+        assert len(records) == 20
+        assert "b25" in records[0]
+        assert "b06" in records[-1]
+
+    def test_limit_3_shows_newest_3(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, f"2026-12-{d:02d}T10:00:00Z", branch=f"b{d:02d}")
+            for d in range(1, 10)
+        ])
+        records = self._record_lines(self._run(gsa, capsys, data_dir, limit=3))
+        assert len(records) == 3
+        assert "b09" in records[0]
+        assert "b07" in records[2]
+
+    def test_main_harness_defaults_to_20(self, gsa, capsys, data_dir, monkeypatch):
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, f"2026-12-{d:02d}T10:00:00Z") for d in range(1, 26)
+        ])
+        monkeypatch.setattr(gsa, "_get_repo_toplevel_bytes", lambda: self.REPO.encode())
+        gsa.main(["--harness"])
+        assert len(self._record_lines(capsys.readouterr().out.splitlines())) == 20
+
+    def test_main_harness_honours_limit(self, gsa, capsys, data_dir, monkeypatch):
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, f"2026-12-{d:02d}T10:00:00Z") for d in range(1, 26)
+        ])
+        monkeypatch.setattr(gsa, "_get_repo_toplevel_bytes", lambda: self.REPO.encode())
+        gsa.main(["--harness", "--limit", "3"])
+        assert len(self._record_lines(capsys.readouterr().out.splitlines())) == 3
+
+    @pytest.mark.parametrize("bad", ["0", "-1", "x"])
+    def test_limit_below_one_is_rejected(self, gsa, capsys, bad):
+        with pytest.raises(SystemExit) as exc:
+            gsa.main(["--harness", "--limit", bad])
+        assert exc.value.code == 2
+        assert "--limit" in capsys.readouterr().err
+
+    def test_limit_help_is_not_about_overrides_only(self, gsa, capsys):
+        with pytest.raises(SystemExit):
+            gsa.main(["--help"])
+        help_text = " ".join(capsys.readouterr().out.split())
+        assert "Number of override events" not in help_text
+        assert "--harness" in help_text
+
+    def test_rotated_files_are_read_oldest_first(self, gsa, capsys, data_dir):
+        ts = "2026-12-01T10:00:00Z"
+        for name, branch in [("harness.jsonl.3", "r3"), ("harness.jsonl.2", "r2"),
+                             ("harness.jsonl.1", "r1"), ("harness.jsonl", "r0")]:
+            self._write(data_dir, name, [_harness_record(self.REPO, ts, branch=branch)])
+        records = self._record_lines(self._run(gsa, capsys, data_dir))
+        assert [r.split("branch ")[1].split("'")[1] for r in records] == ["r3", "r2", "r1", "r0"]
+
+    def test_rotated_records_sort_by_ts_across_files(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl.2", [_harness_record(self.REPO, "2026-12-01T10:00:00Z", branch="old")])
+        self._write(data_dir, "harness.jsonl", [_harness_record(self.REPO, "2026-12-09T10:00:00Z", branch="new")])
+        records = self._record_lines(self._run(gsa, capsys, data_dir))
+        assert ["'new'" in records[0], "'old'" in records[1]] == [True, True]
+
+    @pytest.mark.parametrize("gate,unconfirmed", [("ok", False), ("tamper", True), ("unavailable", True)])
+    def test_gate_other_than_ok_is_marked_unconfirmed(self, gsa, capsys, data_dir, gate, unconfirmed):
+        self._write(data_dir, "harness.jsonl", [_harness_record(self.REPO, "2026-12-01T10:00:00Z", gate=gate)])
+        records = self._record_lines(self._run(gsa, capsys, data_dir))
+        assert ("[unconfirmed]" in records[0]) is unconfirmed
+
+    def test_tamper_entries_and_cut_lists_are_shown(self, gsa, capsys, data_dir):
+        tamper = [{"file": f"hook{i}", "reason": "differs"} for i in range(10)]
+        paths = [f"p{i}" for i in range(20)]
+        self._write(data_dir, "harness.jsonl", [_harness_record(
+            self.REPO, "2026-12-01T10:00:00Z", gate="tamper", tamper=tamper, tamper_total=12,
+            paths=paths, paths_total=25, truncated=True,
+        )])
+        out = self._run(gsa, capsys, data_dir)
+        assert sum(1 for l in out if l.strip().startswith("tamper: ")) == 10
+        assert sum(1 for l in out if l.strip().startswith("path: ")) == 20
+        assert "    tamper: 'hook0' (differs)" in out
+        assert "    (+2 more, list cut)" in out
+        assert "    (+5 more, list cut)" in out
+
+    def test_quote_in_path_is_escaped_like_the_terminal_warning(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl", [_harness_record(
+            self.REPO, "2026-12-01T10:00:00Z", paths=["it's"], paths_total=1)])
+        assert "    path: 'it'\\''s'" in self._run(gsa, capsys, data_dir)
+
+    def test_hostile_lines_are_skipped_or_shown_with_question_marks(self, gsa, capsys, data_dir):
+        ts = "2026-12-01T10:00:00Z"
+        rec = lambda **kw: _harness_record(self.REPO, ts, **kw)  # noqa: E731
+        lines = [
+            rec(paths=["esc\u001b[31mred"], branch="b-esc"),
+            rec(paths=["line\u2028sep"], branch="b-ls"),
+            rec(paths=["bidi\u202egnp.exe"], branch="b-bidi\u2066"),
+            rec(paths=["lone\ud800surrogate"], branch="b-sur"),
+            json.dumps(rec(branch="b-raw")).replace("b-raw", "b-raw\xff").encode("latin-1"),
+            "[1, 2, 3]",
+            '"just a string"',
+            "null",
+            "{not json",
+            "[" * 4000 + "]" * 4000,
+            rec(paths="not-a-list", branch="b-wrong1"),
+            rec(tamper_total="3", branch="b-wrong2"),
+            rec(truncated=1, branch="b-wrong3"),
+            rec(paths_total=True, branch="b-wrong4"),
+            rec(tamper=[{"file": 1, "reason": "differs"}], branch="b-wrong5"),
+            rec(tamper=["x"], branch="b-wrong6"),
+            rec(v="1", branch="b-wrong7"),
+            {k: v for k, v in rec(branch="b-missing").items() if k != "gate"},
+            rec(paths=["x" * 9216], branch="b-9kib"),
+            b"\xff\xfe\x00garbage",
+            "",
+            rec(branch="b-last"),
+        ]
+        self._write(data_dir, "harness.jsonl", lines)
+        out = self._run(gsa, capsys, data_dir, limit=100)
+        assert all(_PRINTABLE_LINE.fullmatch(l) for l in out), out
+        text = "\n".join(out)
+        for shown in ["b-esc", "b-ls", "b-bidi?", "b-sur", "b-raw?", "b-last",
+                      "'esc?[31mred'", "'line?sep'", "'bidi?gnp.exe'", "'lone?surrogate'"]:
+            assert shown in text, shown
+        for skipped in ["b-wrong", "b-missing", "b-9kib"]:
+            assert skipped not in text, skipped
+        assert len(self._record_lines(out)) == 6
+
+    def test_missing_log_prints_one_line_naming_the_file(self, gsa, capsys, data_dir):
+        out = self._run(gsa, capsys, data_dir)
+        assert len(out) == 1
+        assert "no harness warnings recorded for this repository" in out[0]
+        assert str(data_dir / "audit" / "harness.jsonl") in out[0]
+
+    def test_no_matching_record_prints_one_line(self, gsa, capsys, data_dir):
+        self._write(data_dir, "harness.jsonl", [_harness_record(self.OTHER, "2026-12-01T10:00:00Z")])
+        out = self._run(gsa, capsys, data_dir)
+        assert len(out) == 1
+        assert "no harness warnings recorded for this repository" in out[0]
+
+    def test_unreadable_log_exits_zero(self, gsa, capsys, data_dir, monkeypatch):
+        (data_dir / "audit" / "harness.jsonl").mkdir()
+        monkeypatch.setattr(gsa, "_get_repo_toplevel_bytes", lambda: self.REPO.encode())
+        gsa.main(["--harness"])
+        out = capsys.readouterr().out.splitlines()
+        assert len(out) == 1
+        assert "no harness warnings recorded" in out[0]
+
+    @pytest.mark.parametrize("value", [
+        "/repo/m\u00fcller".encode(),
+        ("/repo/" + "a" * 250).encode(),
+        ("/" + "a" * 196 + "\u00fc" + "tail").encode(),
+        ("/" + "a" * 199 + "\u00fc").encode(),
+        b"/repo/it's",
+        b"/repo/back\\slash",
+        b"/repo/tab\there\x1b[0m",
+        b"/repo/raw\xff",
+        b"",
+    ])
+    def test_sanitize_like_hook_matches_the_bash_function(self, gsa, value):
+        assert gsa._sanitize_like_hook(value) == _bash_sanitize(value)

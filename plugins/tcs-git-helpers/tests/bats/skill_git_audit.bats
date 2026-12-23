@@ -10,7 +10,7 @@
 #   - Frontmatter has required fields (name, description, user-invocable, allowed-tools)
 #   - Description includes trigger keywords for auto-discovery
 #   - Body delegates state-gathering to git_status_audit.py via ${CLAUDE_PLUGIN_ROOT}
-#   - All 4 modes (--brief, --cleanup, --json, --overrides) referenced
+#   - All 5 modes (--brief, --cleanup, --json, --overrides, --harness) referenced
 #   - Workflow + Constraints sections present
 #   - Constraints note worktree-checked-out exclusion for --cleanup
 #   - Constraints note 24h cache-staleness threshold
@@ -74,8 +74,9 @@ SKILL_PATH="${PLUGIN_ROOT}/skills/git-audit/SKILL.md"
   awk '/^---$/{c++; next} c==1' "$SKILL_PATH" | grep -qE '^argument-hint:'
 }
 
-@test "argument-hint references all 4 mode flags" {
+@test "argument-hint references all 5 mode flags" {
   hint=$(awk '/^---$/{c++; next} c==1' "$SKILL_PATH" | grep -E '^argument-hint:')
+  _has "$hint" "--harness"
   _has "$hint" "--brief"
   _has "$hint" "--cleanup"
   _has "$hint" "--json"

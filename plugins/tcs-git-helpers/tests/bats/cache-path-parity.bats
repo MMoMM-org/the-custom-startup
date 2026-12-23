@@ -18,6 +18,7 @@
 #   2. scripts/lib/cache.sh              _cache_dir
 #   3. scripts/git_status_audit.py       _plugin_data_dir + _cache_dir
 #   4. scripts/lib/audit_log.sh          _audit_log_path
+#   5. scripts/git_status_audit.py       _audit_dir (harness.jsonl, spec 028 F9)
 #
 # bash 3.2 compatible.
 
@@ -175,6 +176,25 @@ _assert_parity() {
   local expected
   expected="$(_via_bundle "$TEST_DIR/explicit")"
   _assert_parity "audit_log.sh" "${expected%/cache}" "$(_via_audit_lib_data "$TEST_DIR/explicit")"
+}
+
+# The hooks write audit/harness.jsonl (spec 028 F9) to the bundle's data dir
+# minus "/cache", plus "/audit"; git-audit --harness reads it from Python.
+_via_python_audit() {
+  _run_env "$1" "cd '$REPO' && python3 '$PY_HELPER' audit"
+}
+
+@test "parity: the harness audit dir matches the bundle with CLAUDE_PLUGIN_DATA unset" {
+  local expected
+  expected="$(_via_bundle unset)"
+  _assert_parity "git_status_audit.py audit dir" "${expected%/cache}/audit" "$(_via_python_audit unset)"
+}
+
+@test "parity: the harness audit dir matches the bundle with CLAUDE_PLUGIN_DATA set" {
+  local expected
+  expected="$(_via_bundle "$TEST_DIR/explicit")"
+  _assert_parity "git_status_audit.py audit dir" "${expected%/cache}/audit" \
+    "$(_via_python_audit "$TEST_DIR/explicit")"
 }
 
 @test "parity: a CLAUDE_PLUGIN_DATA with a trailing slash does not split them" {
