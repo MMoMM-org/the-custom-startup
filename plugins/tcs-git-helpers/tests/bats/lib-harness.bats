@@ -2724,3 +2724,157 @@ M|100644|docs/claude.md||critical|ref" ] || { printf 'got:\n%s\n' "$out" >&2; re
   ( cd "$REPO" && _harness_keep_live "$d" deadbeef "$B" )
   cmp -s "$d/orig" "$d/recs"
 }
+
+# --- T4.2 critical paths hand-off to the audit stage (F9, #345) -------------
+# SDD Internal API Changes (harness_audit_paths), Data Storage Changes
+# (TCS_AUDIT_TMP/paths); PRD AC-9.4, AC-9.5.
+
+_audit_init() {
+  AUD="$BATS_TEST_TMPDIR/audit"
+  mkdir -p "$AUD"
+}
+
+# Write classified records (one per argument: "tier:path") to $1/cls and an
+# empty $1/refs, as _harness_check_run leaves them before the render.
+_audit_dir() {
+  local d="$1" spec
+  shift
+  mkdir -p "$d"
+  : > "$d/cls"
+  : > "$d/refs"
+  for spec in "$@"; do
+    printf 'M\t100644\t%s\t\t%s\t\0' "${spec#*:}" "${spec%%:*}" >> "$d/cls"
+  done
+}
+
+@test "audit paths writes nothing without TCS_AUDIT_TMP" {
+  _audit_init
+  _audit_dir "$BATS_TEST_TMPDIR/d" critical:.claude/settings.json
+  unset TCS_AUDIT_TMP
+  ( set -u; harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678 )
+  [ -z "$(ls -A "$AUD")" ]
+  TCS_AUDIT_TMP="" harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678
+  [ -z "$(ls -A "$AUD")" ]
+}
+
+@test "audit paths writes nothing when only instruction records changed (AC-9.4)" {
+  _audit_init
+  _audit_dir "$BATS_TEST_TMPDIR/d" instructions:AGENTS.md instructions:docs/CLAUDE.md
+  TCS_AUDIT_TMP=$AUD harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678
+  [ ! -e "$AUD/paths" ]
+}
+
+@test "audit paths records critical paths in warning group order with header (AC-9.5)" {
+  _audit_init
+  _audit_dir "$BATS_TEST_TMPDIR/d" critical:.claude/hooks/a.sh \
+    instructions:AGENTS.md critical:.claude/settings.json critical:.githooks/x
+  TCS_AUDIT_TMP=$AUD harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678
+  [ "$(cat "$AUD/paths")" = "$(printf '3\t0\tabc1234..def5678\n.githooks/x\n.claude/settings.json\n.claude/hooks/a.sh')" ] \
+    || { od -c "$AUD/paths" >&2; return 1; }
+}
+
+@test "audit paths caps the list at 20 and keeps the total (AC-9.5)" {
+  _audit_init
+  set --
+  i=1
+  while [ "$i" -le 25 ]; do set -- "$@" "critical:.claude/hooks/h$i.sh"; i=$((i + 1)); done
+  _audit_dir "$BATS_TEST_TMPDIR/d" "$@"
+  TCS_AUDIT_TMP=$AUD harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678
+  [ "$(head -n 1 "$AUD/paths")" = "$(printf '25\t0\tabc1234..def5678')" ]
+  [ "$(wc -l < "$AUD/paths" | tr -d ' ')" -eq 21 ]
+  [ "$(sed -n 21p "$AUD/paths")" = ".claude/hooks/h20.sh" ]
+}
+
+@test "audit paths sanitises newline, ESC and quote and sets the escaped flag" {
+  _audit_init
+  _audit_dir "$BATS_TEST_TMPDIR/d" "critical:$(printf '.claude/hooks/a\nb\033[2J"c.sh')"
+  TCS_AUDIT_TMP=$AUD harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678
+  [ "$(wc -l < "$AUD/paths" | tr -d ' ')" -eq 2 ]
+  [ "$(head -n 1 "$AUD/paths")" = "$(printf '1\t1\tabc1234..def5678')" ]
+  [ "$(sed -n 2p "$AUD/paths")" = '.claude/hooks/a\012b\033[2J"c.sh' ]
+  [ "$(tr -d '\n' < "$AUD/paths" | tr -cd '\000-\010\013-\037\177' | wc -c | tr -d ' ')" -eq 0 ]
+}
+
+@test "audit paths drops an instruction record a reference made critical (merge reused)" {
+  _audit_init
+  _audit_dir "$BATS_TEST_TMPDIR/d" instructions:docs/CLAUDE.md
+  printf 'M\t100644\tdocs/CLAUDE.md\t\tcritical\tref\0' > "$BATS_TEST_TMPDIR/d/refs"
+  TCS_AUDIT_TMP=$AUD harness_audit_paths "$BATS_TEST_TMPDIR/d" abc1234..def5678
+  [ "$(cat "$AUD/paths")" = "$(printf '1\t0\tabc1234..def5678\ndocs/CLAUDE.md')" ]
+}
+
+@test "check RANGE hands critical paths with the short range to TCS_AUDIT_TMP" {
+  _chk_init
+  _audit_init
+  _put .claude/hooks/a.sh 'x'
+  _put .claude/settings.json '{}'
+  _put .githooks/x 'x'
+  _put AGENTS.md 'x'
+  _commit "harness"
+  B=$(_head)
+  TCS_AUDIT_TMP=$AUD _chk RANGE "$A" "$B"
+  [ "$CSTATUS" -eq 0 ]
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  [ "$(cat "$AUD/paths")" = "$(printf '3\t0\t%s..%s\n.githooks/x\n.claude/settings.json\n.claude/hooks/a.sh' "$(_short "$A")" "$(_short "$B")")" ] \
+    || { od -c "$AUD/paths" >&2; return 1; }
+}
+
+@test "check RANGE with only an instruction file writes no audit paths (AC-9.4)" {
+  _chk_init
+  _audit_init
+  _put AGENTS.md 'x'
+  _commit "agents"
+  TCS_AUDIT_TMP=$AUD _chk RANGE "$A" "$(_head)"
+  [ "$CSTATUS" -eq 0 ]
+  [ ! -e "$AUD/paths" ]
+}
+
+@test "check INDEX records the range as staged changes" {
+  _chk_init
+  _audit_init
+  _put .claude/settings.json '{}'
+  git -C "$REPO" add .claude/settings.json
+  TCS_AUDIT_TMP=$AUD _chk INDEX HEAD
+  [ "$CSTATUS" -eq 0 ]
+  [ "$(cat "$AUD/paths")" = "$(printf '1\t0\tstaged changes\n.claude/settings.json')" ]
+}
+
+@test "check disabled or SKIP writes no audit paths" {
+  _chk_init
+  _audit_init
+  TCS_AUDIT_TMP=$AUD _chk SKIP state before the merge is unknown
+  [ "$CSTATUS" -eq 0 ]
+  [ ! -e "$AUD/paths" ]
+  mkdir -p "$REPO/.githooks"
+  printf 'TCS_ENABLE_HARNESS_CHECK=0\n' > "$REPO/.githooks/.config"
+  _commit "disable"
+  A=$(_head)
+  _put .claude/settings.json '{}'
+  _commit "settings"
+  TCS_AUDIT_TMP=$AUD _chk RANGE "$A" "$(_head)"
+  [ "$CSTATUS" -eq 0 ]
+  [ "$CERR" = "tcs-git-helpers: harness check disabled by .githooks/.config" ]
+  [ ! -e "$AUD/paths" ]
+}
+
+@test "check terminal output is byte-identical with and without TCS_AUDIT_TMP" {
+  _chk_init
+  _audit_init
+  _put .claude/settings.json '{"command":"cat docs/CLAUDE.md"}'
+  _commit "settings"
+  A=$(_head)
+  _put docs/CLAUDE.md 'x'
+  _put "$(printf '.claude/hooks/a\nb.sh')" 'x'
+  _put AGENTS.md 'x'
+  _commit "pull"
+  B=$(_head)
+  unset TCS_AUDIT_TMP
+  _chk RANGE "$A" "$B"
+  cp "$BATS_TEST_TMPDIR/c.err" "$BATS_TEST_TMPDIR/plain.err"
+  st_plain=$CSTATUS
+  TCS_AUDIT_TMP=$AUD _chk RANGE "$A" "$B"
+  [ -s "$AUD/paths" ]
+  [ "$CSTATUS" -eq "$st_plain" ]
+  [ "$CSTDOUT_BYTES" -eq 0 ]
+  cmp "$BATS_TEST_TMPDIR/plain.err" "$BATS_TEST_TMPDIR/c.err"
+}
