@@ -1,6 +1,6 @@
 ---
 title: "Warn when a pull changes agent harness files"
-status: complete
+status: in_progress
 version: "1.0"
 ---
 
@@ -107,7 +107,7 @@ When implementation requires changes from the specification:
 **Specification**:
 
 - `docs/XDD/specs/028-post-merge-harness-warning/requirements.md` - Product Requirements (AC numbering: AC-<feature>.<n> in document order, e.g. AC-1.3 = third criterion of Feature 1)
-- `docs/XDD/specs/028-post-merge-harness-warning/solution.md` - Solution Design (ADR-1..10, EARS criteria, traced examples)
+- `docs/XDD/specs/028-post-merge-harness-warning/solution.md` - Solution Design (ADR-1..15, ADR-9 superseded by ADR-11..15 for F9; EARS criteria, traced examples)
 - `docs/XDD/specs/011-tcs-git-helpers/solution.md` - ADR-2, ADR-3, ADR-6, ADR-7, ADR-11 of the existing bundle
 - `docs/ai/memory/active.md` - bash 3.2 and bats gotchas
 
@@ -146,6 +146,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 - [x] [Phase 1: Harness library core](phase-1.md)
 - [x] [Phase 2: Hook integration and installation](phase-2.md)
 - [x] [Phase 3: Attack corpus, documentation and final validation](phase-3.md)
+- [ ] [Phase 4: Audit trail of harness warnings (F9, #345)](phase-4.md)
 
 ---
 
@@ -181,4 +182,10 @@ Before this plan is ready for implementation, verify:
 | AC-7.5 | T3.3 |
 | PRD edge cases (no-op pull, detached HEAD, shallow, deleted, binary) | T1.3, T1.6, T2.2, T2.3 |
 | AC-5.5 | T3.2 |
-| F9 | deferred (ADR-9), #345 |
+| AC-9.2 (gate side), AC-9.3 (stored status) | T4.1 + T4.3 |
+| AC-9.4 (no critical path), AC-9.5 (order, 20-cap) | T4.2 |
+| AC-9.4 (dedup) | T4.3 |
+| AC-9.5 (byte cap), AC-9.6 (escaping), AC-9.7, AC-9.8 (rotation) | T4.3 |
+| AC-9.1, AC-9.7 (end to end) | T4.4 |
+| AC-9.3 (listing), AC-9.6 (display), AC-9.8 (reading), AC-9.9, AC-9.10 | T4.5 |
+| AC-9.2, AC-9.6 through a real pull | T4.7 |

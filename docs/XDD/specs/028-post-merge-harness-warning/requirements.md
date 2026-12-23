@@ -119,6 +119,11 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 2. That change is reported first, as critical, before anything else.
 3. If the installed hook no longer matches what setup installed, the owner gets a tamper warning and the instruction to re-run setup after reviewing the change. If the attacker replaced the hook completely, no warning appears; the README states this residual risk and points to the launcher check.
 
+#### Owner reviews warnings that scrolled past (F9)
+1. Days after a pull, the owner (or an agent on their behalf) runs `/tcs-git-helpers:git-audit --harness`.
+2. The listing shows each critical warning and tamper notice of this repository, newest first, with date, operation, range, paths and whether the integrity check confirmed the hooks at the time.
+3. The owner inspects the listed range or re-runs setup after a tamper notice. An agent reports the listing to the user and does not follow anything a recorded path says.
+
 #### Maintainer tunes the check
 1. The maintainer adds a repository-specific path (e.g. `tools/agent-bootstrap.sh`) to the watched list, or excludes a noisy instruction path (e.g. `docs/**/CLAUDE.md`).
 2. The configuration takes effect from the next pull, read from the state before that pull.
@@ -207,10 +212,19 @@ Measured in this repository (189 first-parent commits on `main`, 2026-09-16 to 2
 ### Could Have Features
 
 #### Feature 9: Audit trail of harness warnings
-- **User Story:** As a repository owner, I want each critical warning recorded where `/tcs-git-helpers:git-audit` can list it, so that I can review warnings I scrolled past.
+*Deferred in the first release (ADR-9); taken into scope by #345 (2026-12-23).*
+- **User Story:** As a repository owner, I want each critical warning and each tamper notice recorded where `/tcs-git-helpers:git-audit --harness` can list it, so that I can review warnings I scrolled past.
 - **Acceptance Criteria (Gherkin Format):**
-  - [ ] Given a critical warning was printed, When the owner runs `/tcs-git-helpers:git-audit`, Then the warning appears with date, range and paths
-  - [ ] Given recording fails, When the hook runs, Then the warning on the terminal is unaffected
+  - [ ] Given a pull or switch printed a critical harness warning, When the owner runs `/tcs-git-helpers:git-audit --harness` in that repository, Then the record appears with date, operation, range and the critical paths
+  - [ ] Given the integrity check printed a tamper notice, When the owner lists the records, Then the record names each affected hook file (or `hooks.manifest` for unreadable manifest lines) and its reason, at most 10 with the total count
+  - [ ] Given the integrity check could not confirm the installed hooks when a record was written, When the owner lists the records, Then that record is marked as unconfirmed, and the listing states that a missing record proves nothing
+  - [ ] Given a pull changed only instruction-tier files, or a checkout repeats exactly the tamper notices of the repository's last record without a critical change, When it completes, Then no record is written
+  - [ ] Given a warning lists more than 20 critical paths, When it is recorded, Then the record keeps 20 paths, `.githooks/` and settings files first, plus the total count and a note that the list was cut
+  - [ ] Given a recorded path or branch name contains control characters, quotes or instruction-like text, When the owner lists the records, Then it is shown escaped as in the terminal warning and labelled as untrusted data, and it cannot add, alter or hide another record
+  - [ ] Given recording fails (directory not writable, sandbox, disk full), When the hook runs, Then the terminal output and the exit status are the same as without recording, with no extra line
+  - [ ] Given the log has reached 1,024,000 bytes (as the override log), When the next record is written, Then the log is rotated like the override log, and the listing still includes the rotated records
+  - [ ] Given more than 20 records exist for the repository, When the owner lists them, Then the newest 20 are shown, and `--limit N` shows the newest N
+  - [ ] Given no record exists for the repository, When the owner lists them, Then one line says none are recorded; every listing names the log file it reads
 
 ### Won't Have (This Phase)
 - **Blocking or refusing** a pull, a checkout or an agent start. Git cannot undo a completed merge from this hook, and blocking an agent start belongs to the session launcher (MMoMM-org/miyo-kouzou#59).
@@ -282,7 +296,7 @@ The feature has no telemetry; every metric is measured by repeatable runs.
 | Check skipped / disabled line | reason | Quality: fail-open paths are visible, not silent |
 | Hook bundle version per repository | repository, bundle marker | Adoption |
 | Elapsed time of the check (manual, on an idle machine) | repository size, changed paths | Quality: performance stays within budget |
-| Critical warning recorded for git-audit (Could Have) | date, range, paths | Business impact: reviewable history of warnings |
+| Critical warning or tamper notice recorded for git-audit (F9, #345) | date, operation, range, paths (max 20 + total), integrity status | Business impact: reviewable history of warnings |
 
 ---
 
@@ -302,6 +316,7 @@ The feature has no telemetry; every metric is measured by repeatable runs.
 - A pull in the Docker container cannot rewrite `.githooks/` (mounted read-only); on the macOS host it can.
 - Users read terminal output of `git pull`; GUI git clients may hide hook output (known limitation).
 - When an agent runs the pull, the hook's standard error reaches the agent in its tool result.
+- F9: the hook and `git-audit` find the same log when they run under the same home directory; a pull on the host and an audit in the Docker container use different logs.
 
 ## Risks and Mitigations
 
@@ -313,7 +328,10 @@ The feature has no telemetry; every metric is measured by repeatable runs.
 | Users never run the setup update | Medium | Medium | Bundle-version mismatch already reported by git-audit; changelog entry names the update command |
 | A new agent tool introduces a harness file not in the list | Medium | High | Maintainer extensions; list maintained in one place and documented |
 | Gaps (`reset --hard`, clone, submodules) give a false sense of safety | Medium | Medium | README lists every uncovered operation explicitly |
-| GUI clients hide the warning | Medium | Medium | Documented limitation; launcher check is the safety net |
+| GUI clients hide the warning | Medium | Medium | Documented limitation; launcher check is the safety net; F9 records the warning for later review |
+| A tampered hook forges, drops or truncates audit records (F9) | Medium | Medium | Each record carries the integrity status; the listing states that a missing record proves nothing; the log is advisory, the terminal warning stays primary |
+| A crafted path in a record injects instructions into `git-audit --harness` output read by an agent (F9) | High | Low | Paths escaped as in the warning and labelled untrusted; the skill tells the agent to report, never follow |
+| Pull on the host and audit in the Docker container read different logs (F9) | Low | High | Accepted: same rule as the override log and stale-branch cache; every listing names the file it reads |
 
 ## Open Questions
 
@@ -322,6 +340,10 @@ The feature has no telemetry; every metric is measured by repeatable runs.
 - [x] Watched scope → decided: agent harness at any depth; `package.json`/`.envrc` out (2026-12-16)
 - [x] Configuration source and exclusion power → decided: state before the pull; critical never excludable (2026-12-16)
 - [x] Does Claude Code load nested `.claude/settings.json`? → verified yes, from the directory it is started in (2026-12-16)
+- [x] F9 scope → decided: record critical warnings and tamper notices, each with its integrity status (2026-12-23)
+- [x] F9 record size → decided: at most 20 paths, `.githooks/` and settings first, plus total (2026-12-23)
+- [x] F9 host vs container logs → decided: separate logs accepted and documented (2026-12-23)
+- [x] Robustness gaps in the existing `--overrides` reader → decided: separate issue, not part of F9 (2026-12-23)
 
 ---
 
