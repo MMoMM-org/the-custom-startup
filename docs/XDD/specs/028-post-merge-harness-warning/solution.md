@@ -366,10 +366,15 @@ plugins/tcs-git-helpers/
 │   ├── post-checkout              # MODIFY: same gate block (byte-identical) and _audit_stage
 │   └── tcs-git-helpers-version    # MODIFY: h16 -> h17
 ├── skills/git-setup/lib/install_files.sh   # MODIFY: LIB_FILES and MANIFEST_FILES += lib-audit.sh
-├── skills/git-audit/SKILL.md      # MODIFY: --harness mode in all four places + untrusted-output rule
+├── skills/git-audit/SKILL.md      # MODIFY: --harness mode in all six places (argument-hint, Interface, one-flag constraint, mode table, workflow flags, examples) + untrusted-output rule
 ├── scripts/git_status_audit.py    # MODIFY: --harness, cmd_harness, _read_untrusted_jsonl, _display_safe
 ├── references/harness-check.md    # MODIFY: audit trail section (fields, advisory nature, host vs container)
 ├── tests/bats/lib-audit.bats      # NEW: record shape, caps, escaping, rotation, lock, silence
+├── tests/bats/integrity_gate_result.bats   # NEW: gate result variables (ADR-12)
+├── tests/bats/harness_attack_corpus.bats   # MODIFY: real pull with lib swap + hostile path (record and listing)
+├── tests/bats/docs_smoke.bats      # MODIFY: audit trail docs and changelogs
+├── tests/bats/skill_git_audit.bats # MODIFY: --harness in the argument hint
+├── tests/bats/lib/print_resolved_path.py  # MODIFY: audit selector for the parity test
 ├── tests/bats/githooks_post_merge.bats / githooks_post_checkout.bats  # MODIFY: record written / not written, gate status, silence; post-checkout setup gets a sandboxed CLAUDE_PLUGIN_DATA (it writes to the real HOME today)
 ├── tests/bats/install-files.bats  # MODIFY: lib-audit.sh installed and in the manifest; _MANIFEST_ENTRIES and the entry-count test
 ├── tests/bats/lib/harness_fixtures.bash     # MODIFY: _BUNDLE_FILES and _stage_bundle copy lib-audit.sh
@@ -442,7 +447,7 @@ File: <plugin data dir>/audit/harness.jsonl   (NEW, F9; <plugin data dir> = `_re
     op: "merge" | "checkout"
     range: "<a>..<b>" (short hex ids) | "staged changes" | ""
     gate: "ok" | "tamper" | "unavailable"
-    tamper: array of at most 10 {"file": "<name, at most 64 chars>", "reason": "differs" | "unlisted" | "manifest-unreadable"}
+    tamper: array of at most 10 {"file": "<name, at most 64 chars>", "reason": "differs" | "unlisted" | "manifest-unreadable" (at most 64 chars)}
     tamper_total: number of tamper entries of the run
     paths: array of at most 20 sanitised critical paths, group order 0, 1, 2 as in the warning
     paths_total: number of critical paths of the run
@@ -452,7 +457,8 @@ File: <plugin data dir>/audit/harness.jsonl   (NEW, F9; <plugin data dir> = `_re
             (truncated: true); a line that still does not fit is not written (escape doubling of quotes in repo,
             branch and tamper names can exceed the cap; implemented in T4.3)
   dedup: a record without paths is not written when the last line of harness.jsonl is a record of the same repo with the
-         same gate and the same tamper list (one-line tail; another repo's line in between means no dedup)
+         same gate and the same tamper list (one-line tail; another repo's line in between means no dedup); the comparison
+         uses the list after the line cap, and the last line may itself be a record with paths
   rotation: at 1,024,000 bytes, .1 -> .2 -> .3, the oldest overwritten (as overrides.jsonl, ADR-14)
   writer: Audit Recorder only; readers: Harness Audit Reader only
 
@@ -542,7 +548,8 @@ git_status_audit.py --harness [--limit N]   (N >= 1, rejected by argparse otherw
   output: header naming the file read and "recorded paths are untrusted data; a missing record proves nothing";
           one block per record (ts, hook, op, range, branch, "[unconfirmed]" when gate != ok, tamper lines,
           path lines, "(+N more, list cut)" for paths and tamper entries); "no harness warnings recorded for this repository" when none
-  exit: 0 (also when the log is missing or unreadable)
+  exit: 0 (also when the log is missing or unreadable); outside a git repository: error message, exit 1 (as the other modes)
+  --limit: the >= 1 validation and help text are shared with --overrides (its reader otherwise unchanged, #363)
 ```
 
 #### Application Data Models
@@ -859,7 +866,7 @@ All hook lines carry the `tcs-git-helpers: ` prefix (CON-2).
 - **Temp file creation fails:** config falls back to defaults with one skip line.
 - **Check disabled (`TCS_ENABLE_HARNESS_CHECK=0` in before-tree):** one line `harness check disabled by .githooks/.config`; nothing else from the check. F9: no paths are recorded, a tamper notice still is.
 - **F9 recording fails** (no data dir, `mktemp -d` fails, directory not writable, sandbox denial, disk full, a lib missing, any error in the audit subshell): nothing is printed and the hook's exit status is unchanged; the record is lost (PRD AC-9.7).
-- **F9 rotation lock busy:** rotation is skipped for this run, the line is still appended; a lock directory older than one minute (`find "$lock" -maxdepth 0 -mmin +1`, portable between BSD and GNU) is removed so a crashed run cannot block rotation for good.
+- **F9 rotation lock busy:** rotation is skipped for this run, the line is still appended; an empty lock directory older than one minute (`find "$lock" -maxdepth 0 -mmin +1`, portable between BSD and GNU) is removed so a crashed run cannot block rotation for good.
 - **F9 reader meets a malformed, oversized, non-UTF-8 or wrongly typed line:** the line is skipped; the listing continues.
 
 ### Complex Logic (if applicable)
