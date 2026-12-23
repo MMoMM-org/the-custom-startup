@@ -448,8 +448,9 @@ File: <plugin data dir>/audit/harness.jsonl   (NEW, F9; <plugin data dir> = `_re
     paths_total: number of critical paths of the run
     truncated: true when paths holds fewer than paths_total or tamper fewer than tamper_total
     escaped: true when sanitising changed any recorded string
-  line cap: 3,500 bytes; paths dropped from the end until the line fits (truncated: true); with tamper <= 10 x 64 chars
-            and repo/branch <= 200 chars each, the fixed part stays below the cap
+  line cap: 3,500 bytes including the LF; paths dropped from the end, then tamper entries, until the line fits
+            (truncated: true); a line that still does not fit is not written (escape doubling of quotes in repo,
+            branch and tamper names can exceed the cap; implemented in T4.3)
   dedup: a record without paths is not written when the last line of harness.jsonl is a record of the same repo with the
          same gate and the same tamper list (one-line tail; another repo's line in between means no dedup)
   rotation: at 1,024,000 bytes, .1 -> .2 -> .3, the oldest overwritten (as overrides.jsonl, ADR-14)
@@ -509,7 +510,9 @@ Integrity Gate (inline block, byte-identical in post-merge and post-checkout):
 
 tcs_audit_record <hook> <op> <gate> <tamper_list> <paths_file|"">   (lib-audit.sh):
   writes no record when gate != tamper and <paths_file> is missing or empty, nor for a dedup hit (see Data Storage)
-  escaping: replacement strings held in variables (bash 3.2 and 5.2 patsub_replacement treat literal replacements differently)
+  escaping: prefix/suffix removal loop (`_tcs_audit_escape_into`), no `${v//pat/rep}` (an unquoted replacement variable
+            loses a backslash under bash 5.2 patsub_replacement; deviation found in T4.3)
+  test hook: TCS_AUDIT_NOW, when set and non-empty, replaces the timestamp (tests only; hooks never set it)
   otherwise builds the ADR-13 line, takes the rotation lock (ADR-14), appends with one printf >>
   stdout/stderr: nothing; returns 0 always
 
@@ -531,7 +534,10 @@ git_status_audit.py --harness [--limit N]   (N >= 1, rejected by argparse otherw
     json.loads, keep only dicts whose fields have the ADR-13 types; never raises on content
   filter: record["repo"] == _sanitize_like_hook(current toplevel) (same \ooo rule and 200 cap as harness_sanitize);
           records whose ts does not match ^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$ are skipped;
-          stable order by ts, ties by file order (.3, .2, .1, current); newest N (default 20); header says the order is advisory
+          newest first by ts; among equal ts the later-appended record first (current, .1, .2, .3; later line first);
+          newest N (default 20); header says the order is advisory
+  display caps: at most 20 paths and 10 tamper entries per record (the hook's limits), the rest as "(+N more, list cut)",
+          so a hand-forged record cannot flood the listing
   _display_safe(s): every character outside 0x20-0x7e -> "?"; paths printed single-quoted after a fixed label
   output: header naming the file read and "recorded paths are untrusted data; a missing record proves nothing";
           one block per record (ts, hook, op, range, branch, "[unconfirmed]" when gate != ok, tamper lines,
@@ -1113,7 +1119,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 - F9: the render pipeline is a subshell, so its counters are gone afterwards → `harness_audit_paths` re-runs `_harness_merge "$dir"` before `_harness_check_run` removes `$dir`.
 - F9: post-merge runs gate and harness stage only when `$# -gt 0`, stale-branch always; under `set -u` an audit variable expanded outside that block on a manual run would kill the shell → keep mktemp, `_audit_stage` and `rm` inside the block.
 - F9: a linked worktree has its own log (data dir keyed by the toplevel basename); two repositories with the same basename share one log and its rotation. Documented, not fixed.
-- F9: bash 3.2 and bash 5.2 differ in `${v//pat/rep}` with backslashes and `&` → run lib-audit.bats under a real bash 3.2 before merging.
+- F9: bash 3.2 and bash 5.2 differ in `${v//pat/rep}` with backslashes and `&` (an unquoted replacement variable loses a backslash under 5.2) → lib-audit.sh escapes by prefix/suffix removal; still run lib-audit.bats under a real bash 3.2 before merging.
 - F9: `_resolve_data_dir` returns `…/cache`; the audit dir is `${dir%/cache}/audit`. Git hooks never get `CLAUDE_PLUGIN_DATA`, so the bash and Python derivations must stay identical (cache-path-parity.bats).
 - F9: one `printf >>` per record keeps an append whole only while the line is small → hard cap of 3,500 bytes.
 - F9: sanitise before escaping. After `_harness_sanitize_into` only printable ASCII is left, so escaping `\` and `"` makes valid JSON; escaping first would let a `\ooo` sequence be misread.
