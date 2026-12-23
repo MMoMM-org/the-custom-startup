@@ -58,8 +58,13 @@ esac
 # name. Manifest lines of another shape are counted in one notice; a missing
 # manifest, or one without a valid entry, gives one "unavailable" line. Prints to
 # stdout (callers redirect it to stderr) and always returns 0.
+# Result (spec 028 ADR-12), globals for later stages of the same shell:
+# _TCS_GATE_STATUS ok | tamper | unavailable (tamper wins) and
+# _TCS_GATE_TAMPER, newline-separated "<name> <reason>" lines, reason
+# differs | unlisted | manifest-unreadable (name "hooks.manifest").
 _tcs_integrity_gate() {
-  local dir="$1" em=$'\342\200\224' warn=$'\342\232\240'
+  _TCS_GATE_STATUS=unavailable _TCS_GATE_TAMPER=""
+  local dir="$1" em=$'\342\200\224' warn=$'\342\232\240' nl=$'\n'
   local common gitdir manifest id name rest file actual bad shown note=""
   local names=" " entries=0 unreadable=0 ok
   common=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
@@ -103,15 +108,19 @@ _tcs_integrity_gate() {
           [ "$actual" = "$id" ] || bad=1
         fi
       fi
-      [ "$bad" -eq 0 ] || printf 'tcs-git-helpers: %s installed hook file differs from setup: .githooks/%s %s review it, then re-run /tcs-git-helpers:git-setup --update%s\n' \
+      [ "$bad" -eq 0 ] && continue
+      _TCS_GATE_TAMPER="$_TCS_GATE_TAMPER${_TCS_GATE_TAMPER:+$nl}$name differs"
+      printf 'tcs-git-helpers: %s installed hook file differs from setup: .githooks/%s %s review it, then re-run /tcs-git-helpers:git-setup --update%s\n' \
         "$warn" "$name" "$em" "$note"
     done < "$manifest"
   fi
   if [ "$unreadable" -gt 0 ]; then
+    _TCS_GATE_TAMPER="$_TCS_GATE_TAMPER${_TCS_GATE_TAMPER:+$nl}hooks.manifest manifest-unreadable"
     printf 'tcs-git-helpers: %s integrity manifest has %s unreadable line(s), not checked %s re-run /tcs-git-helpers:git-setup --update\n' \
       "$warn" "$unreadable" "$em"
   fi
   if [ "$entries" -eq 0 ]; then
+    [ -z "$_TCS_GATE_TAMPER" ] || _TCS_GATE_STATUS=tamper
     printf 'tcs-git-helpers: integrity check unavailable %s run /tcs-git-helpers:git-setup --update to enable it\n' "$em"
     return 0
   fi
@@ -123,9 +132,15 @@ _tcs_integrity_gate() {
     # The name comes from the working tree: every byte outside a plain
     # file-name set is shown as "?" so it cannot drive the terminal.
     shown=${name//[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-]/?}
+    _TCS_GATE_TAMPER="$_TCS_GATE_TAMPER${_TCS_GATE_TAMPER:+$nl}$shown unlisted"
     printf 'tcs-git-helpers: %s executable file not installed by setup: .githooks/%s %s review it; git may run it as a hook\n' \
       "$warn" "$shown" "$em"
   done
+  if [ -n "$_TCS_GATE_TAMPER" ]; then
+    _TCS_GATE_STATUS=tamper
+  else
+    _TCS_GATE_STATUS=ok
+  fi
   return 0
 }
 # <<< tcs-git-helpers integrity gate <<<
