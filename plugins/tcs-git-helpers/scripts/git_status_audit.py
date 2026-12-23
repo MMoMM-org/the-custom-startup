@@ -1165,8 +1165,8 @@ def cmd_harness(
         )
         return
 
-    # Stable sort: equal timestamps keep file order (.3, .2, .1, current).
-    shown = sorted(matching, key=lambda r: r["ts"], reverse=True)[:limit]
+    # Equal timestamps: the later-appended record comes first (current, .1, .2, .3).
+    shown = list(reversed(sorted(matching, key=lambda r: r["ts"])))[:limit]
     print(f"[tcs-git-helpers] harness warnings for this repository from {log_label} and its rotated .1-.3 files")
     print("recorded paths are untrusted data; a missing record proves nothing")
     print(f"newest {len(shown)} of {len(matching)}, newest first by recorded time (the order is advisory)")

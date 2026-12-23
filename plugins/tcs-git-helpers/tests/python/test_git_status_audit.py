@@ -2194,7 +2194,7 @@ class TestHarnessMode:
         assert "good" in out
         assert "forged" not in out
 
-    def test_equal_ts_keep_file_order(self, gsa, capsys, data_dir):
+    def test_equal_ts_list_the_later_appended_record_first(self, gsa, capsys, data_dir):
         ts = "2026-12-01T10:00:00Z"
         self._write(data_dir, "harness.jsonl", [
             _harness_record(self.REPO, ts, branch="first"),
@@ -2202,7 +2202,16 @@ class TestHarnessMode:
             _harness_record(self.REPO, ts, branch="second"),
         ])
         records = self._record_lines(self._run(gsa, capsys, data_dir))
-        assert ["newest" in records[0], "first" in records[1], "second" in records[2]] == [True] * 3
+        assert ["newest" in records[0], "second" in records[1], "first" in records[2]] == [True] * 3
+
+    def test_limit_under_equal_ts_keeps_the_later_appended_records(self, gsa, capsys, data_dir):
+        ts = "2026-12-01T10:00:00Z"
+        self._write(data_dir, "harness.jsonl.1", [_harness_record(self.REPO, ts, branch="t0")])
+        self._write(data_dir, "harness.jsonl", [
+            _harness_record(self.REPO, ts, branch=f"t{n}") for n in range(1, 4)
+        ])
+        records = self._record_lines(self._run(gsa, capsys, data_dir, limit=2))
+        assert [r.split("branch ")[1].split("'")[1] for r in records] == ["t3", "t2"]
 
     def test_default_limit_shows_newest_20(self, gsa, capsys, data_dir):
         self._write(data_dir, "harness.jsonl", [
@@ -2254,13 +2263,13 @@ class TestHarnessMode:
         assert "Number of override events" not in help_text
         assert "--harness" in help_text
 
-    def test_rotated_files_are_read_oldest_first(self, gsa, capsys, data_dir):
+    def test_equal_ts_across_rotated_files_list_current_file_first(self, gsa, capsys, data_dir):
         ts = "2026-12-01T10:00:00Z"
         for name, branch in [("harness.jsonl.3", "r3"), ("harness.jsonl.2", "r2"),
                              ("harness.jsonl.1", "r1"), ("harness.jsonl", "r0")]:
             self._write(data_dir, name, [_harness_record(self.REPO, ts, branch=branch)])
         records = self._record_lines(self._run(gsa, capsys, data_dir))
-        assert [r.split("branch ")[1].split("'")[1] for r in records] == ["r3", "r2", "r1", "r0"]
+        assert [r.split("branch ")[1].split("'")[1] for r in records] == ["r0", "r1", "r2", "r3"]
 
     def test_rotated_records_sort_by_ts_across_files(self, gsa, capsys, data_dir):
         self._write(data_dir, "harness.jsonl.2", [_harness_record(self.REPO, "2026-12-01T10:00:00Z", branch="old")])
