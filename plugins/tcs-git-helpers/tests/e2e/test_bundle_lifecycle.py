@@ -171,6 +171,7 @@ def bundle_repo(tmp_path_factory: pytest.TempPathFactory):
     assert (repo_dir / ".githooks" / "tcs-git-helpers-version").exists(), "version file missing"
     assert (repo_dir / ".githooks" / "post-checkout").exists(), "post-checkout hook missing"
     assert (repo_dir / ".githooks" / "lib-harness.sh").exists(), "lib-harness.sh missing"
+    assert (repo_dir / ".githooks" / "lib-audit.sh").exists(), "lib-audit.sh missing"
 
     # ------------------------------------------------------------------ #
     # 5. Fire the installed post-merge hook via a real `git merge --no-ff`.
@@ -409,9 +410,10 @@ def test_cleanup_falls_back_to_post_merge_cache_when_gh_unauth(bundle_repo):
 
 def test_install_ships_harness_check(bundle_repo):
     """
-    install_files.sh must install post-checkout (executable) and
-    lib-harness.sh, record both in the integrity manifest under the git
-    common dir with their `git hash-object --no-filters` ids, and a real
+    install_files.sh must install post-checkout (executable),
+    lib-harness.sh and lib-audit.sh, record them in the integrity manifest
+    under the git common dir with their `git hash-object --no-filters` ids,
+    and a real
     `git checkout` of a branch that adds .mcp.json must print the critical
     harness warning on stderr through the installed post-checkout.
 
@@ -426,6 +428,7 @@ def test_install_ships_harness_check(bundle_repo):
     assert post_checkout.is_file(), "post-checkout hook missing"
     assert os.access(post_checkout, os.X_OK), "post-checkout is not executable"
     assert (githooks / "lib-harness.sh").is_file(), "lib-harness.sh missing"
+    assert (githooks / "lib-audit.sh").is_file(), "lib-audit.sh missing"
 
     manifest = repo_dir / ".git" / "tcs-git-helpers" / "hooks.manifest"
     assert manifest.is_file(), f"integrity manifest missing: {manifest}"
@@ -433,7 +436,7 @@ def test_install_ships_harness_check(bundle_repo):
     for line in manifest.read_text().splitlines():
         blob, name = line.split(" ", 1)
         entries[name] = blob
-    for name in ("post-checkout", "lib-harness.sh"):
+    for name in ("post-checkout", "lib-harness.sh", "lib-audit.sh"):
         assert name in entries, f"{name} not in manifest: {sorted(entries)}"
         actual = _run(
             ["git", "hash-object", "--no-filters", f".githooks/{name}"],

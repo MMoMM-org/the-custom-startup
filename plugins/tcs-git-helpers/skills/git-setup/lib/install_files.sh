@@ -5,7 +5,8 @@
 # Performs the actual filesystem writes for /tcs-git-helpers:git-setup:
 #   1. Copies templates/githooks/{pre-commit,pre-push,commit-msg,post-merge,
 #      post-checkout} to <repo>/.githooks/ (preserving the version banner).
-#   2. Copies lib-bundle.sh, lib-config-parser.sh and lib-harness.sh verbatim.
+#   2. Copies lib-bundle.sh, lib-config-parser.sh, lib-harness.sh and
+#      lib-audit.sh verbatim.
 #   3. Copies .config.example, exclude-paths.example, ask-guard.conf.example
 #      and harness-paths.example.
 #   4. chmod +x on hook scripts.
@@ -44,11 +45,11 @@ PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
 TEMPLATES="$PLUGIN_ROOT/templates/githooks"
 HOOK_FILES="pre-commit pre-push commit-msg post-merge post-checkout"
 # Libraries are copied byte-equal: substitution must NOT apply to them.
-LIB_FILES="lib-bundle.sh lib-config-parser.sh lib-harness.sh"
+LIB_FILES="lib-bundle.sh lib-config-parser.sh lib-harness.sh lib-audit.sh"
 EXAMPLE_FILES=".config.example exclude-paths.example ask-guard.conf.example harness-paths.example"
 # Files the integrity manifest records, in manifest order (spec-028 SDD
 # §Data Storage Changes). The post-merge/post-checkout gate reads it.
-MANIFEST_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
+MANIFEST_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh lib-audit.sh tcs-git-helpers-version"
 
 # Read the plugin's semantic version from .claude-plugin/plugin.json so the
 # version banner stamped into installed hooks always matches plugin.json. This

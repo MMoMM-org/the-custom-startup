@@ -12,10 +12,15 @@
 #   2. Harness check, in a subshell: sources lib-config-parser.sh and
 #      lib-harness.sh, resolves the range (ADR-2) and warns about changed
 #      agent harness files. A failure prints one skip line.
-#   3. Stale-branch report, in its own subshell: sources lib-bundle.sh,
+#   3. Audit stage (F9, ADR-11), silent: when the gate found tampering or
+#      the harness stage handed over critical paths (via a TCS_AUDIT_TMP
+#      directory created after the gate), sources lib-bundle.sh,
+#      lib-harness.sh and lib-audit.sh in a subshell and appends one record
+#      to the audit log; prints nothing, also on failure.
+#   4. Stale-branch report, in its own subshell: sources lib-bundle.sh,
 #      queries GitHub for merged PRs whose headRefName matches a local
 #      branch, emits a suggestion list and updates the stale-branch cache.
-# Run by hand without git's argument, only stage 3 runs: git always passes
+# Run by hand without git's argument, only stage 4 runs: git always passes
 # the squash flag, so without it there is no merge to check.
 #
 # Key behaviours:
@@ -177,6 +182,29 @@ _harness_stage() {
     harness_check "$@"
   ) 1>&2 || st=$?
   [ "$st" -eq 0 ] || _harness_stage_skip "internal error (exit $st)"
+  return 0
+}
+
+# Audit stage (spec 028 ADR-11, F9), $1 hook name, $2 operation. Hands the
+# gate result and the critical paths the harness stage wrote to
+# $TCS_AUDIT_TMP/paths to tcs_audit_record (lib-audit.sh). Silent on every
+# failure (PRD AC-9.7): nothing on stdout or stderr, no skip line, the
+# hook's status unchanged. Fast path: gate ok and no paths handed over ->
+# no subshell, no lib sourced. Removes $TCS_AUDIT_TMP in every case.
+_audit_stage() {
+  if [ "${_TCS_GATE_STATUS:-}" != ok ] \
+    || { [ -n "$TCS_AUDIT_TMP" ] && [ -s "$TCS_AUDIT_TMP/paths" ]; }; then
+    (
+      for _lib in lib-bundle.sh lib-harness.sh lib-audit.sh; do
+        [ -f "$_HOOK_DIR/$_lib" ] || exit 0
+        # shellcheck disable=SC1090
+        . "$_HOOK_DIR/$_lib" || exit 0
+      done
+      tcs_audit_record "$1" "$2" "$_TCS_GATE_STATUS" "$_TCS_GATE_TAMPER" \
+        "${TCS_AUDIT_TMP:+$TCS_AUDIT_TMP/paths}"
+    ) </dev/null >/dev/null 2>&1 || :
+  fi
+  [ -z "$TCS_AUDIT_TMP" ] || rm -rf "$TCS_AUDIT_TMP" 2>/dev/null || :
   return 0
 }
 
@@ -351,7 +379,12 @@ _stale_branch_stage() {
 
 if [ "$#" -gt 0 ]; then
   _tcs_integrity_gate "$_HOOK_DIR" 1>&2
+  # Hand-off directory for the audit stage (F9): created here, never taken
+  # from the environment; empty when mktemp fails (no paths are handed over).
+  TCS_AUDIT_TMP=$(mktemp -d 2>/dev/null) || TCS_AUDIT_TMP=""
+  export TCS_AUDIT_TMP
   _harness_stage "$1"
+  _audit_stage post-merge merge
 fi
 _stale_branch_stage
 exit 0
