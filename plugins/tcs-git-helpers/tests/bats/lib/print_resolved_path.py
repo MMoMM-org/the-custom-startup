@@ -7,6 +7,7 @@ quoting through bats -> bash -> python is the exact shape that breaks.
 Usage:
     python3 print_resolved_path.py cache   # the cache directory
     python3 print_resolved_path.py data    # its parent, the plugin data directory
+    python3 print_resolved_path.py audit   # the audit directory (harness.jsonl)
 
 Resolution follows the caller's CWD and environment, so run it from inside the
 git repository under test.
@@ -27,6 +28,8 @@ def main() -> int:
         print(data_dir)
     elif what == "cache":
         print(gsa._cache_dir(data_dir))
+    elif what == "audit":
+        print(gsa._audit_dir(data_dir))
     else:
         print(f"unknown selector: {what}", file=sys.stderr)
         return 2

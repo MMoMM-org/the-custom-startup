@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.7.6] - 2026-12-23
+
+### Added
+
+- **Harness warnings are recorded, and `/tcs-git-helpers:git-audit --harness` lists them (#345).**
+  `post-merge` and `post-checkout` write each critical harness warning and each integrity-gate
+  tamper notice as one JSON line to `<plugin data dir>/audit/harness.jsonl` (new shared library
+  `lib-audit.sh`; capped at 20 paths and 10 tamper entries per line, repeated tamper-only notices
+  skipped, rotated at 1,024,000 bytes, silent on any failure). `--harness [--limit N]` prints the
+  newest records of the current repository and marks those written while the gate was not ok as
+  `[unconfirmed]`. The log is advisory: a tampered hook can forge or drop records, and a missing
+  record proves nothing. Hook bundle marker is now h17: run `/tcs-git-helpers:git-setup --update`
+  in each repo. See `references/harness-check.md`, "Audit trail".
+
 ## [2.7.5] - 2026-12-22
 
 ### Changed

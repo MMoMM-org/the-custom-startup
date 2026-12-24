@@ -5,18 +5,18 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-16 |
-| **Current Phase** | Implemented |
+| **Current Phase** | Ready |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
-| **Last Updated** | 2026-12-17 |
+| **Last Updated** | 2026-12-23 |
 
 ## Documents
 
 | Document | Status | Notes |
 |----------|--------|-------|
-| requirements.md | completed | 9 features, 43 acceptance criteria |
-| solution.md | completed | 10 ADRs confirmed, 33 EARS criteria |
-| plan/ | completed | 3 phases, 14 tasks |
+| requirements.md | completed | 9 features, 51 acceptance criteria (F9 amended 2026-12-23) |
+| solution.md | completed | 15 ADRs confirmed (ADR-9 superseded), 44 EARS criteria |
+| plan/ | in_progress | 4 phases, 21 tasks (phase 4 = F9, pending) |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -57,6 +57,16 @@
 | 2026-12-17 | T3.3 suite gate: one new failure (git-setup SKILL.md body 17143 > 17000 bytes) fixed in a68b3b12; remaining failures are the baseline pre_push test and timing tests. AC→test matrix complete except AC-7.5 (macOS CI run) and deferred F9 (#345). shellcheck not in CI: step proposed to the owner (workflows permission) | Phase 3 drift: docs verified against code by the T3.2 spec reviews; no SDD change in phase 3 |
 | 2026-12-17 | Implementation complete | PR #347 (branch docs/spec-post-merge-harness-warning); tcs-git-helpers 2.7.0, bundle h14; lib-harness.sh, post-checkout, integrity gate + hooks manifest, attack corpus suite, references/harness-check.md |
 | 2026-12-17 | AC-7.5 verified on the owner's Mac (bash 3.2): GitHub assigned no macOS runner twice, so the owner ran bats locally; 3 macOS-only failures fixed in 62c0ec57 (host git ignore leak in fixtures, NUL truncation by bash 3.2 `read` in lib-harness config reading, /var vs /private/var in a test helper) and 3 pre-existing pre-commit fixture failures (same ignore leak) in fe5e6a22; final run green except 2 timing tests | Owner ran the suite and confirmed |
+| 2026-12-23 | Spec reopened for F9 (#345); research mode Agent Team (approximated: two parallel researchers, technical and security; no team tool in this session) | User choice; ADR-9 had deferred F9 to #345 |
+| 2026-12-23 | F9 decisions: record critical warnings **and** tamper notices with the integrity status; log is advisory (a missing record proves nothing); max 20 paths (`.githooks/` and settings first) + total; host vs container logs accepted and documented; `--overrides` reader gaps (non-UTF-8 crash, ANSI passthrough, rotated files ignored, "7 days" not implemented) to a separate issue | User chose all recommended options after both research reports |
+| 2026-12-23 | PRD F9 amended: 1 → 10 acceptance criteria; new journey "Owner reviews warnings that scrolled past"; 3 risks, 1 assumption, 4 decided questions | Brainstorm skipped: research plus four decisions covered it |
+| 2026-12-23 | SDD amended for F9: ADR-9 superseded by ADR-11 (own lib-audit.sh + silent audit stage, path hand-off via TCS_AUDIT_TMP), ADR-12 (gate result in variables), ADR-13 (JSONL, sanitise then escape, 20 paths, 3,500-byte line cap), ADR-14 (rotation as audit_log.sh + mkdir lock), ADR-15 (robust Python reader, untrusted display); 10 EARS criteria AC-9.1–9.10; traced example; bundle h17 | User confirmed all four recommended options; no extra research round (PRD research covered the mechanics) |
+| 2026-12-23 | Decomposition tier: Incremental; model tier: hard (F9 extension) | Classifier recommended Incremental (feature_count=1, component_count=1 new unit: lib-audit.sh; the reader is a new mode of an existing script; ac_count=10; no parallel markers → rule 3) and hard (novel_pattern=false, high_risks=1, adr_count=5 → rule 3). Both accepted. |
+| 2026-12-23 | Plan phase 4 written: 7 tasks (T4.1–T4.7), T4.1/4.2/4.3/4.5 parallel; Current Phase back to Ready until phase 4 ships | Phases 1–3 untouched |
+| 2026-12-23 | Spec validation (3 validators: consistency, alignment, coverage): 4 FAIL, ~20 WARN resolved in PRD/SDD/plan; ambiguity ~5 % | Reader sanitises its toplevel like the hook before comparing (non-ASCII/long repo paths); tamper list capped at 10 (names ≤ 64) + tamper_total; tamper-only repeats deduplicated against the last log line; audit stage fast path (no subshell when nothing to record), no ms target; gate variables initialised first, tamper wins over unavailable; TCS_AUDIT_TMP and _audit_stage inside the `$# -gt 0` block; harness_audit_paths reuses _harness_merge; ts validated, stable sort; --limit ≥ 1; post-checkout bats sandboxed; fixture/manifest lists, parity test and six SKILL.md places added to the plan; bash 3.2 run as T4.7 gate; CON-2/ADR-1 exceptions; counts corrected (51 ACs, 44 EARS) | User chose the recommended options for tamper cap, dedup and fast path |
+| 2026-12-23 | T4.7 tdd-guardian BLOCK accepted as exception | Attack-corpus real-pull scenario (lib swap + hostile path) and `_audit_stage` sync test cover already-built behaviour and cannot be red first; owner allowed post-hoc acceptance tests, each proven able to fail by a mutation in an isolated copy |
+| 2026-12-23 | Phase 4 implementation deviations (T4.3, T4.5) | Escaping in lib-audit.sh by prefix/suffix removal instead of `${v//…/$var}` (unquoted replacement variable loses a backslash under bash 5.2); line cap also drops tamper entries and skips a line that still does not fit; test-only TCS_AUDIT_NOW; reader lists the later-appended record first on equal ts and caps displayed entries at 20 paths / 10 tamper; SDD and plan updated |
+| 2026-12-23 | Phase 4 drift check: no HIGH drift; 6 LOW wording gaps closed in the SDD (six SKILL.md places, test files in the Directory Map, reason cap 64, dedup after the line cap and against records with paths, only an empty stale lock is removed, --harness exit 1 outside a repo and shared --limit validation); CHANGELOG 2.7.6 vs plugin.json 2.7.5 acknowledged (auto-bump after merge). Suite gate on 2f9a8a91: failing set equals the baseline (test_degraded_mode_when_gh_missing); pytest 5623 passed, bats 2138. Branch rebased onto origin/main for the 2.7.5 auto-bump. bash 3.2 run of the new suites pending (macOS) | User chose: update spec; commit only, no PR yet |
 
 ## Context
 

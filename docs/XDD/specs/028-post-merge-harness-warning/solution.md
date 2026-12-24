@@ -74,9 +74,9 @@ version: "1.0"
 ## Constraints
 
 - **CON-1 Runtime:** bash 3.2 (macOS system bash) and bash 5 (Linux CI); git ≥ 2.39; only `git`, POSIX utilities (`grep -F`, `sed`, `tr`, `od`, `mktemp`) and shell builtins on the hot path. No python, no jq dependency (jq may be absent). Spec 011 ADR-2.
-- **CON-2 Hook contract:** git hooks of tcs-git-helpers never write to stdout, always exit 0 for post-* hooks, use the ADR-6 one-line skip format and the `tcs-git-helpers: ` prefix. The only network call in post-merge stays the single batched `gh pr list`; the harness check uses no network.
+- **CON-2 Hook contract:** git hooks of tcs-git-helpers never write to stdout, always exit 0 for post-* hooks, use the ADR-6 one-line skip format and the `tcs-git-helpers: ` prefix. Exception (F9, PRD AC-9.7): the audit stage prints nothing at all, also on failure. The only network call in post-merge stays the single batched `gh pr list`; the harness check uses no network.
 - **CON-3 Bash 3.2 regex/assertion gotchas** (`docs/ai/memory/active.md`): no `\s`/`\b`, no bounded `{m,n}$` in `[[ =~ ]]`, no `declare -A`/`mapfile`; `x=$(cmd) || x=0` instead of `|| fallback` inside `$( )`; bats assertions via `_has`/`_lacks`.
-- **CON-4 Bundle versioning:** any change under `templates/githooks/` requires a bump of `tcs-git-helpers-version` (`h13` → `h14`), enforced by `scripts/ci/check-hook-bundle-version.sh`. Users adopt via `/tcs-git-helpers:git-setup --update`.
+- **CON-4 Bundle versioning:** any change under `templates/githooks/` requires a bump of `tcs-git-helpers-version` (`h13` → `h14` in the first release; F9: `h16` → `h17`), enforced by `scripts/ci/check-hook-bundle-version.sh`. Users adopt via `/tcs-git-helpers:git-setup --update`.
 - **CON-5 Config:** `.githooks/.config` keys go through the strict allowlist parser (spec 011 ADR-3); booleans are `0|1` named `TCS_ENABLE_*`.
 - **CON-6 Performance:** post-merge budget p50 2 s / p99 10 s for the whole hook (spec 011); the harness check adds < 200 ms p50 on this repository. Performance tests never gate a build (project rule).
 - **CON-7 Security posture:** the check is advisory; it must never be able to block git, and it must not trust anything the checked operation could have changed (tracked config, hook libraries) without verification.
@@ -273,6 +273,12 @@ graph LR
     SU[git-setup Installer] --> MF[(Manifest)]
     IG --> MF
     GD[protect-git-internals guard] -.protects.-> MF
+    PM --> AR[Audit Recorder - F9]
+    PC --> AR
+    IG -.gate status.-> AR
+    RP -.critical paths.-> AR
+    AR --> LOG[(audit/harness.jsonl)]
+    HR[Harness Audit Reader - git-audit --harness] --> LOG
 ```
 
 Responsibilities (one owner each):
@@ -289,6 +295,10 @@ Responsibilities (one owner each):
 | **Installer** | Install the new files, write the manifest after copying | `skills/git-setup/lib/install_files.sh` |
 | **Manifest guard** | Deny agent Edit/Write to the manifest | `scripts/protect-git-internals.sh` |
 | **Stale-Branch Report** | Unchanged existing behaviour | `post-merge` (`_stale_branch_main`, renamed from `_main`) |
+| **Audit Recorder** (F9) | Build one record per hook run from the gate status and the critical paths, cap it, escape it, append it to `audit/harness.jsonl` with rotation; silent on every failure (ADR-11, 13, 14) | `lib-audit.sh` (`tcs_audit_record`), run by `_audit_stage` in both entry files |
+| **Harness Audit Reader** (F9) | Read the log and its rotated files as untrusted input, filter to this repository, show the newest records safely (ADR-15) | `scripts/git_status_audit.py` (`cmd_harness`, `_read_untrusted_jsonl`) |
+
+F9 inputs from existing components: the **Integrity Gate** also sets its result in shell variables (ADR-12); the **Reporter** also writes the capped critical paths to the audit hand-off file (`harness_audit_paths`). Neither decides whether a record is written.
 
 Requirement ownership (each PRD feature has exactly one owning component; others only supply inputs):
 
@@ -302,7 +312,9 @@ Requirement ownership (each PRD feature has exactly one owning component; others
 | F6 configuration | Config Loader | lib-config-parser.sh |
 | F7 never block | Hook entry files (subshell isolation, exit 0) | all |
 | F8 suspicious hints | Classifier | Reference Resolver (size of referenced files) |
-| F9 audit trail | deferred (ADR-9) | – |
+| F9 recording (AC-9.1, 9.2, 9.4, 9.7; 9.3 stored status; 9.5 byte cap; 9.6 escaping on write; 9.8 rotation) | Audit Recorder | Integrity Gate (status), Reporter (paths) |
+| F9 path selection (9.5 order and 20-cap) | Reporter (`harness_audit_paths`) | Classifier, Reference Resolver |
+| F9 listing (9.3 shown as unconfirmed; 9.6 safe display; 9.8 reading rotated files; 9.9; 9.10) | Harness Audit Reader | Audit Recorder (log format) |
 
 ### Directory Map
 
@@ -342,6 +354,36 @@ plugins/tcs-git-helpers/
 │   └── test_bundle_lifecycle.py   # MODIFY: expect post-checkout and lib-harness.sh
 └── CHANGELOG.md                   # MODIFY: new version, h14, run --update
 CHANGELOG.md                       # MODIFY: root entry (repository root)
+```
+
+**F9 extension (#345, bundle h16 → h17):**
+```
+plugins/tcs-git-helpers/
+├── templates/githooks/
+│   ├── lib-audit.sh               # NEW: tcs_audit_record (build, cap, escape, rotate, append)
+│   ├── lib-harness.sh             # MODIFY: harness_audit_paths; _harness_check_run calls it when TCS_AUDIT_TMP is set
+│   ├── post-merge                 # MODIFY: gate sets _TCS_GATE_STATUS/_TCS_GATE_TAMPER; TCS_AUDIT_TMP hand-off; _audit_stage
+│   ├── post-checkout              # MODIFY: same gate block (byte-identical) and _audit_stage
+│   └── tcs-git-helpers-version    # MODIFY: h16 -> h17
+├── skills/git-setup/lib/install_files.sh   # MODIFY: LIB_FILES and MANIFEST_FILES += lib-audit.sh
+├── skills/git-audit/SKILL.md      # MODIFY: --harness mode in all six places (argument-hint, Interface, one-flag constraint, mode table, workflow flags, examples) + untrusted-output rule
+├── scripts/git_status_audit.py    # MODIFY: --harness, cmd_harness, _read_untrusted_jsonl, _display_safe
+├── references/harness-check.md    # MODIFY: audit trail section (fields, advisory nature, host vs container)
+├── tests/bats/lib-audit.bats      # NEW: record shape, caps, escaping, rotation, lock, silence
+├── tests/bats/integrity_gate_result.bats   # NEW: gate result variables (ADR-12)
+├── tests/bats/harness_attack_corpus.bats   # MODIFY: real pull with lib swap + hostile path (record and listing)
+├── tests/bats/docs_smoke.bats      # MODIFY: audit trail docs and changelogs
+├── tests/bats/skill_git_audit.bats # MODIFY: --harness in the argument hint
+├── tests/bats/lib/print_resolved_path.py  # MODIFY: audit selector for the parity test
+├── tests/bats/githooks_post_merge.bats / githooks_post_checkout.bats  # MODIFY: record written / not written, gate status, silence; post-checkout setup gets a sandboxed CLAUDE_PLUGIN_DATA (it writes to the real HOME today)
+├── tests/bats/install-files.bats  # MODIFY: lib-audit.sh installed and in the manifest; _MANIFEST_ENTRIES and the entry-count test
+├── tests/bats/lib/harness_fixtures.bash     # MODIFY: _BUNDLE_FILES and _stage_bundle copy lib-audit.sh
+├── tests/bats/cache-path-parity.bats        # MODIFY: bash ${dir%/cache}/audit vs Python audit dir
+├── tests/python/test_git_status_audit.py   # MODIFY: TestHarnessMode (untrusted lines, rotation, limit, empty)
+├── tests/e2e/test_bundle_lifecycle.py      # MODIFY: expect lib-audit.sh
+├── README.md                      # MODIFY: "three shared libraries" -> four, git-audit modes
+└── CHANGELOG.md                   # MODIFY: new version, h17, run --update
+CHANGELOG.md                       # MODIFY: root entry
 ```
 
 ### Interface Specifications
@@ -394,6 +436,35 @@ File: .githooks/harness-paths   (NEW, optional, tracked; read from the BEFORE tr
 
 Key: TCS_ENABLE_HARNESS_CHECK   (NEW, .githooks/.config; read from the BEFORE tree only)
   values: 1 (default) | 0
+
+File: <plugin data dir>/audit/harness.jsonl   (NEW, F9; <plugin data dir> = `_resolve_data_dir` minus its trailing "/cache")
+  format: one JSON object per line, LF, fields in this order (ADR-13):
+    v: 1
+    ts: UTC "YYYY-MM-DDTHH:MM:SSZ"
+    repo: `git rev-parse --show-toplevel`, sanitised (the reader sanitises its own toplevel the same way before comparing)
+    branch: `git symbolic-ref -q --short HEAD`, sanitised; "(detached)" when none
+    hook: "post-merge" | "post-checkout"
+    op: "merge" | "checkout"
+    range: "<a>..<b>" (short hex ids) | "staged changes" | ""
+    gate: "ok" | "tamper" | "unavailable"
+    tamper: array of at most 10 {"file": "<name, at most 64 chars>", "reason": "differs" | "unlisted" | "manifest-unreadable" (at most 64 chars)}
+    tamper_total: number of tamper entries of the run
+    paths: array of at most 20 sanitised critical paths, group order 0, 1, 2 as in the warning
+    paths_total: number of critical paths of the run
+    truncated: true when paths holds fewer than paths_total or tamper fewer than tamper_total
+    escaped: true when sanitising changed any recorded string
+  line cap: 3,500 bytes including the LF; paths dropped from the end, then tamper entries, until the line fits
+            (truncated: true); a line that still does not fit is not written (escape doubling of quotes in repo,
+            branch and tamper names can exceed the cap; implemented in T4.3)
+  dedup: a record without paths is not written when the last line of harness.jsonl is a record of the same repo with the
+         same gate and the same tamper list (one-line tail; another repo's line in between means no dedup); the comparison
+         uses the list after the line cap, and the last line may itself be a record with paths
+  rotation: at 1,024,000 bytes, .1 -> .2 -> .3, the oldest overwritten (as overrides.jsonl, ADR-14)
+  writer: Audit Recorder only; readers: Harness Audit Reader only
+
+File: <TCS_AUDIT_TMP>/paths   (NEW, transient hand-off inside one hook run)
+  line 1: "<paths_total>\t<escaped 0|1>\t<range>"; then one sanitised path per line (max 20, group order)
+  written by harness_audit_paths only when the run printed a critical warning; removed by the entry file
 ```
 
 #### Internal API Changes
@@ -425,6 +496,60 @@ harness_check RANGE <a> <b> | INDEX <head> | SKIP <reason...>:
   orchestrates load_config -> collect -> classify -> resolve_refs -> merge -> render; SKIP prints one
   ADR-6 skip line; stdout pinned to stderr; diagnostics of the stages are printed after the warning;
   returns 0 except usage errors (2)
+harness_audit_paths <dir> <range> (F9; called by _harness_check_run after the render when TCS_AUDIT_TMP is a non-empty directory):
+  re-runs `_harness_merge "$dir"` (the render pipeline's state is gone; no second filter implementation), keeps critical records,
+  orders them by _harness_bucket, sanitises each path, writes "$TCS_AUDIT_TMP/paths" (format above);
+  writes nothing when no record is critical; all output and errors to /dev/null
+```
+
+F9 additions outside `lib-harness.sh`:
+
+```yaml
+Integrity Gate (inline block, byte-identical in post-merge and post-checkout):
+  sets: both variables as the first statement (_TCS_GATE_STATUS=unavailable, _TCS_GATE_TAMPER=""), so early returns
+          and values inherited from the environment never reach the recorder; then
+        _TCS_GATE_STATUS = ok | tamper | unavailable  (no git common dir, or no valid entry and no malformed line -> unavailable;
+          any differing file, unlisted executable or manifest line of another shape -> tamper; tamper wins over unavailable)
+        _TCS_GATE_TAMPER = newline list "<name> <reason>"; <name> is the manifest name ([A-Za-z0-9._-])
+          or the "?"-masked unlisted name; reason differs | unlisted | manifest-unreadable (name "hooks.manifest")
+  terminal output: unchanged
+
+tcs_audit_record <hook> <op> <gate> <tamper_list> <paths_file|"">   (lib-audit.sh):
+  writes no record when gate != tamper and <paths_file> is missing or empty, nor for a dedup hit (see Data Storage)
+  escaping: prefix/suffix removal loop (`_tcs_audit_escape_into`), no `${v//pat/rep}` (an unquoted replacement variable
+            loses a backslash under bash 5.2 patsub_replacement; deviation found in T4.3)
+  test hook: TCS_AUDIT_NOW, when set and non-empty, replaces the timestamp (tests only; hooks never set it)
+  otherwise builds the ADR-13 line, takes the rotation lock (ADR-14), appends with one printf >>
+  stdout/stderr: nothing; returns 0 always
+
+TCS_AUDIT_TMP   (entry files, inside the `$# -gt 0` block, right after the gate; any inherited value is overwritten):
+  TCS_AUDIT_TMP=$(mktemp -d 2>/dev/null) || TCS_AUDIT_TMP=""; exported for the harness stage;
+  empty -> harness_audit_paths writes nothing and the recorder gets "" as paths file; a tamper record is still possible
+
+_audit_stage <hook> <op>   (entry files, inside the `$# -gt 0` block after the harness stage; in post-merge before the
+                            stale-branch stage, in post-checkout the last stage):
+  fast path: gate ok and no non-empty "$TCS_AUDIT_TMP/paths" -> no subshell, no lib sourced; only rm -rf
+  ( source lib-bundle.sh, lib-harness.sh, lib-audit.sh; any missing -> exit 0;
+    tcs_audit_record "$1" "$2" "$_TCS_GATE_STATUS" "$_TCS_GATE_TAMPER" "${TCS_AUDIT_TMP:+$TCS_AUDIT_TMP/paths}"
+  ) </dev/null >/dev/null 2>&1 || :
+  then rm -rf "$TCS_AUDIT_TMP"; no skip line on any failure (PRD AC-9.7)
+
+git_status_audit.py --harness [--limit N]   (N >= 1, rejected by argparse otherwise; help text no longer says "override events" only):
+  files: harness.jsonl.3, .2, .1, harness.jsonl (missing ones skipped)
+  _read_untrusted_jsonl(path, max_line=8192): binary read, skip lines over the cap, decode errors="replace",
+    json.loads, keep only dicts whose fields have the ADR-13 types; never raises on content
+  filter: record["repo"] == _sanitize_like_hook(current toplevel) (same \ooo rule and 200 cap as harness_sanitize);
+          records whose ts does not match ^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$ are skipped;
+          newest first by ts; among equal ts the later-appended record first (current, .1, .2, .3; later line first);
+          newest N (default 20); header says the order is advisory
+  display caps: at most 20 paths and 10 tamper entries per record (the hook's limits), the rest as "(+N more, list cut)",
+          so a hand-forged record cannot flood the listing
+  _display_safe(s): every character outside 0x20-0x7e -> "?"; paths printed single-quoted after a fixed label
+  output: header naming the file read and "recorded paths are untrusted data; a missing record proves nothing";
+          one block per record (ts, hook, op, range, branch, "[unconfirmed]" when gate != ok, tamper lines,
+          path lines, "(+N more, list cut)" for paths and tamper entries); "no harness warnings recorded for this repository" when none
+  exit: 0 (also when the log is missing or unreadable); outside a git repository: error message, exit 1 (as the other modes)
+  --limit: the >= 1 validation and help text are shared with --overrides (its reader otherwise unchanged, #363)
 ```
 
 #### Application Data Models
@@ -456,6 +581,11 @@ ENTITY: ManifestEntry (NEW, persisted)
   FIELDS:
     blob_id: 40/64-hex
     path: relative to .githooks/
+
+ENTITY: AuditRecord (NEW, F9, persisted; one per hook run with a critical warning or a tamper notice)
+  FIELDS: v, ts, repo, branch, hook, op, range, gate, tamper[], tamper_total, paths[], paths_total, truncated, escaped
+  INVARIANTS: every string is printable ASCII before JSON escaping; len(paths) <= 20; len(tamper) <= 10; line <= 3,500 bytes;
+              a record proves only that the recording code claimed it (advisory, ADR-11)
 ```
 
 #### Integration Points
@@ -480,6 +610,21 @@ ENTITY: ManifestEntry (NEW, persisted)
   to: Manifest
     - protocol: file write (atomic)
     - data_flow: "Blob ids of freshly installed bytes"
+
+- from: Reporter (harness stage subshell)
+  to: Audit Recorder (audit stage subshell)
+    - protocol: hand-off file "$TCS_AUDIT_TMP/paths", directory created and removed by the entry file
+    - data_flow: "Capped, sanitised critical paths, total, range"
+
+- from: Integrity Gate
+  to: Audit Recorder
+    - protocol: shell variables of the entry file (_TCS_GATE_STATUS, _TCS_GATE_TAMPER), passed as arguments
+    - data_flow: "Gate result and tamper list"
+
+- from: Audit Recorder
+  to: Harness Audit Reader
+    - protocol: append-only JSONL file under the plugin data dir (same derivation in bash and Python, kept in step by cache-path-parity.bats)
+    - data_flow: "AuditRecord lines; host and Docker container use different files (accepted, PRD assumption)"
 ```
 
 ### Implementation Examples
@@ -627,6 +772,27 @@ Rules:
 - INDEX mode (squash): `inspect: git diff --cached -- …`, `all changes: git diff --cached --stat`, no `undo` line.
 - Binary or large files: only the path is shown, never content.
 
+#### Example: Audit record (traced, F9)
+
+A fast-forward pull changes `.githooks/post-merge` and adds `tools/x".sh`, which a changed `.claude/settings.json` hook command runs. The manifest entry for `post-merge` no longer matches.
+
+1. Gate: prints the tamper line, sets `_TCS_GATE_STATUS=tamper`, `_TCS_GATE_TAMPER="post-merge differs"`.
+2. Entry file: `TCS_AUDIT_TMP=$(mktemp -d)`, exported; harness stage runs.
+3. `_harness_check_run` renders the warning (3 critical lines), then calls `harness_audit_paths "$dir" "a1b2c3d..e4f5a6b"`, which writes:
+   ```
+   3	0	a1b2c3d..e4f5a6b
+   .githooks/post-merge
+   .claude/settings.json
+   tools/x".sh
+   ```
+4. `_audit_stage post-merge merge` → `tcs_audit_record` escapes `"` → `\"`, builds the line, appends:
+   ```json
+   {"v":1,"ts":"2026-12-23T10:15:02Z","repo":"/Users/o/r","branch":"main","hook":"post-merge","op":"merge","range":"a1b2c3d..e4f5a6b","gate":"tamper","tamper":[{"file":"post-merge","reason":"differs"}],"tamper_total":1,"paths":[".githooks/post-merge",".claude/settings.json","tools/x\".sh"],"paths_total":3,"truncated":false,"escaped":false}
+   ```
+5. Entry file removes `$TCS_AUDIT_TMP`; the stale-branch stage runs as before. Terminal output is identical to a run without F9.
+
+Variants: an instruction-only pull → no `paths` file, gate `ok` → no record. A pull with a critical warning while the manifest is missing → record with `"gate":"unavailable"`, listed as `[unconfirmed]`. A gate `unavailable` run without critical paths → no record (would repeat on every pull until setup is re-run). A linked worktree on an older bundle reporting the same `differs` set on every checkout → one record, then dedup hits.
+
 #### Test Examples as Interface Documentation
 
 ```bash
@@ -698,7 +864,10 @@ All hook lines carry the `tcs-git-helpers: ` prefix (CON-2).
 - **Critical config file is not valid JSON:** reference resolution is textual, so it still runs; no special case.
 - **`cat-file` failure for a single path:** that record is reported by path only; no abort.
 - **Temp file creation fails:** config falls back to defaults with one skip line.
-- **Check disabled (`TCS_ENABLE_HARNESS_CHECK=0` in before-tree):** one line `harness check disabled by .githooks/.config`; nothing else from the check.
+- **Check disabled (`TCS_ENABLE_HARNESS_CHECK=0` in before-tree):** one line `harness check disabled by .githooks/.config`; nothing else from the check. F9: no paths are recorded, a tamper notice still is.
+- **F9 recording fails** (no data dir, `mktemp -d` fails, directory not writable, sandbox denial, disk full, a lib missing, any error in the audit subshell): nothing is printed and the hook's exit status is unchanged; the record is lost (PRD AC-9.7).
+- **F9 rotation lock busy:** rotation is skipped for this run, the line is still appended; an empty lock directory older than one minute (`find "$lock" -maxdepth 0 -mmin +1`, portable between BSD and GNU) is removed so a crashed run cannot block rotation for good.
+- **F9 reader meets a malformed, oversized, non-UTF-8 or wrongly typed line:** the line is skipped; the listing continues.
 
 ### Complex Logic (if applicable)
 
@@ -732,7 +901,7 @@ OUTPUT: stderr warning
 
 ### Multi-Component Coordination (if applicable)
 - **Deployment Order:** plugin release (auto-bump on merge) → user runs `/tcs-git-helpers:git-setup --update` per repository → manifest written, new hooks active.
-- **Version Dependencies:** bundle marker `h14`; older bundles simply lack the check; git-audit drift check reports the marker mismatch.
+- **Version Dependencies:** bundle marker `h14`; older bundles simply lack the check; git-audit drift check reports the marker mismatch. F9 ships with marker `h17` (new `lib-audit.sh` in the manifest); `git-audit --harness` with an older bundle just finds no records.
 - **Feature Flags:** `TCS_ENABLE_HARNESS_CHECK=0`.
 - **Rollback Strategy:** re-run setup from the previous plugin version, or set the flag to 0.
 - **Data Migration Sequencing:** none; the manifest is created on first setup run.
@@ -762,10 +931,10 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 ### System-Wide Patterns
 
 - **Security:** before-tree config; manifest under the git common dir; `--no-filters` hashing; refuse symlinked hook files; sanitised output; agent-directed line; no author-based trust.
-- **Error Handling:** fail open per stage, one ADR-6 line per failure, exit 0 always.
+- **Error Handling:** fail open per stage, one ADR-6 line per failure, exit 0 always; the F9 audit stage is the exception and fails silently (AC-9.7).
 - **Performance:** plumbing only, no network, no per-file process explosion beyond `grep -F` per (changed path × critical config) pair; caps on rendered lists.
 - **i18n/L10n:** English output; non-ASCII path bytes are escaped.
-- **Logging/Auditing:** none in this spec (F9 deferred, see ADR-9).
+- **Logging/Auditing:** F9 (#345): one advisory JSONL record per hook run with a critical warning or tamper notice, `<plugin data dir>/audit/harness.jsonl`, listed by `git-audit --harness` (ADR-11 to ADR-15).
 
 ### Multi-Component Patterns (if applicable)
 
@@ -774,6 +943,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 ## Architecture Decisions
 
 - [x] **ADR-1 Structure: shared `lib-harness.sh` + new `post-checkout`; per-hook order integrity gate (inline, no libs) → harness check (subshell; sources lib-config-parser.sh and lib-harness.sh itself) → stale-branch report (subshell; sources lib-bundle.sh itself)**
+  - Extended 2026-12-23 by ADR-11: inside the `$# -gt 0` block, `TCS_AUDIT_TMP` after the gate and `_audit_stage` after the harness check (the last stage of that block in both entry files).
   - Rationale: one source of truth for watch list and output; a swapped lib cannot verify itself; failures stay contained (a lib that is missing or broken ends only its own stage; amended 2026-12-16 after T2.2).
   - Trade-offs: integrity gate code exists twice (kept in sync by a test); one more hook file to install.
   - User confirmed: **CONFIRMED 2026-12-16**
@@ -820,11 +990,37 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
   - Rationale: keeps scope to the terminal warning (follow-up: #345); design note: own `audit/harness.jsonl` via `_resolve_data_dir`, silent on failure, new `git-audit --harness` mode.
   - Trade-offs: scrolled-past warnings are not reviewable until then.
   - User confirmed: **CONFIRMED 2026-12-16**
+  - **Superseded 2026-12-23 by ADR-11 to ADR-15** (F9 taken into scope by #345).
 
 - [x] **ADR-10 Accepted gaps: `worktree add`/clone (all-zero prev) skipped; content re-activated by switching back is not re-reported; `reset --hard`, submodule contents, `git am`, `cherry-pick`, `stash pop`, `checkout <rev> -- <path>`, `restore --source`, conflicted merges completed by hand uncovered; shallow clones without a common ancestor skipped with a notice — all documented in README and references/harness-check.md**
   - Rationale: not coverable without a full-tree scan or would be pure noise.
   - Trade-offs: users must inspect manually in those cases; the launcher check (miyo-kouzou#59) is the safety net.
   - User confirmed: **CONFIRMED 2026-12-16**
+
+- [x] **ADR-11 F9 recording: new `lib-audit.sh` (in the manifest) run as its own silent stage `_audit_stage` after the harness stage in both entry files; the harness stage hands its capped critical paths over in a file under `TCS_AUDIT_TMP`; one record per hook run; the data dir comes from sourcing `lib-bundle.sh` (no third resolver copy)**
+  - Rationale: a tamper notice must be recorded even when the harness check is off or skipped, so the writer cannot live in `lib-harness.sh`; a lib covered by the gate is checked like the others, while an inline writer would add ~80 duplicated lines to entry files that an attacker can replace anyway. The log is advisory: a record proves only that the recording code claimed it, a missing record proves nothing.
+  - Trade-offs: one more bundle file (manifest, installer, e2e test, README count); a tampered lib can forge or drop records, which the gate status of the same run reveals only when the gate itself is intact.
+  - User confirmed: **CONFIRMED 2026-12-23**
+
+- [x] **ADR-12 Gate result in variables: the integrity gate (byte-identical in both entry files) also sets `_TCS_GATE_STATUS=ok|tamper|unavailable` and `_TCS_GATE_TAMPER` (`<name> <reason>` lines); its terminal output is unchanged**
+  - Rationale: the gate runs in the entry file's own shell, so variables survive; parsing the printed lines would turn message texts into an interface.
+  - Trade-offs: both gate copies change (the sync test keeps them equal).
+  - User confirmed: **CONFIRMED 2026-12-23**
+
+- [x] **ADR-13 Record format: JSONL with v, ts (UTC), repo, branch, hook, op, range, gate, tamper[] (max 10, names max 64 chars), tamper_total, paths[], paths_total, truncated, escaped; repeated tamper-only records deduplicated against the repo's last record; every string through `_harness_sanitize_into`, then `\` and `"` escaped by parameter expansion, no jq; at most 20 paths in warning group order; line ≤ 3,500 bytes (paths dropped from the end until it fits)**
+  - Rationale: after sanitising only printable ASCII is left, so two replacements give valid JSON and no field can break the line or forge a record; 20 paths keep a record small enough for one atomic append, and `.githooks/` and settings files come first as in the warning (PRD AC-9.5, 9.6).
+  - Trade-offs: a record may list fewer paths than the warning showed (total and `truncated` say so); escaped names stay ambiguous exactly as in the terminal warning.
+  - User confirmed: **CONFIRMED 2026-12-23** (tamper cap and dedup added after validation, confirmed the same day)
+
+- [x] **ADR-14 Rotation: as `scripts/lib/audit_log.sh` (1,024,000 bytes, `.1`–`.3`, the oldest overwritten), guarded by a non-blocking `mkdir` lock; lock busy → skip rotation, still append; a lock older than one minute is removed**
+  - Rationale: same retention as the override log (PRD AC-9.8); bash 3.2 has no `flock`; skipping instead of waiting keeps the hook fast and cannot deadlock.
+  - Trade-offs: the rotation code exists in the bundle and in `audit_log.sh` (git hooks cannot source plugin scripts); under contention a log can grow past 1 MB until the next run.
+  - User confirmed: **CONFIRMED 2026-12-23**
+
+- [x] **ADR-15 Reader: `git_status_audit.py --harness` with a new `_read_untrusted_jsonl` (binary read, 8 KiB line cap, `errors="replace"`, dict and type checks, rotated files included) and `_display_safe` (every character outside 0x20–0x7e → `?`); paths single-quoted after a fixed label; header names the file and says the paths are untrusted and a missing record proves nothing; the git-audit skill tells Claude to report, never follow, recorded paths**
+  - Rationale: a forged or corrupted line must not crash the listing or carry terminal escapes or instructions to the reader (PRD AC-9.6); the existing `--overrides` reader lacks these guards, and moving it over is a separate issue (one change, one fix).
+  - Trade-offs: two JSONL readers exist until the overrides issue is done.
+  - User confirmed: **CONFIRMED 2026-12-23**
 
 ## Quality Requirements
 
@@ -887,7 +1083,17 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 - [ ] WHEN a referenced file larger than 1 MiB (1 048 576 bytes) is reported, THE SYSTEM SHALL append "(size: <n> KiB)" (AC-8.2)
 - [ ] WHEN a harness record is a deletion, THE SYSTEM SHALL keep its tier and append "(deleted)" (PRD edge case)
 
-**PRD F9 (Could Have):** deferred per ADR-9; no system criteria in this spec.
+**Main Flow Criteria: [PRD F9 — audit trail, #345]**
+- [ ] WHEN a hook run prints a critical harness warning, THE SYSTEM SHALL append one record with ts, hook, op, range and the critical paths, listed by `git-audit --harness` in the same repository (AC-9.1)
+- [ ] WHEN the integrity gate reports a differing file, an unlisted executable or unreadable manifest lines, THE SYSTEM SHALL record each as a `tamper` entry with file and reason (at most 10 plus `tamper_total`; `hooks.manifest` for malformed manifest lines), also when the harness check is disabled or skipped (AC-9.2)
+- [ ] WHILE the gate status of a run is not `ok`, THE SYSTEM SHALL store that status in the record, and the listing SHALL mark the record `[unconfirmed]` and state that a missing record proves nothing (AC-9.3)
+- [ ] IF a run has neither a critical path nor a tamper entry, or has no path and repeats the gate status and tamper list of the repository's last record, THEN THE SYSTEM SHALL write no record (AC-9.4)
+- [ ] WHEN a run has more than 20 critical paths, THE SYSTEM SHALL record the first 20 in warning group order with `paths_total` and `truncated: true`; IF the line would exceed 3,500 bytes, THEN THE SYSTEM SHALL drop paths from the end until it fits (AC-9.5)
+- [ ] THE SYSTEM SHALL sanitise every recorded string to printable ASCII before escaping `\` and `"`, and the listing SHALL print only characters 0x20–0x7e with paths single-quoted under a fixed label, so that no recorded value adds, alters or hides a record (AC-9.6)
+- [ ] IF recording fails at any step, THEN THE SYSTEM SHALL print nothing and leave the hook's terminal output and exit status unchanged (AC-9.7)
+- [ ] WHEN the log reaches 1,024,000 bytes, THE SYSTEM SHALL rotate it to `.1`–`.3` before appending, and the listing SHALL read the rotated files too (AC-9.8)
+- [ ] WHEN `git-audit --harness` runs, THE SYSTEM SHALL show the newest 20 records of this repository, or the newest N with `--limit N` (AC-9.9)
+- [ ] WHEN no record exists for the repository, THE SYSTEM SHALL print one line saying so; every listing SHALL name the log file it reads (AC-9.10)
 
 ## Risks and Technical Debt
 
@@ -917,6 +1123,14 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 - `merge-base` with unrelated histories fails → fall back to `$1..$2`; in a shallow clone → SKIP.
 - Partial clones: export `GIT_NO_LAZY_FETCH=1` for every object read so the check never fetches.
 - Submodule gitlinks (mode 160000) have no blob: classify by path, never `cat-file` them.
+- F9: the render pipeline is a subshell, so its counters are gone afterwards → `harness_audit_paths` re-runs `_harness_merge "$dir"` before `_harness_check_run` removes `$dir`.
+- F9: post-merge runs gate and harness stage only when `$# -gt 0`, stale-branch always; under `set -u` an audit variable expanded outside that block on a manual run would kill the shell → keep mktemp, `_audit_stage` and `rm` inside the block.
+- F9: a linked worktree has its own log (data dir keyed by the toplevel basename); two repositories with the same basename share one log and its rotation. Documented, not fixed.
+- F9: bash 3.2 and bash 5.2 differ in `${v//pat/rep}` with backslashes and `&` (an unquoted replacement variable loses a backslash under 5.2) → lib-audit.sh escapes by prefix/suffix removal; still run lib-audit.bats under a real bash 3.2 before merging.
+- F9: `_resolve_data_dir` returns `…/cache`; the audit dir is `${dir%/cache}/audit`. Git hooks never get `CLAUDE_PLUGIN_DATA`, so the bash and Python derivations must stay identical (cache-path-parity.bats).
+- F9: one `printf >>` per record keeps an append whole only while the line is small → hard cap of 3,500 bytes.
+- F9: sanitise before escaping. After `_harness_sanitize_into` only printable ASCII is left, so escaping `\` and `"` makes valid JSON; escaping first would let a `\ooo` sequence be misread.
+- F9: the gate block must stay byte-identical in both entry files (githooks_post_checkout.bats); edit both copies together.
 
 ## Glossary
 
@@ -938,7 +1152,7 @@ Terminal output only; layout fixed in "Example: Warning layout". No GUI. Known l
 | merge-base | Best common ancestor of two commits | post-checkout range start |
 | Plumbing | Stable, script-oriented git commands (`diff-tree`, `diff-index`, `cat-file`) | Change Collector |
 | Manifest | File of blob ids of installed hook files, written by setup | Integrity Gate |
-| Bundle marker | `tcs-git-helpers-version` content (`h14`) | Versioning, drift check |
+| Bundle marker | `tcs-git-helpers-version` content (`h14` at first release, `h17` with F9) | Versioning, drift check |
 
 ### API/Interface Terms
 

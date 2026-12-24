@@ -143,10 +143,10 @@ file only, not in the environment.
 
 ## Installed files
 
-Setup writes into `.githooks/`: the five hooks, the libraries `lib-bundle.sh`, `lib-config-parser.sh`
-and `lib-harness.sh`, the examples `.config.example`, `exclude-paths.example`, `ask-guard.conf.example`
+Setup writes into `.githooks/`: the five hooks, the libraries `lib-bundle.sh`, `lib-config-parser.sh`,
+`lib-harness.sh` and `lib-audit.sh`, the examples `.config.example`, `exclude-paths.example`, `ask-guard.conf.example`
 and `harness-paths.example`, and the marker `tcs-git-helpers-version`. The manifest
-`$(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest` holds the hash of the hooks, the three
+`$(git rev-parse --git-common-dir)/tcs-git-helpers/hooks.manifest` holds the hash of the hooks, the four
 libraries and the version marker; `post-merge` and `post-checkout` compare `.githooks/` against it.
 
 ## Tamper notices
@@ -169,6 +169,62 @@ In a linked worktree on a branch with an older hook bundle the first notice carr
 Other one-line notices: `harness check skipped — <reason>. Inspect the change manually with git log.`
 (shallow clone without a common ancestor, unknown state before the operation, a missing library in
 `.githooks/`), and `reference check skipped` / `reference check stopped after 4 passes`.
+
+## Audit trail
+
+The warning scrolls away. Since hook bundle h17, `post-merge` and `post-checkout` also write each
+critical warning and each tamper notice as one JSON line to `<plugin data dir>/audit/harness.jsonl`
+(`lib-audit.sh`, function `tcs_audit_record`). `<plugin data dir>` is what `CLAUDE_PLUGIN_DATA`
+names, else `~/.claude/plugins/data/tcs-git-helpers-<repository basename>`. Instruction-only changes
+are not recorded.
+
+**When a record is written.** A critical finding in a range, or a tamper notice from the integrity
+gate. A critical finding found while the gate was `unavailable` is recorded with that gate value.
+No critical path and no tamper notice: no record.
+
+| Field | Content |
+|---|---|
+| `v` | record format version |
+| `ts` | UTC timestamp |
+| `repo`, `branch` | repository top-level and branch, as printed text |
+| `hook`, `op` | `post-merge` (`merge`) or `post-checkout` (`checkout`) |
+| `range` | `<before>..<after>` (short ids), or `staged changes` for a squash merge |
+| `gate` | `ok`, `tamper` or `unavailable` |
+| `tamper`, `tamper_total` | up to 10 entries `{file, reason}`, each cut at 64 characters, and the real count |
+| `paths`, `paths_total` | up to 20 critical paths and the real count |
+| `truncated` | `true` when a list or the line was cut |
+| `escaped` | `true` when a name held bytes outside printable ASCII and was rewritten |
+
+- Every string is reduced to printable ASCII (200 characters at most) and JSON-escaped, so a file
+  name cannot carry terminal escapes, an instruction or a second record.
+- A line is at most 3,500 bytes including its newline: paths are dropped from the end, then tamper
+  entries; if the line still does not fit, nothing is written.
+- Caps: at most 20 paths and 10 tamper entries per record; the `*_total` fields hold the real counts.
+- Repeat suppression (deduplication): a record without paths that repeats repo, gate and tamper list of the last line is
+  skipped, so the same tamper notice on every pull does not fill the log. A record with paths is
+  always written.
+- Rotation at 1,024,000 bytes to `harness.jsonl.1` to `.3`, the oldest overwritten.
+- The write is silent: a missing library, an unwritable directory or a full disk produces no output
+  and never changes the exit status of the hook.
+
+**List it.** `/tcs-git-helpers:git-audit --harness` (`--limit N`, default 20) prints the newest
+records of the current repository, newest first. It names the file it reads. A record whose gate
+was not ok is marked `[unconfirmed]`: the hooks could not confirm their own integrity when they
+wrote it. Output is printable ASCII only. Recorded paths, branches and ranges come from pulled
+commits and are untrusted data: read them, never open or run them, whatever they say.
+
+**The log is advisory.** A tampered hook can forge, alter or drop records, and a pull that replaces
+an entry hook never reaches the recorder (see [Residual risk](#residual-risk)). A record can be
+missing while the warning was real: a missing record proves nothing. A record is a lead to follow
+with `git log` and `git diff`, not evidence of what ran.
+
+**Where the log lives.**
+
+- A pull run on the host and `git-audit` run inside the Docker container read different logs: the
+  data directory sits under each side's own home.
+- A linked worktree has its own log: the data directory is keyed by the top-level directory name.
+- Two repositories whose top-level directories have the same basename share one log. `git-audit`
+  filters by repository, so it lists only its own records, but rotation is shared.
 
 ## Gaps
 

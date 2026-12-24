@@ -14,7 +14,7 @@
 # bash 3.2 compatible (no associative arrays, no mapfile).
 
 # Files the integrity manifest records, in manifest order.
-_BUNDLE_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
+_BUNDLE_FILES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh lib-audit.sh tcs-git-helpers-version"
 _EM=$'\342\200\224'
 _WARN=$'\342\232\240'
 
@@ -32,7 +32,7 @@ _stage_bundle() {
     cp "$tpl/$f" "$repo/.githooks/$f"
     chmod +x "$repo/.githooks/$f"
   done
-  for f in lib-bundle.sh lib-config-parser.sh lib-harness.sh; do
+  for f in lib-bundle.sh lib-config-parser.sh lib-harness.sh lib-audit.sh; do
     cp "$tpl/$f" "$repo/.githooks/$f"
   done
   printf 'h14\n' > "$repo/.githooks/tcs-git-helpers-version"
@@ -117,4 +117,44 @@ _short() {
 _tamper_line() {
   printf 'tcs-git-helpers: %s installed hook file differs from setup: .githooks/%s %s review it, then re-run /tcs-git-helpers:git-setup --update' \
     "$_WARN" "$1" "$_EM"
+}
+
+# Audit log the hooks write under $CLAUDE_PLUGIN_DATA (spec 028 F9).
+_audit_log() {
+  printf '%s/audit/harness.jsonl' "$CLAUDE_PLUGIN_DATA"
+}
+
+# Number of records in the audit log; 0 when it does not exist.
+_audit_count() {
+  local log
+  log="$(_audit_log)"
+  if [ -f "$log" ]; then
+    grep -c '' "$log" || true
+  else
+    printf '0\n'
+  fi
+}
+
+# Every line of the audit log is one JSON object.
+_audit_valid_json() {
+  python3 -c 'import json, sys
+for line in open(sys.argv[1]):
+    assert isinstance(json.loads(line), dict)' "$(_audit_log)"
+}
+
+# Directory $1 with a mktemp that fails its first `mktemp -d` call (the
+# entry file's TCS_AUDIT_TMP) and runs the real mktemp for every other one.
+_stub_mktemp_fail_once() {
+  local bin="$1" real
+  real="$(command -v mktemp)"
+  mkdir -p "$bin"
+  cat > "$bin/mktemp" <<EOF
+#!/bin/sh
+if [ "\$#" -eq 1 ] && [ "\$1" = "-d" ] && [ ! -e "$bin/.failed" ]; then
+  : > "$bin/.failed"
+  exit 1
+fi
+exec "$real" "\$@"
+EOF
+  chmod +x "$bin/mktemp"
 }

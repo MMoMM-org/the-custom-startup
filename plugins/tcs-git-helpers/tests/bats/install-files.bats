@@ -254,7 +254,7 @@ _run_install() {
 # and the integrity manifest (ADR-6)
 # ---------------------------------------------------------------------------
 
-_MANIFEST_ENTRIES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh tcs-git-helpers-version"
+_MANIFEST_ENTRIES="post-merge post-checkout pre-commit pre-push commit-msg lib-bundle.sh lib-config-parser.sh lib-harness.sh lib-audit.sh tcs-git-helpers-version"
 
 @test "IF6 installs five hooks executable incl post-checkout" {
   _run_install
@@ -273,6 +273,17 @@ _MANIFEST_ENTRIES="post-merge post-checkout pre-commit pre-push commit-msg lib-b
   [ "$status" -eq 0 ]
 }
 
+@test "IF7 lib-audit.sh is byte-equal to template and in the manifest (spec 028 F9)" {
+  _run_install
+  [ "$status" -eq 0 ]
+  run cmp "$TEMPLATES/lib-audit.sh" "$REPO/.githooks/lib-audit.sh"
+  [ "$status" -eq 0 ]
+  local manifest id
+  manifest="$(_common_dir "$REPO")/tcs-git-helpers/hooks.manifest"
+  id="$(git -C "$REPO" hash-object --no-filters .githooks/lib-audit.sh)"
+  grep -qxF "$id lib-audit.sh" "$manifest"
+}
+
 @test "IF6 harness-paths.example installed" {
   _run_install
   [ "$status" -eq 0 ]
@@ -282,13 +293,13 @@ _MANIFEST_ENTRIES="post-merge post-checkout pre-commit pre-push commit-msg lib-b
   _lacks "$(cat "$REPO/.githooks/harness-paths.example")" "__TCS_GIT_HELPERS_VERSION__"
 }
 
-@test "IF6 manifest written under git common dir with 9 entries" {
+@test "IF6 manifest written under git common dir with 10 entries" {
   _run_install
   [ "$status" -eq 0 ]
   local manifest
   manifest="$(_common_dir "$REPO")/tcs-git-helpers/hooks.manifest"
   [ -f "$manifest" ]
-  [ "$(wc -l < "$manifest" | tr -d ' ')" -eq 9 ]
+  [ "$(wc -l < "$manifest" | tr -d ' ')" -eq 10 ]
   # Every line is "<40-hex blob id> <name>", nothing else (no comments).
   [ "$(grep -cvE '^[0-9a-f]{40} [A-Za-z0-9._-]+$' "$manifest")" -eq 0 ]
   local names expected

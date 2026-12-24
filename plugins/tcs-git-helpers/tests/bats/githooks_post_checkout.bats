@@ -46,6 +46,9 @@ setup() {
   export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   export GIT_AUTHOR_DATE="2026-01-01T00:00:00+0000"
   export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+  # The audit stage (F9) writes under the plugin data dir; without this it
+  # would derive one from the real $HOME.
+  export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/plugin-data"
 
   SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/tcs-post-checkout.XXXXXX")"
   UP="$SCRATCH/upstream"
@@ -374,4 +377,168 @@ _squash_merged_feat() {
   _has "$merge_gate" "_tcs_integrity_gate() {"
   _has "$merge_gate" "# <<< tcs-git-helpers integrity gate <<<"
   [ "$merge_gate" = "$checkout_gate" ]
+}
+
+@test "_audit_stage byte-identical in post-merge and post-checkout" {
+  local merge_stage checkout_stage
+  merge_stage="$(sed -n '/^_audit_stage() {$/,/^}$/p' "$TPL/post-merge")"
+  checkout_stage="$(sed -n '/^_audit_stage() {$/,/^}$/p' "$TPL/post-checkout")"
+
+  [ -n "$merge_stage" ]
+  _has "$merge_stage" "tcs_audit_record"
+  [ "$(printf '%s\n' "$merge_stage" | tail -n 1)" = "}" ]
+  [ "$merge_stage" = "$checkout_stage" ]
+}
+
+# ---------------------------------------------------------------------------
+# Audit trail of harness warnings (spec 028 F9, #345; SDD ADR-11,
+# Internal API Changes: TCS_AUDIT_TMP, _audit_stage). Records land in
+# $CLAUDE_PLUGIN_DATA/audit/harness.jsonl (sandboxed by setup).
+# ---------------------------------------------------------------------------
+
+# Run the installed post-checkout by hand for the switch $BASE -> origin/x.
+_run_switch_to_x() {
+  run --separate-stderr bash -c 'cd "$1" && bash .githooks/post-checkout "$2" "$3" 1' \
+    _ "$REPO" "$BASE" "$(git -C "$REPO" rev-parse origin/x)"
+}
+
+@test "audit: switch with a critical change writes one record with hook, op and range (AC-9.1)" {
+  _install_bundle
+  _fetched_branch_with_mcp
+  export TCS_AUDIT_NOW="2026-12-23T10:15:02Z"
+
+  git -C "$REPO" checkout -q x
+
+  _assert_ran_once_clean post-checkout
+  _has "$hook_err" "critical: '.mcp.json'"
+  [ "$(_audit_count)" -eq 1 ]
+  _audit_valid_json
+  local rec
+  rec="$(cat "$(_audit_log)")"
+  _has "$rec" '"ts":"2026-12-23T10:15:02Z"'
+  _has "$rec" '"branch":"x"'
+  _has "$rec" "\"hook\":\"post-checkout\",\"op\":\"checkout\",\"range\":\"$(_short "$BASE")..$(_short x)\",\"gate\":\"ok\""
+  _has "$rec" '"paths":[".mcp.json"],"paths_total":1'
+}
+
+@test "audit: lib tamper records the tamper entry, also with the harness check disabled (AC-9.2)" {
+  _up_commit ".githooks/.config" 'TCS_ENABLE_HARNESS_CHECK=0'
+  git -C "$REPO" pull -q --ff-only origin main
+  _install_bundle
+  printf '# planted\n' >> "$REPO/.githooks/lib-harness.sh"
+  _fetched_branch_with_mcp
+
+  git -C "$REPO" checkout -q x
+
+  _assert_ran_once_clean post-checkout
+  [ "${hook_err_lines[0]}" = "$(_tamper_line lib-harness.sh)" ]
+  _has "$hook_err" "harness check disabled"
+  _lacks "$hook_err" "critical:"
+  [ "$(_audit_count)" -eq 1 ]
+  _audit_valid_json
+  local rec
+  rec="$(cat "$(_audit_log)")"
+  _has "$rec" '"op":"checkout","range":"","gate":"tamper","tamper":[{"file":"lib-harness.sh","reason":"differs"}],"tamper_total":1'
+  _has "$rec" '"paths":[],"paths_total":0'
+}
+
+@test "audit: instruction-only switch writes no record (AC-9.4)" {
+  _install_bundle
+  git -C "$UP" checkout -q -b x
+  _up_commit "CLAUDE.md" '# steer'
+  git -C "$UP" checkout -q main
+  git -C "$REPO" fetch -q origin
+
+  git -C "$REPO" checkout -q x
+
+  _assert_ran_once_clean post-checkout
+  _has "$hook_err" "agent instruction files changed"
+  [ "$(_audit_count)" -eq 0 ]
+}
+
+@test "audit: unwritable data dir and failing mktemp leave stderr and status unchanged (AC-9.7)" {
+  _install_bundle
+  _fetched_branch_with_mcp
+  local base="$CLAUDE_PLUGIN_DATA" want_err
+
+  # Recording works.
+  _run_switch_to_x
+  [ "$status" -eq 0 ]
+  [ "$(_audit_count)" -eq 1 ]
+  want_err="$stderr"
+  _has "$want_err" "critical: '.mcp.json'"
+
+  # Data dir not creatable: a file sits where the directory would go.
+  export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/blocked"
+  printf 'x\n' > "$CLAUDE_PLUGIN_DATA"
+  _run_switch_to_x
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$stderr" = "$want_err" ]
+
+  # The entry file's mktemp -d fails: no hand-off directory.
+  export CLAUDE_PLUGIN_DATA="$base"
+  _stub_mktemp_fail_once "$BATS_TEST_TMPDIR/stub"
+  export PATH="$BATS_TEST_TMPDIR/stub:$PATH"
+  _run_switch_to_x
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$stderr" = "$want_err" ]
+  [ -e "$BATS_TEST_TMPDIR/stub/.failed" ]
+  [ "$(_audit_count)" -eq 1 ]
+}
+
+@test "audit: a TCS_AUDIT_TMP from the environment is ignored and the own one removed" {
+  _install_bundle
+  _fetched_branch_with_mcp
+  local planted="$BATS_TEST_TMPDIR/planted" hooktmp="$BATS_TEST_TMPDIR/hooktmp"
+  mkdir -p "$planted" "$hooktmp"
+  printf '1\t0\tforged..range\n.forged/path\n' > "$planted/paths"
+  export TCS_AUDIT_TMP="$planted"
+  export TMPDIR="$hooktmp"
+
+  git -C "$REPO" checkout -q x
+
+  _assert_ran_once_clean post-checkout
+  [ "$(_audit_count)" -eq 1 ]
+  local rec
+  rec="$(cat "$(_audit_log)")"
+  _lacks "$rec" "forged"
+  _has "$rec" '"paths":[".mcp.json"]'
+  [ -f "$planted/paths" ]
+  [ -z "$(ls -A "$hooktmp")" ]
+}
+
+@test "audit: gate ok without a critical change does not start the audit subshell" {
+  _install_bundle
+  printf ': > "%s/audit-sourced"\n' "$BATS_TEST_TMPDIR" >> "$REPO/.githooks/lib-audit.sh"
+  _write_manifest
+  git -C "$REPO" checkout -q -b feat
+  _commit "CLAUDE.md" '# mine'
+  _reset_capture
+
+  git -C "$REPO" checkout -q main
+
+  _assert_ran_once_clean post-checkout
+  [ ! -e "$BATS_TEST_TMPDIR/audit-sourced" ]
+
+  # Control: a critical change does source lib-audit.sh.
+  _fetched_branch_with_mcp
+  git -C "$REPO" checkout -q x
+  [ -e "$BATS_TEST_TMPDIR/audit-sourced" ]
+}
+
+@test "audit: file checkout and worktree add write no record" {
+  _install_bundle
+  _fetched_branch_with_mcp
+
+  git -C "$REPO" checkout -q origin/x -- .mcp.json
+  _assert_ran_once_clean post-checkout
+  [ -f "$REPO/.mcp.json" ]
+
+  _reset_capture
+  git -C "$REPO" worktree add -q "$SCRATCH/wt" -b wt-x origin/x
+  _assert_ran_once_clean post-checkout
+
+  [ "$(_audit_count)" -eq 0 ]
 }

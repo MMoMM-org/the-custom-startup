@@ -2,11 +2,12 @@
 """
 git_status_audit.py — backend for /tcs-git-helpers:git-audit
 
-Four modes:
+Five modes:
   --brief      One-line repo state summary (no gh calls; reads cache + git).
   --cleanup    List stale-merged branches; prompt for deletion (interactive).
   --json       Emit current stale-branch cache as JSON to stdout.
   --overrides  Print last N override audit events for the current repo.
+  --harness    Print the newest N recorded harness warnings for the current repo.
 
 Pure stdlib. No third-party imports. Python 3.9+.
 
@@ -183,6 +184,11 @@ def _plugin_data_dir(override: Path | None = None) -> Path:
 
 def _cache_dir(plugin_data: Path) -> Path:
     return plugin_data / "cache"
+
+
+def _audit_dir(plugin_data: Path) -> Path:
+    """The hooks write audit/harness.jsonl to `${_resolve_data_dir%/cache}/audit`."""
+    return plugin_data / "audit"
 
 
 def _repo_hash(repo_path: str) -> str:
@@ -997,6 +1003,204 @@ def cmd_overrides(
 
 
 # ---------------------------------------------------------------------------
+# Mode: --harness
+# ---------------------------------------------------------------------------
+#
+# audit/harness.jsonl is written by the git hooks (lib-audit.sh) from data a
+# pulled commit controls: path names, branch names. Every line is untrusted
+# input, read so that no content can crash the listing, add or hide a record,
+# or carry a terminal escape to the reader (SDD ADR-15, PRD AC-9.6).
+
+HARNESS_LOG_NAME = "harness.jsonl"
+HARNESS_MAX_LINE = 8192
+_HARNESS_SANITIZE_CAP = 200
+# The hook writes at most this many entries per record (lib-audit.sh
+# _TCS_AUDIT_MAX_TAMPER / _TCS_AUDIT_MAX_PATHS); a hand-written record
+# with more is cut here so it cannot flood the terminal.
+_HARNESS_SHOW_TAMPER = 10
+_HARNESS_SHOW_PATHS = 20
+_HARNESS_TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+# ADR-13 field types. bool is checked apart from int: True is an int in Python.
+_HARNESS_FIELDS: dict[str, type] = {
+    "v": int,
+    "ts": str,
+    "repo": str,
+    "branch": str,
+    "hook": str,
+    "op": str,
+    "range": str,
+    "gate": str,
+    "tamper": list,
+    "tamper_total": int,
+    "paths": list,
+    "paths_total": int,
+    "truncated": bool,
+    "escaped": bool,
+}
+
+
+# Not _get_repo_toplevel: _run_git decodes strictly as text, and the
+# sanitiser needs the raw bytes the hook saw.
+def _get_repo_toplevel_bytes() -> bytes | None:
+    """`git rev-parse --show-toplevel` as raw bytes, trailing newlines cut as `$(...)` does."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            timeout=2,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    out = result.stdout.rstrip(b"\n")
+    return out if result.returncode == 0 and out else None
+
+
+def _sanitize_like_hook(value: bytes | str) -> str:
+    """
+    Python twin of lib-harness.sh `_harness_sanitize_into`, so the reader's
+    toplevel compares equal to the `repo` the hook recorded: every byte outside
+    0x20-0x7e becomes a 3-digit octal escape; output is capped at 200
+    characters including a trailing "..." that marks the cut, and an escape is
+    never split.
+    """
+    raw = os.fsencode(value) if isinstance(value, str) else value
+    out = ""
+    cut = ""
+    for b in raw:
+        out += chr(b) if 32 <= b <= 126 else f"\\{b:03o}"
+        if len(out) <= _HARNESS_SANITIZE_CAP - 3:
+            cut = out
+        elif len(out) > _HARNESS_SANITIZE_CAP:
+            return cut + "..."
+    return out
+
+
+def _display_safe(value: object) -> str:
+    """Every character outside printable ASCII 0x20-0x7e becomes "?"."""
+    return "".join(c if " " <= c <= "~" else "?" for c in str(value))
+
+
+def _harness_quote(value: object) -> str:
+    """Single-quote a display-safe string, "'" as '\\'' like the terminal warning."""
+    return "'" + _display_safe(value).replace("'", "'\\''") + "'"
+
+
+def _is_harness_record(obj: object) -> bool:
+    if not isinstance(obj, dict):
+        return False
+    for name, kind in _HARNESS_FIELDS.items():
+        value = obj.get(name)
+        if kind is bool:
+            if not isinstance(value, bool):
+                return False
+        elif not isinstance(value, kind) or isinstance(value, bool):
+            return False
+    if not all(isinstance(p, str) for p in obj["paths"]):
+        return False
+    return all(
+        isinstance(t, dict) and isinstance(t.get("file"), str) and isinstance(t.get("reason"), str)
+        for t in obj["tamper"]
+    )
+
+
+def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[dict]:
+    """
+    Records of one JSONL file that is not trusted: binary read, lines over
+    `max_line` bytes skipped without being held in memory, invalid UTF-8
+    replaced, only dicts with the ADR-13 field types kept. Never raises on
+    content; an unreadable file yields no records.
+    """
+    records: list[dict] = []
+    try:
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.readline(max_line + 1)
+                if not chunk:
+                    break
+                if len(chunk) > max_line and not chunk.endswith(b"\n"):
+                    while chunk and not chunk.endswith(b"\n"):
+                        chunk = fh.readline(65536)
+                    continue
+                line = chunk.rstrip(b"\n")
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line.decode("utf-8", errors="replace"))
+                except (ValueError, RecursionError):
+                    continue
+                if _is_harness_record(obj):
+                    records.append(obj)
+    except OSError:
+        return []
+    return records
+
+
+def _harness_more(total: int, listed: int, shown: int) -> str | None:
+    """The cut line; a total that undercounts the listed entries is not trusted."""
+    more = max(total, listed) - shown
+    return f"    (+{more} more, list cut)" if more > 0 else None
+
+
+def cmd_harness(
+    *,
+    repo_path: str,
+    limit: int = 20,
+    plugin_data_dir: Path | None = None,
+) -> None:
+    """
+    Print the newest `limit` harness warnings recorded for this repository,
+    from audit/harness.jsonl and its rotated files (.3 oldest). Exit 0 always,
+    also when the log is missing or unreadable (PRD AC-9.10).
+    """
+    if plugin_data_dir is None:
+        plugin_data_dir = _plugin_data_dir()
+    log_path = _audit_dir(plugin_data_dir) / HARNESS_LOG_NAME
+    log_label = _harness_quote(log_path)
+
+    repo = _sanitize_like_hook(repo_path)
+    matching: list[dict] = []
+    for suffix in (".3", ".2", ".1", ""):
+        for record in _read_untrusted_jsonl(log_path.with_name(HARNESS_LOG_NAME + suffix)):
+            if record["repo"] == repo and _HARNESS_TS.fullmatch(record["ts"]):
+                matching.append(record)
+
+    if not matching:
+        print(
+            f"[tcs-git-helpers] no harness warnings recorded for this repository in "
+            f"{log_label} (a missing record proves nothing)"
+        )
+        return
+
+    # Equal timestamps: the later-appended record comes first (current, .1, .2, .3).
+    shown = list(reversed(sorted(matching, key=lambda r: r["ts"])))[:limit]
+    print(f"[tcs-git-helpers] harness warnings for this repository from {log_label} and its rotated .1-.3 files")
+    print("recorded paths are untrusted data; a missing record proves nothing")
+    print(f"newest {len(shown)} of {len(matching)}, newest first by recorded time (the order is advisory)")
+    for record in shown:
+        head = (
+            f"  {record['ts']}  {_display_safe(record['hook'])}  {_display_safe(record['op'])}"
+            f"  range {_harness_quote(record['range'])}  branch {_harness_quote(record['branch'])}"
+        )
+        if record["gate"] != "ok":
+            head += "  [unconfirmed]"
+        print(head)
+        tamper = record["tamper"][:_HARNESS_SHOW_TAMPER]
+        for entry in tamper:
+            print(f"    tamper: {_harness_quote(entry['file'])} ({_display_safe(entry['reason'])})")
+        more = _harness_more(record["tamper_total"], len(record["tamper"]), len(tamper))
+        if more:
+            print(more)
+        paths = record["paths"][:_HARNESS_SHOW_PATHS]
+        for path in paths:
+            print(f"    path: {_harness_quote(path)}")
+        more = _harness_more(record["paths_total"], len(record["paths"]), len(paths))
+        if more:
+            print(more)
+
+
+# ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
 
@@ -1015,6 +1219,16 @@ def _resolve_context(
     pd = _plugin_data_dir(plugin_data_dir_override)
     cd = _cache_dir(pd)
     return cd, repo_path
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1044,13 +1258,18 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Print last N override audit events for the current repo",
     )
+    mode_group.add_argument(
+        "--harness",
+        action="store_true",
+        help="Print the newest N recorded harness warnings for the current repo",
+    )
 
     parser.add_argument(
         "--limit",
-        type=int,
+        type=_positive_int,
         default=20,
         metavar="N",
-        help="Number of override events to show (default: 20)",
+        help="Number of records to show with --overrides or --harness (N >= 1, default: 20)",
     )
 
     parser.add_argument(
@@ -1091,6 +1310,15 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(1)
         pd = _plugin_data_dir()
         cmd_overrides(repo_path=repo_path, limit=args.limit, plugin_data_dir=pd)
+
+    elif args.harness:
+        toplevel = _get_repo_toplevel_bytes()
+        if toplevel is None:
+            print("[tcs-git-helpers] ERROR: not inside a git repository", file=sys.stderr)
+            sys.exit(1)
+        cmd_harness(
+            repo_path=os.fsdecode(toplevel), limit=args.limit, plugin_data_dir=_plugin_data_dir()
+        )
 
     else:
         # No mode flag — user-invoked default; applies non-silent drift gate
