@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **tcs-git-helpers cleanup hints name the hook or plugin update `git-audit --cleanup` needs first
   (#341).** The SessionStart brief, the nudge after `gh pr merge` and the refusal itself now say
   what to update, then to run the cleanup.
+- **tcs-git-helpers `git-setup --with-gha` always recognises its own `pr-title-check.yml`.** The
+  header test piped `head` into `grep -q` under `pipefail`, so `head` could die of SIGPIPE and the
+  plugin's own workflow be left stale as a foreign file. Update the plugin; no `git-setup --update`
+  needed.
 
 ### Changed
 
