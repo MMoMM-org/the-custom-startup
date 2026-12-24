@@ -1,6 +1,6 @@
 ---
 title: "Warn when a pull changes agent harness files"
-status: in_progress
+status: completed
 version: "1.0"
 ---
 
@@ -146,7 +146,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 - [x] [Phase 1: Harness library core](phase-1.md)
 - [x] [Phase 2: Hook integration and installation](phase-2.md)
 - [x] [Phase 3: Attack corpus, documentation and final validation](phase-3.md)
-- [ ] [Phase 4: Audit trail of harness warnings (F9, #345)](phase-4.md)
+- [x] [Phase 4: Audit trail of harness warnings (F9, #345)](phase-4.md)
 
 ---
 
