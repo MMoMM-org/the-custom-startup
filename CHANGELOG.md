@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — dev tooling
+
+### Added
+
+- **`./scripts/dev/test.sh` writes a log of every run.** Each pytest/bats run leaves
+  `.test-logs/<stamp>-<target>-<pid>/` (gitignored) with `env.txt` (commit, OS, the bash the bats
+  suites run under, tool versions), `pytest.log`, `bats.tap` and `summary.txt` with only the failing
+  tests, which is also printed at the end. `.test-logs/latest` points at the newest run; the last 20
+  are kept.
+
 ## [Unreleased] — tcs-git-helpers harness check
 
 ### Added
