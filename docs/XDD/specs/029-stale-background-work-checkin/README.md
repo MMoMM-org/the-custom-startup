@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-24 |
-| **Current Phase** | SDD |
+| **Current Phase** | PLAN |
 | **Decomposition tier** | {{DECOMPOSITION_TIER}} |
 | **Model tier** | {{MODEL_TIER}} |
 | **Last Updated** | 2026-12-25 |
@@ -15,7 +15,7 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | 7 features (5 Must, 2 Should) + 2 Could, 32 ACs; approved 2026-12-25 |
-| solution.md | pending | |
+| solution.md | completed | ADR-1..8 confirmed, 20 EARS criteria; approved 2026-12-25 |
 | plan/ | pending | |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -36,6 +36,7 @@
 | 2026-12-25 | Subagents: brief rule in implement-incremental/implement-direct + PreToolUse guard refusing `run_in_background` inside subagents; SDD to evaluate SubagentStop for the 180 s auto-background gap | User chose the recommended option |
 | 2026-12-25 | Re-arm cap: back-off 20, 40, 80 min, then every 80 min, up to about 4 h; then one report and no re-arm until the next user prompt; interval configurable, 0 = off | User chose the recommended option |
 | 2026-12-25 | PRD approved | 7 features, 32 ACs. Open for the SDD: how a `-p` session is recognised at end of turn (spike); whether in-process teammates count as subagents for the guard |
+| 2026-12-25 | SDD ADRs confirmed: ADR-1 two scripts in tcs-helper (bg_checkin.py, subagent_bg_guard.sh); ADR-2 hook hands Claude a ready CronCreate call, marker `[tcs-bg-checkin]`; ADR-3 per-session back-off state reset by the owner's prompt; ADR-4 `[tcs] bg_checkin_minutes`, guard override env-only `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1`; ADR-5 `-p` signal by spike, arm anyway without one; ADR-6 guard covers all agent_id callers incl. in-process teammates; ADR-7 other crons count if they fire within the interval; ADR-8 Feature 9 dropped (task list has no owner field), Feature 8 deferred | User chose the recommended option for each |
 
 ## Context
 
