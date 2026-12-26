@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.2"
+version: "1.3"
 ---
 
 # Solution Design Document
@@ -181,7 +181,7 @@ inbound:
   - name: "Stop hook input"
     type: JSON on stdin
     format: Claude Code hook input
-    data_flow: "session_id, cwd, stop_hook_active, agent_id (key absent in the main session; documented, not observed in a subagent Stop in T1.1), background_tasks[] {id, type, status, description, command (shell) or agent_type (subagent)}, session_crons[] {id, schedule, recurring, prompt} (always [] in T1.1; entry fields documented, not observed). Observed in T1.1: type \"shell\" or \"subagent\", status \"running\"; a `claude -p` Stop carries the same keys"
+    data_flow: "session_id, cwd, stop_hook_active, agent_id (key absent in the main session; documented, not observed in a subagent Stop in T1.1), background_tasks[] {id, type, status, description, command (shell) or agent_type (subagent)}, session_crons[] {id, schedule, recurring, prompt, next_fire_at} (always [] in T1.1; one entry observed 2026-12-26 in an interactive session, a one-shot CronCreate check-in: {"id": "<id>", "schedule": "35 14 26 12 *", "recurring": false, "prompt": "<prompt>", "next_fire_at": <epoch ms>}; `next_fire_at` is not in the hooks docs). Observed in T1.1: type \"shell\" or \"subagent\", status \"running\"; a `claude -p` Stop carries the same keys"
   - name: "PreToolUse hook input (Bash)"
     type: JSON on stdin
     data_flow: "agent_id (present only inside a subagent or in-process teammate), tool_name, tool_input.run_in_background"
@@ -379,7 +379,7 @@ def stop_decision(payload, now, base, state, interactive, cron_enabled):
     if not isinstance(tasks, list) or not isinstance(crons, list):
         return None                                           # AC-1.6
     if not any(isinstance(t, dict) for t in tasks):
-        state.end_window(); state.save()                      # AC-1.3, AC-3.3, AC-3.4
+        state.end_window(); state.save()                      # AC-1.3, AC-3.3, AC-3.4 (save() writes only if a window was open)
         return None
     if not interactive or not cron_enabled:     return None   # AC-1.5 (entrypoint starts with 'sdk-'), AC-1.8
     if base == 0:                               return None   # AC-6.2
@@ -517,10 +517,15 @@ sequenceDiagram
 - Supports the five standard fields with `*`, numbers, lists, ranges and `*/n` or `a-b/n` steps. Day-of-week 0 and 7 both mean Sunday.
 - Walks minute by minute in local time from `now + 1 min` up to `now + minutes` (at most 240 steps) and returns true at the first match.
 - Day-of-month and day-of-week combine with cron's OR rule only when both are restricted. When one is `*`, the other alone decides.
+- A DoM/DoW field counts as restricted unless it is literally `*`, so `*/n` counts as restricted. Vixie cron treats any field starting with `*` as unrestricted. The difference can only make a rare `*/n` schedule look like it fires sooner, which skips one hold. Accepted as is.
 
 **`_pinned_cron(t)`** converts the epoch `t` with `time.localtime(t)` and returns `f"{tm_min} {tm_hour} {tm_mday} {tm_mon} *"`.
 - Converting from a timestamp always yields a wall-clock time that exists. A spring-forward gap is skipped, and in a fall-back hour the first occurrence is used.
 - The scheduler may fire a pinned one-shot up to 90 s early at :00/:30, which is harmless here.
+
+**Idle stop and state:** a stop with nothing in flight writes the reset state only when a window was open (a missing file and a reset file both read as "no window"), so idle stops create no state file. Pruning of old state files runs on saves.
+
+**Pinned time of a pending check-in:** derived from `schedule` (nearest of last, this and next year; tested incl. DST and year end). `next_fire_at` is deliberately not used; using it is a possible later simplification, not part of spec 029.
 
 **Check-in detection:** `_is_checkin(c)` is true when `c['prompt']` is a string that starts with `MARKER`.
 
@@ -774,6 +779,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 - A check-in turn's own Stop sees the consumed cron gone. That is what makes re-arming work.
 - The `step` counter counts holds, not confirmed check-ins. If Claude ignores a hold, the next interval is still the longer one. This is accepted: it makes fewer check-ins, and the cap is unaffected.
 - A pinned expression `M H DoM Mon *` has no year. The one-shot is deleted after it fires. A missed one is treated as stale after 120 s and deleted at the next hold.
+- Observed 2026-12-26 (interactive session): a `session_crons` entry arrives with `recurring` as a bool, a one-shot schedule pinned as `M H DoM Mon *`, and an extra `next_fire_at` (epoch ms) that the hooks docs do not list. `bg_checkin.py` ignores `next_fire_at` on purpose and derives the time from `schedule`.
 - The guard must not use `set -e` or jq. A crash still exits 0.
 - `case` patterns are bash 3.2 safe. Do not use `[[ =~ ]]` with `\s`.
 - Tests isolate `HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_PLUGIN_DATA` and `TZ`. Time is injected with `TCS_BG_CHECKIN_NOW`.

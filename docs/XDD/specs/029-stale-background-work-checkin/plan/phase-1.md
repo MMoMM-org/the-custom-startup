@@ -37,7 +37,7 @@ phase: 1
 
 Delivers the arming hook, the subagent guard and the brief rule as tested units. Registration follows in phase 2.
 
-- [ ] **T1.1 Spike: session signals and real inputs** `[activity: research]` `[model: routine]`
+- [x] **T1.1 Spike: session signals and real inputs** `[activity: research]` `[model: routine]`
 
   1. Prime: read ADR-3, ADR-5 and the SDD Gotchas `[ref: SDD/Architecture Decisions]`.
   2. Test (capture). Each capture needs a throwaway hook that writes `env` and stdin to a file in the session scratchpad:
@@ -53,9 +53,9 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
      Then delete the captures from the scratchpad.
   4. Validate: the SDD names only keys observed in the captures; the fixture contains no real command, path or id; no capture file is left.
   5. Success:
-     - [ ] AC-1.5 has an observed check or the documented fallback `[ref: PRD/AC-1.5]`
-     - [ ] AC-3.3's owner-prompt clause is either backed by an observed field or dropped `[ref: PRD/AC-3.3]`
-     - [ ] A real-shape fixture exists `[ref: PRD/AC-1.9]`
+     - [x] AC-1.5 has an observed check or the documented fallback `[ref: PRD/AC-1.5]`
+     - [x] AC-3.3's owner-prompt clause is either backed by an observed field or dropped `[ref: PRD/AC-3.3]`
+     - [x] A real-shape fixture exists `[ref: PRD/AC-1.9]`
 
 - [x] **T1.2 Subagent background guard** `[activity: backend]` `[parallel: true]`
 
@@ -76,14 +76,14 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
   3. Implement: `plugins/tcs-helper/scripts/subagent_bg_guard.sh`. It is executable, starts with `#!/bin/bash`, is bash 3.2 safe, uses no `set -e` and no jq, and holds the deny JSON as one constant string.
   4. Validate: the bats file passes; `bash -n` passes; shellcheck is clean.
   5. Success:
-     - [ ] Agent callers with background Bash are refused with the alternatives `[ref: PRD/AC-4.1]`
-     - [ ] The main session and foreground calls pass `[ref: PRD/AC-4.2, AC-4.3]`
-     - [ ] Fail open `[ref: PRD/AC-4.4]`
-     - [ ] Forge-proof `[ref: PRD/AC-4.5]`
-     - [ ] Owner-only override `[ref: PRD/AC-4.6]`
-     - [ ] Reads no check-in setting `[ref: PRD/AC-6.4]`
+     - [x] Agent callers with background Bash are refused with the alternatives `[ref: PRD/AC-4.1]`
+     - [x] The main session and foreground calls pass `[ref: PRD/AC-4.2, AC-4.3]`
+     - [x] Fail open `[ref: PRD/AC-4.4]`
+     - [x] Forge-proof `[ref: PRD/AC-4.5]`
+     - [x] Owner-only override `[ref: PRD/AC-4.6]`
+     - [x] Reads no check-in setting `[ref: PRD/AC-6.4]`
 
-- [ ] **T1.3 Check-in arming hook** `[activity: backend]` `[parallel: true]`
+- [x] **T1.3 Check-in arming hook** `[activity: backend]` `[parallel: true]`
 
   1. Prime:
      - `[ref: SDD/Implementation Examples; Stop decision]` and its traced walkthrough
@@ -130,12 +130,12 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
      - The interactive check implements the T1.1 result: no output when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk-`; no placeholder function.
   4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_bg_checkin.py` is green; stdlib only.
   5. Success:
-     - [ ] Arming `[ref: PRD/AC-1.1–AC-1.9]`
-     - [ ] Check-in text `[ref: PRD/AC-2.1–AC-2.7]`
-     - [ ] Window and cap `[ref: PRD/AC-3.1–AC-3.4]`
-     - [ ] Config `[ref: PRD/AC-6.1–AC-6.3]`
-     - [ ] Coexistence `[ref: PRD/AC-7.1, AC-7.2]`
-     - [ ] The interactive check is the T1.1 result, or absent; no placeholder `[ref: SDD/ADR-5]`
+     - [x] Arming `[ref: PRD/AC-1.1–AC-1.9]`
+     - [x] Check-in text `[ref: PRD/AC-2.1–AC-2.7]`
+     - [x] Window and cap `[ref: PRD/AC-3.1–AC-3.4]`
+     - [x] Config `[ref: PRD/AC-6.1–AC-6.3]`
+     - [x] Coexistence `[ref: PRD/AC-7.1, AC-7.2]`
+     - [x] The interactive check is the T1.1 result, or absent; no placeholder `[ref: SDD/ADR-5]`
 
 - [x] **T1.4 Brief rule in the implement skills** `[activity: docs]` `[parallel: true]` `[model: routine]`
 
