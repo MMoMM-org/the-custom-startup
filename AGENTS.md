@@ -50,7 +50,8 @@ the-custom-startup/
 │   │
 │   ├── tcs-helper/               # Authoring, memory and session tooling (optional)
 │   │   ├── .claude-plugin/       # Plugin manifest (plugin.json)
-│   │   ├── hooks/hooks.json      # UserPromptSubmit, SessionStart, PreCompact, PostToolUse
+│   │   ├── hooks/hooks.json      # UserPromptSubmit, SessionStart, PreCompact, PostCompact,
+│   │   │                         #   PreToolUse, PostToolUse, PostToolBatch, Stop
 │   │   ├── scripts/              # Python hook scripts; shared code in scripts/lib/
 │   │   ├── templates/            # CLAUDE.md + memory templates (stacks: ts, go, python, cf, convex)
 │   │   ├── evals/                # claude plugin eval suites

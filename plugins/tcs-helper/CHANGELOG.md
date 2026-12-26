@@ -1,5 +1,22 @@
 # Changelog
 
+## [4.9.0] - 2026-12-26
+
+### Added
+
+- **Background check-ins (#366).** A new `Stop` hook, `scripts/bg_checkin.py`: when the main
+  session ends its turn with background work still running and nothing else will wake it in time,
+  it holds the turn once and has Claude schedule a one-shot check-in (`CronCreate`) with a constant
+  review prompt. Intervals back off 20, 40, 80, 80 minutes and end with one final report 240
+  minutes after the first. Tune or switch off with `[tcs] bg_checkin_minutes = <0..240>` in
+  `.claude/startup.toml` or `~/.claude/startup.toml` (0 = off, default 20). Skipped under
+  `claude -p`, the Agent SDK and `CLAUDE_CODE_DISABLE_CRON=1`.
+- **Subagent background guard (#366).** A new `PreToolUse(Bash)` hook,
+  `scripts/subagent_bg_guard.sh`, refuses `run_in_background` inside a subagent or in-process
+  teammate and names the foreground alternative. Only `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1`, set
+  when starting Claude Code, lifts it. See the README section "Background check-ins and the
+  subagent guard", including its limits.
+
 ## [4.8.1] - 2026-12-16
 
 ### Fixed

@@ -1,0 +1,35 @@
+{
+  "session_id": "<session-id>",
+  "transcript_path": "<transcript-path>",
+  "cwd": "<cwd>",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "permission_mode": "auto",
+  "prompt_id": "<prompt-id>",
+  "scratchpad_dir": "<scratchpad-dir>",
+  "model": "<model>",
+  "effort": {
+    "level": "medium"
+  },
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "last_assistant_message": "<message>",
+  "background_tasks": [
+    {
+      "id": "<task-id-1>",
+      "type": "shell",
+      "status": "running",
+      "description": "<description>",
+      "command": "<command>"
+    },
+    {
+      "id": "<task-id-2>",
+      "type": "subagent",
+      "status": "running",
+      "description": "<description>",
+      "agent_type": "general-purpose"
+    }
+  ],
+  "session_crons": []
+}
