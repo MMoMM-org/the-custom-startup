@@ -72,8 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in flight and nothing else wakes it in time, it holds the stop once and hands Claude a ready
   one-shot `CronCreate` call with a constant check-in prompt. Intervals back off from
   `[tcs] bg_checkin_minutes` (default 20, 0 = off) and end with one final report 240 minutes after
-  the first hold; `claude -p` and the Agent SDK are left alone. The hook is not in `hooks.json`
-  yet, so it changes nothing until it is registered.
+  the first hold; `claude -p` and the Agent SDK are left alone. A check-in pinned in the hour a
+  daylight-saving fall-back repeats still counts as scheduled at the second pass of that hour.
+  The hook is not in `hooks.json` yet, so it changes nothing until it is registered.
 
 - **The statusline and `/context-status` measure context against the auto-compact point (#332).**
   New tcs-helper skill `/context-status` prints one line, e.g. `Context: 310K of ~367K until

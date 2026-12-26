@@ -232,7 +232,8 @@ def _is_checkin(cron):
 
 
 def _pinned_time(schedule, now):
-    """Epoch of a pinned 'M H DoM Mon *' nearest to now (it carries no year); None otherwise."""
+    """Epoch of a pinned 'M H DoM Mon *' nearest to now (it carries no year); None otherwise.
+    Both occurrences of a wall-clock time repeated at a fall-back count (fold 0 and 1)."""
     fields = schedule.split() if isinstance(schedule, str) else []
     if len(fields) != 5 or fields[4] != '*' or not all(_DIGITS.fullmatch(f) for f in fields[:4]):
         return None
@@ -240,10 +241,11 @@ def _pinned_time(schedule, now):
     year = time.localtime(now).tm_year
     candidates = []
     for y in (year - 1, year, year + 1):
-        try:
-            candidates.append(datetime(y, month, day, hour, minute).timestamp())
-        except (ValueError, OverflowError, OSError):
-            pass
+        for fold in (0, 1):
+            try:
+                candidates.append(datetime(y, month, day, hour, minute, fold=fold).timestamp())
+            except (ValueError, OverflowError, OSError):
+                pass
     return min(candidates, key=lambda t: abs(t - now)) if candidates else None
 
 

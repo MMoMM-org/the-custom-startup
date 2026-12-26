@@ -334,6 +334,29 @@ def test_marker_cron_within_grace_is_still_pending(tmp_path):
     assert_silent(env.run(env.payload(crons=[checkin_cron('25 10 26 12 *')]), now=now))
 
 
+def test_pending_check_in_across_spring_forward(tmp_path):
+    env = Env(tmp_path)
+    t0 = at('2027-03-28 01:50')
+    pinned = cron_of(hold_reason(env.run(env.payload(crons=[]), now=t0)))
+    assert pinned == '10 3 28 3 *'
+    assert_silent(env.run(env.payload(crons=[checkin_cron(pinned)]), now=t0 + 5 * 60))
+    reason = hold_reason(env.run(env.payload(crons=[checkin_cron(pinned)]),
+                                 now=t0 + 20 * 60 + bg_checkin.STALE_GRACE + 1))
+    assert 'First call CronDelete for the missed check-in ck1. ' in reason
+
+
+def test_pending_check_in_across_fall_back(tmp_path):
+    """A hold at 02:50 CEST pins 02:10, which the wall clock reaches again as CET."""
+    env = Env(tmp_path)
+    t0 = at('2027-10-31 02:50')
+    pinned = cron_of(hold_reason(env.run(env.payload(crons=[]), now=t0)))
+    assert pinned == '10 2 31 10 *'
+    assert_silent(env.run(env.payload(crons=[checkin_cron(pinned)]), now=t0 + 5 * 60))
+    reason = hold_reason(env.run(env.payload(crons=[checkin_cron(pinned)]),
+                                 now=t0 + 20 * 60 + bg_checkin.STALE_GRACE + 1))
+    assert 'First call CronDelete for the missed check-in ck1. ' in reason
+
+
 def test_pending_check_in_across_year_end(tmp_path):
     env = Env(tmp_path)
     assert_silent(env.run(env.payload(crons=[checkin_cron('20 0 1 1 *')]),
@@ -440,6 +463,14 @@ def test_setting_zero_never_holds(tmp_path):
     assert not env.state_file.exists()
 
 
+def test_guard_override_does_not_stop_check_ins(tmp_path):
+    """AC-6.4: the subagent guard's override has no effect on arming."""
+    env = Env(tmp_path)
+    reason = hold_reason(env.run(extra={'CLAUDE_ALLOW_SUBAGENT_BACKGROUND': '1'}))
+    assert interval_of(reason) == 20
+    assert env.state()['step'] == 1
+
+
 @pytest.mark.parametrize('setting', [None, 'abc', '241', '-5', '"20"', '1.5'])
 def test_absent_or_invalid_setting_uses_20(tmp_path, setting):
     env = Env(tmp_path, setting=setting)
@@ -534,6 +565,21 @@ FIRES = [
     ('5/10 * * * *', '2026-12-26 10:05', 240, False),
     ('10-5 * * * *', '2026-12-26 10:05', 240, False),
     ('* * * * 8', '2026-12-28 10:05', 240, False),       # 8 % 7 would be Monday
+    # Spring forward, 28 Mar 2027: 01:59 CET is followed by 03:00 CEST.
+    ('30 2 * * *', '2027-03-28 01:50', 60, False),       # 02:30 does not exist that day
+    ('30 2 * * *', '2027-03-28 01:50', 240, False),
+    ('0 3 * * *', '2027-03-28 01:50', 10, True),         # 10 real minutes later
+    ('0 3 * * *', '2027-03-28 01:50', 9, False),
+    ('*/5 * * * *', '2027-03-28 01:58', 2, True),        # 01:59, then 03:00
+    ('*/5 * * * *', '2027-03-28 01:58', 1, False),
+    # Fall back, 31 Oct 2027: 02:59 CEST is followed by 02:00 CET (start is CEST).
+    ('30 2 * * *', '2027-10-31 02:20', 20, True),        # first 02:30
+    ('30 2 * * *', '2027-10-31 02:50', 20, False),       # 02:51-02:59 CEST, 02:00-02:10 CET
+    ('30 2 * * *', '2027-10-31 02:50', 40, True),        # the repeated 02:30 CET matches too
+    ('*/5 * * * *', '2027-10-31 02:57', 3, True),        # 02:58, 02:59, then 02:00 CET
+    ('*/5 * * * *', '2027-10-31 02:57', 2, False),
+    ('10 2 31 10 *', '2027-10-31 02:50', 20, True),      # the pin a hold at 02:50 CEST writes
+    ('10 2 31 10 *', '2027-10-31 02:50', 19, False),
 ]
 
 

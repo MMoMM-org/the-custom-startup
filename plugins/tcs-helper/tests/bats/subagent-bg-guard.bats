@@ -23,6 +23,9 @@ setup() {
   REPO="$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)"
   GUARD="$REPO/plugins/tcs-helper/scripts/subagent_bg_guard.sh"
   unset CLAUDE_ALLOW_SUBAGENT_BACKGROUND
+  export HOME="$BATS_TEST_TMPDIR/home"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg"
+  mkdir -p "$HOME"
 }
 
 # _payload TOOL_INPUT [TOP_LEVEL_EXTRA]  prints a PreToolUse Bash payload.
@@ -73,6 +76,11 @@ BG='{"command":"sleep 30","run_in_background":true}'
 
 @test "agent caller, spaced agent_id and spaced run_in_background: denied" {
   _guard "$(_payload '{"command": "sleep 30", "run_in_background": true}' ', "agent_id": "ag-1"')"
+  _assert_denied
+}
+
+@test "teammate caller, agent_id without agent_type (ADR-6): denied" {
+  _guard "$(_payload "$BG" ',"agent_id":"tm-1"')"
   _assert_denied
 }
 
@@ -213,6 +221,19 @@ _count_execs() {
   _lacks "$output" "set -o errexit"
   run grep -cE '(^|[^[:alnum:]_])jq([^[:alnum:]_]|$)' "$GUARD"
   [ "$output" = "0" ]
+}
+
+@test "check-ins turned off do not turn the guard off (AC-6.4)" {
+  local proj="$BATS_TEST_TMPDIR/proj" toml
+  toml=$'[tcs]\nbg_checkin_minutes = 0\n'
+  mkdir -p "$proj/.claude" "$HOME/.claude"
+  printf '%s' "$toml" > "$proj/.claude/startup.toml"
+  printf '%s' "$toml" > "$HOME/.claude/startup.toml"
+  printf '{"session_id":"s-1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":%s%s}' \
+    "$proj" "$BG" "$AGENT" > "$BATS_TEST_TMPDIR/payload.json"
+  cd "$proj"
+  run --separate-stderr "$GUARD" < "$BATS_TEST_TMPDIR/payload.json"
+  _assert_denied
 }
 
 @test "the guard reads no check-in setting (AC-6.4)" {
