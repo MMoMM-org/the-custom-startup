@@ -4,12 +4,16 @@
   "cwd": "<cwd>",
   "hook_event_name": "Stop",
   "stop_hook_active": false,
-  "permission_mode": "default",
+  "permission_mode": "auto",
   "prompt_id": "<prompt-id>",
   "scratchpad_dir": "<scratchpad-dir>",
   "model": "<model>",
-  "effort": "<effort>",
-  "context_window": {},
+  "effort": {
+    "level": "medium"
+  },
+  "context_window": {
+    "context_window_size": 1000000
+  },
   "last_assistant_message": "<message>",
   "background_tasks": [
     {
