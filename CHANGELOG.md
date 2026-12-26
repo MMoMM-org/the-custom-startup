@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — background check-ins
+
+### Added
+
+- **tcs-helper reminds an idle session to check on its background work (#366).** A new `Stop`
+  hook, `scripts/bg_checkin.py`: when the main session ends its turn with background work in
+  flight and nothing else wakes it in time, it holds the stop once and hands Claude a ready
+  one-shot `CronCreate` call with a constant check-in prompt. The check-in classifies each task and
+  agent as done, running, stuck, failed or lost and reports it. Intervals back off from
+  `[tcs] bg_checkin_minutes` (default 20, 0 = off, up to 240) and end with one final report 240
+  minutes after the first hold; `claude -p`, the Agent SDK and `CLAUDE_CODE_DISABLE_CRON=1` are
+  left alone. A check-in pinned in the hour a daylight-saving fall-back repeats still counts as
+  scheduled at the second pass of that hour. Active on update; no setup step.
+- **tcs-helper refuses background commands inside subagents (#366).** A new `PreToolUse(Bash)`
+  hook, `scripts/subagent_bg_guard.sh`, refuses a background command inside a subagent or
+  in-process teammate and names the alternatives: a foreground run with a timeout of up to
+  600000 ms, the Monitor tool, or BLOCKED (environment). The main session and foreground calls
+  pass; only `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` set at Claude Code start lifts it. Limits
+  (session-only check-ins, teammates in their own sessions, `/goal`, the automatic move to the
+  background after about 180 s, Windows) are in the tcs-helper README, "Background check-ins and
+  the subagent guard". Recording these events in observability is #369.
+
+### Changed
+
+- **tcs-workflow implementer and reviewer briefs forbid waiting on an own background run (#366).**
+  `implement-incremental` and `implement-direct` tell their subagents to run long commands in the
+  foreground with a timeout of up to 600000 ms (or wait with Monitor), never to end the turn
+  waiting on their own background run, and to report BLOCKED (environment) if a command cannot
+  finish in time.
+
 ## [Unreleased] — tcs-git-helpers harness check
 
 ### Added
@@ -60,21 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skips the question. `ccusage` is reported as optional instead of "token budget bar unavailable".
 
 ### Added
-
-- **tcs-helper ships a subagent background guard, not yet registered (#366).** New
-  `scripts/subagent_bg_guard.sh`, a PreToolUse hook that refuses a background command inside a
-  subagent and names the alternatives: a foreground run with a timeout of up to 600000 ms, the
-  Monitor tool, or BLOCKED (environment). The main session and foreground calls pass; only
-  `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` set at Claude Code start lifts it. The guard is not in
-  `hooks.json` yet, so it changes nothing until it is registered.
-- **tcs-helper ships a background check-in arming hook, not yet registered (#366).** New
-  `scripts/bg_checkin.py`, a Stop hook. When the main session ends its turn with background work
-  in flight and nothing else wakes it in time, it holds the stop once and hands Claude a ready
-  one-shot `CronCreate` call with a constant check-in prompt. Intervals back off from
-  `[tcs] bg_checkin_minutes` (default 20, 0 = off) and end with one final report 240 minutes after
-  the first hold; `claude -p` and the Agent SDK are left alone. A check-in pinned in the hour a
-  daylight-saving fall-back repeats still counts as scheduled at the second pass of that hour.
-  The hook is not in `hooks.json` yet, so it changes nothing until it is registered.
 
 - **The statusline and `/context-status` measure context against the auto-compact point (#332).**
   New tcs-helper skill `/context-status` prints one line, e.g. `Context: 310K of ~367K until

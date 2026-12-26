@@ -8,6 +8,17 @@ Add one when a change is worth a reader's attention. The top entry must never
 name a version `plugin.json` does not carry — `scripts/ci/check-changelog-version-sync.sh`
 enforces that on every merge.
 
+## [Unreleased]
+
+### Changed
+
+- **Implementer and reviewer briefs forbid waiting on an own background run (#366).** The
+  `implement-incremental` and `implement-direct` implementer briefs and the `implement-incremental`
+  reviewer fence now say: run test suites and other long commands in the foreground with a timeout
+  of up to 600000 ms (or wait with Monitor), never end the turn waiting on your own background run,
+  and report BLOCKED (environment) if a command cannot finish in time. With tcs-helper installed,
+  a hook also refuses background commands in subagents.
+
 ## [4.4.28] - 2026-12-03
 
 ### Changed
