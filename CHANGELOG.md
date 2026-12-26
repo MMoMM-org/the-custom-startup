@@ -37,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waiting on their own background run, and to report BLOCKED (environment) if a command cannot
   finish in time.
 
+## [Unreleased] — dev tooling
+
+### Added
+
+- **`./scripts/dev/test.sh` writes a log of every run.** Each pytest/bats run leaves
+  `.test-logs/<stamp>-<target>-<pid>/` (gitignored) with `env.txt` (commit, OS, the bash the bats
+  suites run under, tool versions), `pytest.log`, `bats.tap` and `summary.txt` with only the failing
+  tests, which is also printed at the end. `.test-logs/latest` points at the newest run; the last 20
+  are kept.
+
 ## [Unreleased] — tcs-git-helpers harness check
 
 ### Added
@@ -72,6 +82,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **tcs-git-helpers cleanup hints name the hook or plugin update `git-audit --cleanup` needs first
   (#341).** The SessionStart brief, the nudge after `gh pr merge` and the refusal itself now say
   what to update, then to run the cleanup.
+- **tcs-git-helpers `git-setup --with-gha` always recognises its own `pr-title-check.yml`.** The
+  header test piped `head` into `grep -q` under `pipefail`, so `head` could die of SIGPIPE and the
+  plugin's own workflow be left stale as a foreign file. Update the plugin; no `git-setup --update`
+  needed.
 
 ### Changed
 

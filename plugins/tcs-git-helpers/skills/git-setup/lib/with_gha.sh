@@ -60,7 +60,9 @@ mkdir -p "$DST_DIR"
 if [ -f "$DST" ] && [ "${TCS_GHA_FORCE:-0}" != "1" ]; then
   # Idempotent: if existing file already comes from this plugin, overwrite
   # silently (template versioned). Otherwise warn and leave alone.
-  if head -3 "$DST" | grep -q 'tcs-git-helpers'; then
+  # Not `head | grep -q`: grep -q exits at the first match, head can then die
+  # of SIGPIPE, and pipefail would read the plugin's own file as foreign.
+  if grep -q 'tcs-git-helpers' < <(head -3 "$DST"); then
     sed "s/__TCS_GIT_HELPERS_VERSION__/${PLUGIN_VERSION}/g" "$TEMPLATE_SRC" > "$DST"
     printf '[tcs-git-helpers:git-setup] Refreshed existing GHA workflow at %s\n' "$DST"
   else

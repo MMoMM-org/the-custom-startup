@@ -654,6 +654,28 @@ _make_clean_repo() {
   head -3 .github/workflows/pr-title-check.yml | grep -q 'tcs-git-helpers'
 }
 
+@test "C30a with_gha refreshes a pr-title-check.yml it installed earlier" {
+  _make_clean_repo "$TEST_TMP/ghrepo"
+  cd "$TEST_TMP/ghrepo"
+  "$LIB_DIR/with_gha.sh" >/dev/null
+  printf '# local edit\n' >> .github/workflows/pr-title-check.yml
+  run "$LIB_DIR/with_gha.sh"
+  [ "$status" -eq 0 ]
+  _has "$output" 'Refreshed existing GHA workflow'
+  _lacks "$(cat .github/workflows/pr-title-check.yml)" '# local edit'
+}
+
+@test "C30b with_gha leaves a foreign pr-title-check.yml alone" {
+  _make_clean_repo "$TEST_TMP/ghrepo"
+  cd "$TEST_TMP/ghrepo"
+  mkdir -p .github/workflows
+  printf 'name: someone else\n' > .github/workflows/pr-title-check.yml
+  run "$LIB_DIR/with_gha.sh"
+  [ "$status" -eq 0 ]
+  _has "$output" 'is not from tcs-git-helpers'
+  [ "$(cat .github/workflows/pr-title-check.yml)" = 'name: someone else' ]
+}
+
 # --- with_branch_protection (T5.8 implementation; details in C33-C37) ---
 
 @test "C31 with_branch_protection.sh aborts when origin is not a GitHub remote" {

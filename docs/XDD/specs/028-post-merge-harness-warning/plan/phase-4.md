@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Audit trail of harness warnings (F9, #345)"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 4
 ---
@@ -87,7 +87,7 @@ Records every critical harness warning and tamper notice where `git-audit --harn
   4. Validate: `scripts/ci/check-docs-sync.sh` passes locally
   5. Success: a user learns what is recorded and how to list it without reading code `[ref: PRD/AC-9.10]`
 
-- [ ] **T4.7 Final validation** `[activity: validate]`
+- [x] **T4.7 Final validation** `[activity: validate]`
 
   - Attack corpus: add a real-pull scenario that swaps `lib-harness.sh` and adds a path with `"` and an instruction-like name; the record carries the tamper entry and the escaped path, and `git-audit --harness` shows it safely `[ref: PRD/AC-9.2, AC-9.6]`.
   - Run `./scripts/dev/test.sh` and compare failure sets against `main` under the same harness (known container failures: PyYAML, gh wrapper).

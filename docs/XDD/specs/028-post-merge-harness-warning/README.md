@@ -5,10 +5,10 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-16 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
-| **Last Updated** | 2026-12-23 |
+| **Last Updated** | 2026-12-24 |
 
 ## Documents
 
@@ -67,6 +67,8 @@
 | 2026-12-23 | T4.7 tdd-guardian BLOCK accepted as exception | Attack-corpus real-pull scenario (lib swap + hostile path) and `_audit_stage` sync test cover already-built behaviour and cannot be red first; owner allowed post-hoc acceptance tests, each proven able to fail by a mutation in an isolated copy |
 | 2026-12-23 | Phase 4 implementation deviations (T4.3, T4.5) | Escaping in lib-audit.sh by prefix/suffix removal instead of `${v//…/$var}` (unquoted replacement variable loses a backslash under bash 5.2); line cap also drops tamper entries and skips a line that still does not fit; test-only TCS_AUDIT_NOW; reader lists the later-appended record first on equal ts and caps displayed entries at 20 paths / 10 tamper; SDD and plan updated |
 | 2026-12-23 | Phase 4 drift check: no HIGH drift; 6 LOW wording gaps closed in the SDD (six SKILL.md places, test files in the Directory Map, reason cap 64, dedup after the line cap and against records with paths, only an empty stale lock is removed, --harness exit 1 outside a repo and shared --limit validation); CHANGELOG 2.7.6 vs plugin.json 2.7.5 acknowledged (auto-bump after merge). Suite gate on 2f9a8a91: failing set equals the baseline (test_degraded_mode_when_gh_missing); pytest 5623 passed, bats 2138. Branch rebased onto origin/main for the 2.7.5 auto-bump. bash 3.2 run of the new suites pending (macOS) | User chose: update spec; commit only, no PR yet |
+| 2026-12-24 | T4.7 bash 3.2 gate passed | The macOS run of #364 itself got no runner (neutral, 0 steps). The macOS run for #367 (workflow run 51575005690) tested main with #364 merged (base cb86e5de contains feee6738) under /bin/bash and PATH bash 3.2.57: bats 1..2140, 0 not ok, lib-audit, lib-harness and both githooks suites included |
+| 2026-12-24 | Implementation complete | F9 audit trail shipped in PR #364 (merge feee6738): lib-audit.sh, post-merge/post-checkout audit stage, `git-audit --harness`, hook bundle h17, tcs-git-helpers 2.7.6 via auto-bump; closes #345 |
 
 ## Context
 

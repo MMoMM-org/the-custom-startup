@@ -190,6 +190,16 @@ The script provisions everything into `.venv/` on first run — `pytest` and
 `PyYAML` from `requirements-dev.txt`, and `bats` (a bash program, so it comes
 via npm and gets symlinked into `.venv/bin`). Re-runs skip provisioning.
 
+Each run also writes a log to `.test-logs/<stamp>-<target>-<pid>/` (gitignored),
+with `.test-logs/latest` pointing at the newest run; the last 20 are kept:
+
+- `env.txt` — commit, OS, the bash the bats suites run under, tool versions
+- `pytest.log`, `bats.tap` — the full output of each suite
+- `summary.txt` — only the failing tests, also printed at the end of the run
+
+The repo is shared with the dev container, so a run on the host can be read
+from inside it: hand over `.test-logs/latest/` instead of pasting the output.
+
 Both suites also run in CI on every pull request and push to `main`: on ubuntu in
 `.github/workflows/tests.yml`, then on macOS in `tests-macos.yml`, which reports one `macOS` check.
 That check is neutral, not failed, when no macOS runner was assigned, and skipped for a pull
