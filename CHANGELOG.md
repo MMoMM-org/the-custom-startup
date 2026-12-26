@@ -61,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **tcs-helper ships a subagent background guard, not yet registered (#366).** New
+  `scripts/subagent_bg_guard.sh`, a PreToolUse hook that refuses a background command inside a
+  subagent and names the alternatives: a foreground run with a timeout of up to 600000 ms, the
+  Monitor tool, or BLOCKED (environment). The main session and foreground calls pass; only
+  `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` set at Claude Code start lifts it. The guard is not in
+  `hooks.json` yet, so it changes nothing until it is registered.
+
 - **The statusline and `/context-status` measure context against the auto-compact point (#332).**
   New tcs-helper skill `/context-status` prints one line, e.g. `Context: 310K of ~367K until
   auto-compact (84%) — limit 400K from default`. The limit is resolved from
