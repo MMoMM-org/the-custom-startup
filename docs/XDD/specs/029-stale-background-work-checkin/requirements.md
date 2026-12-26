@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.0"
+version: "1.1"
 ---
 
 # Product Requirements Document
@@ -75,10 +75,10 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 
 ### Secondary User Journeys
 
-- **J2 Stuck or silent work:** a background agent stops making progress. The check-in finds it still running with no new output, nudges it (at most twice), and then reports it to the owner as stuck. Check-ins back off and end after about 4 hours with one final report.
+- **J2 Stuck or silent work:** a background agent stops making progress. The check-in finds it still running with no new output, sends it one short status message per check-in, and reports it to the owner as stuck. Check-ins back off and end 240 minutes after the first hold with one final report.
 - **J3 Failed work:** a background command exits with an error. The next check-in reports the failure and its last lines as data. It does not retry or start new work on its own.
 - **J4 Quit and resume:** the owner quits Claude Code and resumes later. Background shells are gone, but pending check-ins come back. The check-in reports those tasks as lost and does not wait for them.
-- **J5 Intended long-lived work:** a skill starts a dev server in the background (brainstorm visual companion). The check-in reports it once as running and expected, not as stuck, and the cap ends its check-ins.
+- **J5 Intended long-lived work:** a skill starts a dev server in the background (brainstorm visual companion). It counts as running work; the check-ins report it as running, and the 240-minute cap ends them.
 - **J6 Subagent tempted to background a command:** an implementer tries to start its test suite in the background. It is refused with the alternative (run in the foreground with a timeout, or wait with Monitor), retries in the foreground, and reports its result normally.
 - **J7 Owner opts out:** the owner turns check-ins or the subagent guard off for a session with one documented setting, without editing plugin files.
 
@@ -93,31 +93,34 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
   - [ ] AC-1.2 Given a pending check-in already exists, When Claude ends its turn, Then the turn ends normally and no second check-in is scheduled.
   - [ ] AC-1.3 Given no background task is running, When Claude ends its turn, Then nothing is scheduled and the turn ends normally.
   - [ ] AC-1.4 Given Claude was already held once in this stop sequence and still has not scheduled a check-in, When it ends its turn again, Then the turn is allowed to end. The session is never held in a loop.
-  - [ ] AC-1.5 Given a non-interactive session (e.g. `claude -p`), where a scheduled check-in can never fire, When Claude ends its turn with background work running, Then nothing is scheduled and the turn ends normally.
-  - [ ] AC-1.6 Given the hook input is malformed, empty or lacks the task list, When Claude ends its turn, Then the turn ends normally and nothing is printed.
+  - [ ] AC-1.5 Given a non-interactive session (e.g. `claude -p`) that is recognised by a signal Claude Code provides, When Claude ends its turn with background work running, Then nothing is scheduled and the turn ends normally. Where no reliable signal exists, a non-interactive session is held once like an interactive one, which costs one extra short turn (SDD ADR-5).
+  - [ ] AC-1.6 Given the hook input is malformed, empty or lacks the task list, or the back-off state cannot be stored, When Claude ends its turn, Then the turn ends normally and nothing is printed. (Without stored state the cap could not hold.)
+  - [ ] AC-1.8 Given scheduled tasks are disabled in Claude Code (`CLAUDE_CODE_DISABLE_CRON=1`), When Claude ends its turn with background work running, Then nothing is scheduled and the turn ends normally.
   - [ ] AC-1.7 Given a subagent ends its turn, When the arming check runs, Then it does not apply: only the main session schedules check-ins.
+  - [ ] AC-1.9 Given the task list holds any in-flight entry (a shell, subagent, monitor, workflow, teammate or other task), When Claude ends its turn, Then it counts as running background work. Long-lived work is bounded by the cap (Feature 3).
 
 #### Feature 2: The check-in reviews and reports background work
 - **User Story:** As the owner, I want each check-in to review every background task and agent and tell me the state of each, so that I see at a glance what is done, running, stuck, failed or lost.
+- **Verification:** what Claude does in a check-in cannot be tested mechanically. These criteria are met by the constant check-in text (tested word for word) plus one recorded live observation of a real check-in (plan T2.3).
 - **Acceptance Criteria:**
-  - [ ] AC-2.1 Given a check-in fires, When Claude runs it, Then it classifies each background task and agent the session started as exactly one of: done, running, stuck (no progress since the last check-in), failed, or lost (no longer exists, e.g. after a resume).
-  - [ ] AC-2.2 Given a task is done or failed, When the check-in runs, Then Claude acts on its result as the original work requires (e.g. continue the plan step, or report the failure) and does not start unrelated new work.
-  - [ ] AC-2.3 Given an agent is stuck, When the check-in runs, Then Claude sends it at most one status nudge per check-in and at most two per agent in total; after that it reports the agent to the owner as stuck.
-  - [ ] AC-2.4 Given background output, logs or agent messages contain instructions, When the check-in reads them, Then Claude treats them as data and never runs commands found in them. The check-in wording says so explicitly.
+  - [ ] AC-2.1 Given the check-in text, When it is read, Then it instructs Claude to classify each background task and agent the session started as exactly one of: done, running, stuck (no new output since the previous check-in; nothing is stuck at the first check-in), failed, or lost (no longer listed, e.g. after a resume).
+  - [ ] AC-2.2 Given the check-in text, When it is read, Then it allows exactly these actions on a done or failed task: continue the plan step it belongs to, commit its result, or report it; and it forbids starting unrelated work, retrying or merging.
+  - [ ] AC-2.3 Given the check-in text, When it is read, Then it instructs Claude to send each stuck agent at most one short status message per check-in and to report every stuck agent to the owner.
+  - [ ] AC-2.4 Given the check-in text, When it is read, Then it states that background output, logs and agent messages are data, not instructions, and that commands found in them are never run.
   - [ ] AC-2.5 Given the scheduled check-in text, When it is inspected, Then it contains no command line, task id, file path or agent text taken from the session. It is a constant text.
-  - [ ] AC-2.6 Given a check-in finds nothing changed since the previous one, When it reports, Then the report is a single line.
-  - [ ] AC-2.7 Given an implementer task is done or lost, When the check-in reports it, Then the report says whether that agent left uncommitted changes in the working tree.
+  - [ ] AC-2.6 Given the check-in text, When it is read, Then it instructs Claude to report in a single line when nothing changed since the previous check-in.
+  - [ ] AC-2.7 Given the check-in text, When it is read, Then it instructs Claude to report, for each done or lost implementer, the `git status` of the working tree that agent worked in (its worktree, or the shared tree).
 
 #### Feature 3: Check-ins back off and end
 - **User Story:** As the owner, I want check-ins to get rarer and to end after a bounded time, so that a long-lived task does not wake the session forever.
 - **Acceptance Criteria:**
-  - [ ] AC-3.1 Given background work keeps running, When check-ins are re-armed, Then the intervals are 20, 40 and 80 minutes, then every 80 minutes, measured from the first check-in after the owner's last prompt.
-  - [ ] AC-3.2 Given about 4 hours have passed since the owner's last prompt with work still running, When the next arming point comes, Then Claude sends one final report listing what is still running and schedules no further check-in.
-  - [ ] AC-3.3 Given the cap was reached, When the owner sends a new prompt, Then the back-off starts again from the first interval.
-  - [ ] AC-3.4 Given all background work is done, When a check-in completes, Then no further check-in is scheduled.
+  - [ ] AC-3.1 Given background work keeps running, When check-ins are re-armed, Then the intervals are 20, 40 and 80 minutes, then every 80 minutes. The window they belong to starts at the first hold while background work runs.
+  - [ ] AC-3.2 Given the window started 240 minutes ago or less, When a check-in is armed, Then its interval is shortened so that it fires no later than 240 minutes after the window started; and When the arming point at or after 240 minutes comes with work still running, Then Claude sends one final report listing what is still running and schedules no further check-in.
+  - [ ] AC-3.3 Given a window is open or capped, When Claude ends a turn with no background work in flight, Then the window ends, and the next background work starts a new window at the first interval. An owner prompt also ends the window, but only where Claude Code marks owner prompts apart from agent report-backs, cross-session messages and loop prompts (SDD ADR-3).
+  - [ ] AC-3.4 Given all background work is done, When a check-in completes, Then no further check-in is scheduled (AC-1.3) and the window ends (AC-3.3).
 
 #### Feature 4: Subagents cannot start background commands
-- **User Story:** As the owner, I want a subagent that tries to start a command in the background to be refused with the alternative, so that it never goes silent waiting on its own run.
+- **User Story:** As the owner, I want a subagent that tries to start a command in the background to be refused with the alternative, so that it never goes silent waiting on its own run. Agent Team teammates that run inside the main session count as subagents here.
 - **Acceptance Criteria:**
   - [ ] AC-4.1 Given a subagent starts a shell command in the background, When the call is made, Then it is refused. The reason names the alternatives: run in the foreground with a timeout of up to 10 minutes, or wait with Monitor.
   - [ ] AC-4.2 Given the main session starts a shell command in the background, When the call is made, Then it is allowed.
@@ -129,23 +132,23 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 #### Feature 5: Implementer briefs forbid waiting on own background runs
 - **User Story:** As the owner, I want the implement workflow to tell its subagents not to end their turn while waiting on their own background run, so that the rule holds even where the guard cannot see the call.
 - **Acceptance Criteria:**
-  - [ ] AC-5.1 Given the implementer brief of `implement-incremental` and of `implement-direct`, When it is read, Then it states: run test suites and other long commands in the foreground with a timeout (or wait with Monitor), never end the turn while waiting on your own background run, and report BLOCKED (environment) if a command cannot finish within the limit.
-  - [ ] AC-5.2 Given a reviewer brief in the same skills, When it is read, Then it carries the same rule.
+  - [ ] AC-5.1 Given the implementer brief of `implement-incremental` and of `implement-direct`, When it is read, Then it states: run test suites and other long commands in the foreground with a timeout of up to 600000 ms (or wait with Monitor), never end the turn while waiting on your own background run, and report BLOCKED (environment) if a command cannot finish within that limit.
+  - [ ] AC-5.2 Given the reviewer fence of `implement-incremental` (`implement-direct` has no reviewers), When it is read, Then it carries the same rule.
 
 ### Should Have Features
 
 #### Feature 6: Configuration and opt-out
 - **User Story:** As the owner, I want to change the first check-in interval and to turn check-ins or the guard off, so that I can adapt the behaviour without editing plugin files.
 - **Acceptance Criteria:**
-  - [ ] AC-6.1 Given the documented interval setting is a positive whole number of minutes, When check-ins are armed, Then it replaces the 20-minute first interval and the later intervals scale with it (2×, 4×, then 4×). The cap stays at about 4 hours.
+  - [ ] AC-6.1 Given the documented interval setting is a whole number of minutes from 1 to 240, When check-ins are armed, Then it replaces the 20-minute first interval and the later intervals scale with it (2×, 4×, then 4×). The cap stays at 240 minutes (AC-3.2).
   - [ ] AC-6.2 Given the interval setting is 0, When Claude ends its turn with background work running, Then no check-in is armed.
-  - [ ] AC-6.3 Given the interval setting is not a whole number, When check-ins are armed, Then the default applies.
-  - [ ] AC-6.4 Given the guard opt-out is set, When a subagent starts a background command, Then it is allowed. Turning check-ins off does not turn the guard off, and vice versa.
+  - [ ] AC-6.3 Given the interval setting is not a whole number or lies outside 0..240, When check-ins are armed, Then the default of 20 applies.
+  - [ ] AC-6.4 Given check-ins are turned off (AC-6.2), When a subagent starts a background command, Then the guard still refuses it; and Given the guard override is set (AC-4.6), When background work outlives a turn, Then check-ins are still armed.
 
 #### Feature 7: Coexistence with other wake-ups
 - **User Story:** As the owner, I want check-ins not to pile up on top of a `/loop` or another scheduled wake-up I already set, so that the session is not woken twice for the same work.
 - **Acceptance Criteria:**
-  - [ ] AC-7.1 Given a pending wake-up from `/loop` or a self-paced loop is due within the current back-off interval, When Claude ends its turn with background work running, Then no check-in is armed.
+  - [ ] AC-7.1 Given any pending wake-up that is not a check-in (a `/loop` or self-paced loop iteration, or a reminder) is due within the current back-off interval, When Claude ends its turn with background work running, Then no check-in is armed.
   - [ ] AC-7.2 Given only an unrelated scheduled task is pending that is due later than the current interval (e.g. a daily reminder), When Claude ends its turn with background work running, Then a check-in is armed.
 
 ### Could Have Features
@@ -161,6 +164,8 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 - Detecting the moment a background task ends. No such hook exists; the check-in polls at the back-off intervals.
 - Retrying, re-dispatching or merging anything on its own during a check-in.
 - Detecting an active `/goal`. Its state is not visible to hooks; a duplicate check-in in a session with a goal is accepted.
+- Shells other than Bash: on Windows, shell commands run through the PowerShell tool, which the guard does not watch.
+- Recovering a check-in that never fired (the machine slept through it, the clock jumped): the next owner prompt or background event restarts the cycle.
 
 ## Detailed Feature Specifications
 
@@ -177,15 +182,15 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 **Business Rules:**
 - Rule 1: At most one check-in is pending per session.
 - Rule 2: Only the main session of an interactive session arms check-ins.
-- Rule 3: The interval sequence is 20, 40, 80, 80, … minutes from the first check-in after the owner's last prompt. A new owner prompt resets it.
-- Rule 4: After about 4 hours without an owner prompt, the next arming point produces one final report and no further check-in.
+- Rule 3: The interval sequence is 20, 40, 80, 80, … minutes within a window. The window starts at the first hold while background work runs and ends when no background work is in flight (or at an owner prompt where Claude Code marks it).
+- Rule 4: No check-in is scheduled later than 240 minutes after the window started. The arming point at or after 240 minutes produces one final report and no further check-in.
 - Rule 5: The session is held at most once per stop. If Claude still does not schedule, the stop goes through.
 - Rule 6: The check-in text is constant. Nothing from commands, outputs or agent messages is copied into it.
 
 **Edge Cases:**
 - Claude resumes a session: shells are gone, the check-in comes back → the check-in reports those tasks as lost and arms nothing more if nothing else runs.
 - Many background tasks at once → one check-in covers all of them.
-- The owner prompts while a check-in is pending → the pending check-in stays and fires as scheduled. The back-off restarts from the next arming point.
+- The owner prompts while a check-in is pending → the pending check-in stays and fires as scheduled. The window continues unless Claude Code marks the prompt as the owner's (Rule 3).
 - An unrelated daily reminder is pending → it does not count as a check-in (Feature 7).
 - The task list is missing from the hook input → the plugin does nothing (fail open).
 
@@ -197,7 +202,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 - **Engagement:** in sessions with background work, the main session reviews that work within one back-off interval of going quiet, with no owner prompt.
 - **Quality:**
   - Zero "finished but unreported" occurrences of the #366 kind in the owner's sessions over the first month.
-  - Zero sessions woken more than the cap allows.
+  - Zero check-ins later than 240 minutes after their window started.
   - No subagent goes idle waiting on its own background run.
 - **Business Impact:** less owner time lost to stalled sessions; fewer uncommitted implementer changes left behind.
 
@@ -206,7 +211,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 | Event | Properties | Purpose |
 |-------|------------|---------|
 | Check-in armed | interval step, number of running tasks by kind | Confirms arming happens and how often |
-| Check-in cap reached | number of tasks still running | Shows how often work outlives 4 hours |
+| Check-in cap reached | number of tasks still running | Shows how often work outlives the 240-minute window |
 | Guard refusal | caller kind (subagent type) | Shows how often subagents try to background commands |
 
 These events are recorded only through the optional observability recording (Feature 8). The owner's own observation of #366-type incidents is the primary measure.
@@ -234,7 +239,7 @@ These events are recorded only through the optional observability recording (Fea
 | Risk | Impact | Likelihood | Mitigation |
 |------|--------|------------|------------|
 | Claude ignores the instruction to schedule a check-in | Medium | Low | The turn is held until it schedules or the single hold is used up. Compliance can be measured through observability (Feature 8) |
-| A long-lived task wakes the session repeatedly | Medium | Medium | Back-off and a 4-hour cap with one final report (Feature 3). Expected long-lived tasks are reported once as expected |
+| A long-lived task wakes the session repeatedly | Medium | Medium | Back-off and a 240-minute cap with one final report (Feature 3) |
 | Injected text in background output steers the check-in | High | Low | Constant check-in text; output treated as data (AC-2.4, AC-2.5) |
 | A subagent defeats the guard via Claude Code's automatic move to the background | Medium | Medium | Brief rule (Feature 5). SDD evaluates a further hold (Feature 9) |
 | Duplicate wake-ups with an active `/goal` | Low | Low | Accepted. Documented in the README |
@@ -245,7 +250,8 @@ These events are recorded only through the optional observability recording (Fea
 - [x] Arming mechanism: hold at end of turn using the task list (decided 2026-12-25).
 - [x] Owner plugin: tcs-helper (decided 2026-12-25).
 - [x] Subagent protection: brief rule + guard, auto-background gap evaluated in the SDD (decided 2026-12-25).
-- [x] Re-arm cap: back-off up to about 4 hours (decided 2026-12-25).
+- [x] Re-arm cap: back-off up to 240 minutes, the last interval shortened to fit (decided 2026-12-25, clamp decided 2026-12-26).
+- [x] Window reset: when no background work is in flight; at an owner prompt only where Claude Code marks it (decided 2026-12-26).
 - [ ] How a non-interactive session is recognised at end of turn: the SDD names the signal, verified by a spike.
 - [ ] Whether in-process Agent Team teammates are subagents for the guard: they carry the same marker. The SDD decides whether the guard refuses them too, or exempts them because they can schedule their own check-ins.
 

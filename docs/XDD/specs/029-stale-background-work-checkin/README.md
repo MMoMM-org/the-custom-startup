@@ -5,18 +5,18 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-24 |
-| **Current Phase** | PLAN |
-| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
-| **Model tier** | {{MODEL_TIER}} |
-| **Last Updated** | 2026-12-25 |
+| **Current Phase** | Ready |
+| **Decomposition tier** | Incremental |
+| **Model tier** | hard |
+| **Last Updated** | 2026-12-26 |
 
 ## Documents
 
 | Document | Status | Notes |
 |----------|--------|-------|
-| requirements.md | completed | 7 features (5 Must, 2 Should) + 2 Could, 32 ACs; approved 2026-12-25 |
-| solution.md | completed | ADR-1..8 confirmed, 20 EARS criteria; approved 2026-12-25 |
-| plan/ | pending | |
+| requirements.md | completed | 7 features (5 Must, 2 Should) + 2 Could, 34 ACs (v1.1 after validation); approved 2026-12-25 |
+| solution.md | completed | ADR-1..8 confirmed (ADR-2/3/5 revised 2026-12-26), 21 EARS criteria; approved 2026-12-25 |
+| plan/ | completed | 2 phases, 8 tasks (T1.1 spike, T1.2 guard, T1.3 arming hook, T1.4 brief rule, T1.5, T2.1 registration, T2.2 docs, T2.3 final validation) |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -31,12 +31,16 @@
 | 2026-12-24 | Spec created for #366 | Design from the #366 comment of 2026-12-24: a PostToolUse hook has Claude arm a one-shot CronCreate check-in after main-session background work; a PreToolUse hook refuses background Bash inside subagents. `/goal` cannot be automated (built-in command), so the idle check-in is rebuilt with the cron tools |
 | 2026-12-25 | Research mode: Agent Team, approximated by three parallel researchers (requirements, technical/integration, security/performance) | No team tool in this environment; same approach as spec 028 |
 | 2026-12-25 | Correction to the #366 comment: the Stop and SubagentStop hook inputs carry `background_tasks[]` and `session_crons[]` (verified on code.claude.com/docs/en/hooks#stop-input) | The running-task list *is* readable by a hook; the comment said it was not |
-| 2026-12-25 | Arming: Stop hook (blocks the stop while background work runs and no check-in cron is pending) instead of a PostToolUse hint | Deterministic, no state file, re-arming follows from the one-shot cron being consumed. User chose the recommended option |
+| 2026-12-25 | Arming: Stop hook (blocks the stop while background work runs and no check-in cron is pending) instead of a PostToolUse hint | Deterministic (the back-off later needed a small state file, ADR-3), re-arming follows from the one-shot cron being consumed. User chose the recommended option |
 | 2026-12-25 | Owner plugin: tcs-helper | Existing session hooks and a main-session-only nudge (`context_nudge.py`); tcs-workflow only gets the brief rule. User chose the recommended option |
 | 2026-12-25 | Subagents: brief rule in implement-incremental/implement-direct + PreToolUse guard refusing `run_in_background` inside subagents; SDD to evaluate SubagentStop for the 180 s auto-background gap | User chose the recommended option |
 | 2026-12-25 | Re-arm cap: back-off 20, 40, 80 min, then every 80 min, up to about 4 h; then one report and no re-arm until the next user prompt; interval configurable, 0 = off | User chose the recommended option |
 | 2026-12-25 | PRD approved | 7 features, 32 ACs. Open for the SDD: how a `-p` session is recognised at end of turn (spike); whether in-process teammates count as subagents for the guard |
 | 2026-12-25 | SDD ADRs confirmed: ADR-1 two scripts in tcs-helper (bg_checkin.py, subagent_bg_guard.sh); ADR-2 hook hands Claude a ready CronCreate call, marker `[tcs-bg-checkin]`; ADR-3 per-session back-off state reset by the owner's prompt; ADR-4 `[tcs] bg_checkin_minutes`, guard override env-only `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1`; ADR-5 `-p` signal by spike, arm anyway without one; ADR-6 guard covers all agent_id callers incl. in-process teammates; ADR-7 other crons count if they fire within the interval; ADR-8 Feature 9 dropped (task list has no owner field), Feature 8 deferred | User chose the recommended option for each |
+| 2026-12-25 | SDD approved | 20 EARS criteria, all 32 PRD ACs traced |
+| 2026-12-25 | Decomposition tier: Incremental (accepted) | Classifier recommended Incremental: change_type=feature, component_count=4 (bg_checkin.py, subagent_bg_guard.sh, brief text, hooks.json), ac_count=32 |
+| 2026-12-25 | Model tier: hard (accepted) | Classifier recommended hard: novel_pattern=true (Stop hold handing Claude a ready tool call), high_risks=1, adr_count=8 |
+| 2026-12-26 | Spec validation (3 validators: consistency, code alignment, coverage): 7 FAIL (deduplicated), ~30 WARN, ambiguity ~22 %, all resolved in PRD 1.1 / SDD 1.1 / plan 1.1 | Fixes: (1) the cap is exact: intervals are clamped to 240 min after the window start (it overshot to 5-16 h); (2) unwritable state means no hold (otherwise unbounded); (3) the window ends when a stop finds nothing in flight, because UserPromptSubmit also fires for agent report-backs, cross-session messages and loop prompts, so an owner-prompt reset happens only if the T1.1 spike finds a marking field; (4) pinned crons are computed from a timestamp (DST-safe), and a one-shot marker cron >120 s past its time is stale (not pending, deleted at the next hold); (5) AC-1.5 is conditional on a signal (ADR-5); (6) AC-2.x are reworded as check-in text requirements plus one live observation, and the "twice in total" nudge limit is dropped; (7) T1.3 depends on T1.1 (no placeholder), and T2.1 updates the exact UserPromptSubmit list test. WARNs folded in: every in-flight entry counts (status values are undocumented, AC-1.9), `CLAUDE_CODE_DISABLE_CRON=1` gives no hold (AC-1.8), the guard matches both spacings of `agent_id` with a `#!/bin/bash` shebang, recurring marker crons don't count, file modes independent of umask, a full cron-matcher and TZ test list, the bash 3.2 gate is hard, the live check has cleanup and a record, the spike deletes its captures, CON-7 ≤ 500 bytes, config range 1..240, AC-7.1 covers any non-check-in cron, CHANGELOG entries without versions, the Feature 8 issue via /tcs-issues:issue, line references corrected | User chose: reset when idle + spike; text + live observation; clamp to the time left; fix all |
 
 ## Context
 
