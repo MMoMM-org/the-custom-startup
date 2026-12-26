@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Hooks and brief rule"
-status: in_progress
+status: completed
 version: "1.1"
 phase: 1
 ---
@@ -149,7 +149,7 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
   4. Validate: the test is green; the audit result (no FAIL) is recorded in the task's commit message.
   5. Success: implementers and reviewers are told not to wait on their own background runs `[ref: PRD/AC-5.1, AC-5.2]`.
 
-- [ ] **T1.5 Phase validation** `[activity: validate]`
+- [x] **T1.5 Phase validation** `[activity: validate]`
 
   - Run the phase's tests and `./scripts/dev/test.sh`, then compare failure sets against the baseline.
   - Confirm that T1.3 implements the T1.1 result (no placeholder), and that the T1.4 skill-author audit is recorded with no FAIL.
