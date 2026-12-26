@@ -681,7 +681,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 - [x] **ADR-8: Scope.** Feature 9 is dropped and Feature 8 is deferred to its own issue.
   - Rationale:
     - Feature 9, holding a subagent's end of turn during the automatic move to the background, cannot be built. `background_tasks` covers the whole session and has no owner field.
-    - Feature 8 (observability events) is deferred to keep the scope small.
+    - Feature 8 (observability events) is deferred to keep the scope small: #369.
   - Trade-offs: the automatic move after about 180 s stays covered only by the brief rule. Success metrics rely on the owner's observation until Feature 8 ships.
   - User confirmed: yes.
 
