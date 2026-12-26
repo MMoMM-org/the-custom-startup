@@ -275,6 +275,9 @@ override leaves check-ins on.
 - A check-in the machine sleeps through (or a clock jump skips) is not recovered. The chain starts
   again at the next turn that ends with background work in flight.
 - On Windows, shell commands run through the PowerShell tool, which the guard does not watch.
+- "Stuck" means no new output since the previous check-in, so a command that prints nothing while
+  it works (a `sleep`, a quiet build step) can read as stuck. Claude judges such a task by what it
+  is, not by the rule alone.
 - Check-ins and guard refusals are not recorded by observability yet (#369).
 
 State is kept per session in `${CLAUDE_PLUGIN_DATA}/bg-checkin/<session_id>.json` (no command or
