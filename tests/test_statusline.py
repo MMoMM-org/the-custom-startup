@@ -1255,6 +1255,9 @@ def test_configure_plan_menu_shows_the_lib_cost_thresholds(tmp_path):
     r = subprocess.run(
         ["bash", "-c", f'source "{copy}"; select_plan; echo "plan=$PLAN"'],
         capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        # select_plan reads /dev/tty, not stdin: without its own session it
+        # waits for a key press in a local terminal (#371).
+        start_new_session=True,
         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
     )
     out = r.stdout + r.stderr
