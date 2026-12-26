@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Registration, docs and validation"
-status: in_progress
+status: completed
 version: "1.1"
 phase: 2
 ---
@@ -31,7 +31,7 @@ phase: 2
 
 Makes the hooks live in every session with tcs-helper installed, documents them, and proves the whole flow.
 
-- [ ] **T2.1 Register the hooks** `[activity: backend]`
+- [x] **T2.1 Register the hooks** `[activity: backend]`
 
   1. Prime:
      - `plugins/tcs-helper/hooks/hooks.json`
@@ -50,7 +50,7 @@ Makes the hooks live in every session with tcs-helper installed, documents them,
      - `jq . hooks.json` parses.
   5. Success: both hooks run in every session with tcs-helper, and no existing hook changed order `[ref: SDD/Implementation Boundaries]`.
 
-- [ ] **T2.2 Documentation** `[activity: docs]` `[parallel: true]`
+- [x] **T2.2 Documentation** `[activity: docs]` `[parallel: true]`
 
   1. Prime:
      - `plugins/tcs-helper/README.md`
@@ -71,7 +71,7 @@ Makes the hooks live in every session with tcs-helper installed, documents them,
   4. Validate: `scripts/ci/check-docs-sync.sh` and `scripts/ci/check-changelog-version-sync.sh` pass for the branch.
   5. Success: an owner learns what happens, how to tune it and how to switch each part off, without reading code `[ref: PRD/Feature 6]`.
 
-- [ ] **T2.3 Final validation** `[activity: validate]`
+- [x] **T2.3 Final validation** `[activity: validate]`
 
   1. **Suite.** Run `./scripts/dev/test.sh` and compare failure sets against the baseline (known container failure: `test_degraded_mode_when_gh_missing`).
   2. **bash 3.2 gate (hard).** The `macos` check on the PR must be green, or the owner's `.test-logs/latest/env.txt` must show `bash 3.2` with `subagent-bg-guard.bats` passing. T2.3 is not done without one of them.

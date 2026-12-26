@@ -253,7 +253,7 @@ These events are recorded only through the optional observability recording (Fea
 - [x] Re-arm cap: back-off up to 240 minutes, the last interval shortened to fit (decided 2026-12-25, clamp decided 2026-12-26).
 - [x] Window reset: the window ends only when no background work is in flight; no owner-prompt marker exists (T1.1, decided 2026-12-26).
 - [x] How a non-interactive session is recognised at end of turn: `CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, observed in the T1.1 spike (SDD ADR-5).
-- [ ] Whether in-process Agent Team teammates are subagents for the guard: they carry the same marker. The SDD decides whether the guard refuses them too, or exempts them because they can schedule their own check-ins.
+- [x] Whether in-process Agent Team teammates are subagents for the guard: they carry the same marker. The SDD decides whether the guard refuses them too, or exempts them because they can schedule their own check-ins. Decided: the guard refuses them too (SDD ADR-6).
 
 ---
 

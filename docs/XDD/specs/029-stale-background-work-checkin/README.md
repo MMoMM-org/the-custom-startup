@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-24 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
 | **Last Updated** | 2026-12-26 |
@@ -14,8 +14,8 @@
 
 | Document | Status | Notes |
 |----------|--------|-------|
-| requirements.md | completed | 7 features (5 Must, 2 Should) + 2 Could, 34 ACs (v1.1 after validation); approved 2026-12-25 |
-| solution.md | completed | ADR-1..8 confirmed (ADR-2/3/5 revised 2026-12-26), 21 EARS criteria; approved 2026-12-25 |
+| requirements.md | completed | 7 features (5 Must, 2 Should) + 2 Could, 34 ACs; v1.3 (spike results, drift alignment 2026-12-26); approved 2026-12-25 |
+| solution.md | completed | ADR-1..8 confirmed (ADR-2/3/5 revised 2026-12-26), 21 EARS criteria; v1.4; approved 2026-12-25 |
 | plan/ | completed | 2 phases, 8 tasks (T1.1 spike, T1.2 guard, T1.3 arming hook, T1.4 brief rule, T1.5, T2.1 registration, T2.2 docs, T2.3 final validation) |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -47,6 +47,8 @@
 | 2026-12-26 | Phase 1 drift check: 0 FAIL, 8 WARN; fixed 1-6, left the brief-rule test as is (code-quality review), bash 3.2 proof stays in T2.3 | Fixes: (1) AC-6.4 behaviour tests in both directions; (2) DST rows for the cron matcher and a pending check-in across both DST days, which found a fall-back bug: a check-in pinned in the repeated hour read as stale, so `_pinned_time` now reads both folds; (3) a teammate-shaped guard payload (`agent_id` without `agent_type`, ADR-6); (4) AC-4.6 matches the constant deny text; (5) the SDD Stop example matches the shipped `stop_decision(payload, ctx, state)`; (6) plan key decisions and counts refreshed (34 ACs, 21 EARS criteria). PRD 1.3, SDD 1.4, plan 1.2 |
 | 2026-12-26 | Plugin CHANGELOGs carry version headings: tcs-helper 4.9.0, tcs-workflow 4.4.29 (deviation from plan T2.2) | auto-bump-versions.sh reads the top version heading: a next-minor heading requests the minor bump, "Unreleased" only gets a patch and stays on top. Repo convention, e.g. #333. Owner choice. |
 | 2026-12-26 | T2.3 live observation passed (interactive session, bg_checkin_minutes = 1, branch hooks copied into the installed tcs-helper) | Stop held once with a ready CronCreate (pinned cron, recurring false, constant prompt); no second hold while it was pending; back-off 1/2/4 min; three check-ins fired on their own (2nd: one-line "nothing changed", 3rd: the sleep reported done); the stop with nothing in flight did not hold and the state reset (window_start null, step 0); a subagent background `sleep 5` was refused with the exact deny text. Finding: the stuck rule (no new output) flags silent commands such as sleep; documented as a limit in the tcs-helper README. Cleanup: no marker cron left, startup.toml and plugin cache restored, /reload-plugins. |
+| 2026-12-26 | T2.3 bash 3.2 gate met by the owner's local run (the PR macOS check was neutral: no runner assigned) | `.test-logs/20261226-183341-all-9543` on macOS, `/bin/bash` 3.2.57, commit 8357cee3: all 25 `subagent-bg-guard.bats` tests ok, shellcheck included (skipped in the container). Other failures there are outside this spec: `test_perf_p99_under_50ms` (timing noise), two deep-nesting JSON tests under Python 3.14, and a terminal hang in a statusline test (#371, fixed in #372). Final comparison validation: 34/34 ACs PASS. |
+| 2026-12-26 | Implementation complete | PR #370 (branch docs/spec-stale-background-work); tcs-helper 4.9.0 (bg_checkin.py Stop hook, subagent_bg_guard.sh PreToolUse guard), tcs-workflow 4.4.29 (brief rule in implement-incremental and implement-direct); Feature 8 deferred to #369 |
 
 ## Context
 
