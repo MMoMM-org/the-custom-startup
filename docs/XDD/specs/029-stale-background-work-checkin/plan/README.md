@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.1"
+version: "1.2"
 ---
 
 # Implementation Plan
@@ -75,13 +75,13 @@ When implementation requires changes from the specification:
 **Specification**:
 
 - `docs/XDD/specs/029-stale-background-work-checkin/requirements.md` - Product Requirements (F1–F7, 34 ACs)
-- `docs/XDD/specs/029-stale-background-work-checkin/solution.md` - Solution Design (ADR-1..8, 20 EARS criteria)
+- `docs/XDD/specs/029-stale-background-work-checkin/solution.md` - Solution Design (ADR-1..8, 21 EARS criteria)
 - https://code.claude.com/docs/en/hooks#stop-input - `background_tasks` / `session_crons`
 
-**Key Design Decisions**:
+**Key Design Decisions** (SDD 1.4, PRD 1.3):
 
 - **ADR-1**: Two scripts in tcs-helper. `scripts/bg_checkin.py` (Stop, Python stdlib) and `scripts/subagent_bg_guard.sh` (PreToolUse Bash, one-`cat` fast path, constant deny JSON, no jq).
-- **ADR-2**: The Stop hold hands Claude a ready `CronCreate` call: a pinned one-shot cron in local time and the constant `CHECKIN_PROMPT`, which starts with `[tcs-bg-checkin]`. A check-in is pending when a `session_crons` prompt starts with the marker.
+- **ADR-2**: The Stop hold hands Claude a ready `CronCreate` call: a pinned one-shot cron in local time and the constant `CHECKIN_PROMPT`, which starts with `[tcs-bg-checkin]`. A check-in is pending only for a one-shot marker cron (`recurring` false, prompt starting with the marker) not more than 120 s past its pinned time. Recurring or stale marker crons are not pending; stale ones are deleted through the CronDelete clause of the next hold.
 - **ADR-3**: Window state per session in `$CLAUDE_PLUGIN_DATA/bg-checkin/<session_id>.json` (`window_start`, `step`, `capped`). The window ends when a stop finds nothing in flight. There is no UserPromptSubmit path: the T1.1 spike found no field marking owner prompts. Unwritable state means no hold. The cap is exact: intervals are clamped to 240 minutes after the window started.
 - **ADR-4**: `[tcs] bg_checkin_minutes` (default 20, 0 = off, range 0..240). The guard override is only `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` in the environment.
 - **ADR-5**: The T1.1 spike captured real `background_tasks` entries and UserPromptSubmit inputs. `-p` and the Agent SDK are recognised by `CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`; any other value arms.

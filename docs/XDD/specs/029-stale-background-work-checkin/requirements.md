@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.2"
+version: "1.3"
 ---
 
 # Product Requirements Document
@@ -127,7 +127,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
   - [ ] AC-4.3 Given a subagent runs a command in the foreground, When the call is made, Then it is allowed.
   - [ ] AC-4.4 Given the hook input is malformed or empty, When the check runs, Then the call is allowed and nothing is printed (fail open).
   - [ ] AC-4.5 Given a command text or prompt that only quotes the marker of a subagent call, When the main session runs it, Then it is not mistaken for a subagent call.
-  - [ ] AC-4.6 Given the owner set the documented override before starting the session, When a subagent starts a background command, Then it is allowed. The refusal reason tells the subagent to ask the owner rather than to set the override itself. An override written into the command text has no effect.
+  - [ ] AC-4.6 Given the owner set the documented override before starting the session, When a subagent starts a background command, Then it is allowed. The refusal reason names the user as the only one who can allow it and tells the subagent not to set the override itself. An override written into the command text has no effect.
 
 #### Feature 5: Implementer briefs forbid waiting on own background runs
 - **User Story:** As the owner, I want the implement workflow to tell its subagents not to end their turn while waiting on their own background run, so that the rule holds even where the guard cannot see the call.

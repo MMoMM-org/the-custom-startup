@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.3"
+version: "1.4"
 ---
 
 # Solution Design Document
@@ -365,39 +365,53 @@ ENTITY: Config (read only)
 
 #### Example: Stop decision (bg_checkin.py)
 
-**Why this example:** the hold decision has eleven exits, and their order decides every Feature 1, 3 and 7 criterion. `now` comes from `time.time()`, or from the test-only override `TCS_BG_CHECKIN_NOW` (epoch seconds; ignored unless it is all digits).
+**Why this example:** the hold decision has eleven exits, and their order decides every Feature 1, 3 and 7 criterion. `_armable_crons` holds the exits that need no cron list, `_arm` the rest. `ctx.now` comes from `time.time()`, or from the test-only override `TCS_BG_CHECKIN_NOW` (epoch seconds; ignored unless it is all digits). `ctx.base` is `[tcs] bg_checkin_minutes`; `ctx.interactive` is false when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk-`; `ctx.cron_enabled` is false when `CLAUDE_CODE_DISABLE_CRON=1`. `state.save(now)` writes atomically and returns False on any failure.
 
 ```python
 MARKER = '[tcs-bg-checkin]'
 CAP_MINUTES = 240
 STALE_GRACE = 120          # seconds after its pinned time a marker cron still counts as pending
 
-def stop_decision(payload, now, base, state, interactive, cron_enabled):
-    if payload.get('agent_id'):                 return None   # AC-1.7: subagents never arm
-    if payload.get('stop_hook_active'):         return None   # AC-1.4: held once per stop
+Context = namedtuple('Context', 'now base interactive cron_enabled')
+
+def _armable_crons(payload, ctx, state):
+    """The session_crons list when a hold is worth considering; None otherwise."""
+    if payload.get('agent_id') or payload.get('stop_hook_active'):
+        return None                                           # AC-1.7: subagents never arm; AC-1.4: held once per stop
     tasks, crons = payload.get('background_tasks'), payload.get('session_crons')
     if not isinstance(tasks, list) or not isinstance(crons, list):
         return None                                           # AC-1.6
-    if not any(isinstance(t, dict) for t in tasks):
-        state.end_window(); state.save()                      # AC-1.3, AC-3.3, AC-3.4 (save() writes only if a window was open)
+    if not any(isinstance(task, dict) for task in tasks):
+        if state.is_open():                                   # AC-1.3, AC-3.3, AC-3.4: idle stops write no state
+            state.end_window()
+            state.save(ctx.now)
         return None
-    if not interactive or not cron_enabled:     return None   # AC-1.5 (entrypoint starts with 'sdk-'), AC-1.8
-    if base == 0:                               return None   # AC-6.2
-    pending, stale = _checkins(crons, now)                    # one-shot marker crons; recurring ones never count
-    if pending:                                 return None   # AC-1.2
-    if state.capped:                            return None   # AC-3.2: final report already asked for
-    start = state.window_start or now
-    left = CAP_MINUTES - (now - start) // 60
+    if not ctx.interactive or not ctx.cron_enabled or ctx.base == 0:
+        return None                                           # AC-1.5 (entrypoint starts with 'sdk-'), AC-1.8, AC-6.2
+    return crons
+
+def _arm(crons, ctx, state):
+    pending, stale = _checkins(crons, ctx.now)                # one-shot marker crons; recurring ones never count
+    if pending or state.capped:
+        return None                                           # AC-1.2; AC-3.2: final report already asked for
+    start = ctx.now if state.window_start is None else state.window_start
+    left = CAP_MINUTES - (ctx.now - start) // 60
     if left <= 0:
         state.capped = True
-        return FINAL_REPORT_REASON if state.save() else None  # AC-3.2
-    interval = min(state.next_interval(base), left)           # AC-3.2 clamp
-    if any(_fires_within(c, now, interval) for c in crons if not _is_checkin(c)):
+        return FINAL_REPORT_REASON if state.save(ctx.now) else None  # AC-3.2
+    interval = min(state.next_interval(ctx.base), left)       # AC-3.1, AC-3.2 clamp
+    if any(_fires_within(c, ctx.now, interval) for c in crons if not _is_checkin(c)):
         return None                                           # AC-7.1 (AC-7.2 otherwise)
     state.window_start, state.step = start, state.step + 1
-    if not state.save():                        return None   # AC-1.6: no state, no hold
-    return HOLD_REASON.format(cron=_pinned_cron(now + interval * 60),
+    if not state.save(ctx.now):
+        return None                                           # AC-1.6: no state, no hold
+    return HOLD_REASON.format(cron=_pinned_cron(ctx.now + interval * 60),
                               minutes=interval, delete=_delete_clause(stale))
+
+def stop_decision(payload, ctx, state):
+    """The hold or final-report reason for this Stop, or None to let it end."""
+    crons = _armable_crons(payload, ctx, state)
+    return None if crons is None else _arm(crons, ctx, state)
 ```
 
 - Every in-flight entry counts as running, whatever its `type` or `status` (PRD AC-1.9). The array lists in-flight tasks only, and its `status` values are not documented, so a filter on them would be a guess.
@@ -518,6 +532,9 @@ sequenceDiagram
 - Walks minute by minute in local time from `now + 1 min` up to `now + minutes` (at most 240 steps) and returns true at the first match.
 - Day-of-month and day-of-week combine with cron's OR rule only when both are restricted. When one is `*`, the other alone decides.
 - A DoM/DoW field counts as restricted unless it is literally `*`, so `*/n` counts as restricted. Vixie cron treats any field starting with `*` as unrestricted. The difference can only make a rare `*/n` schedule look like it fires sooner, which skips one hold. Accepted as is.
+- Daylight saving follows from the walk over real minutes:
+  - **Spring forward:** a wall-clock time inside the skipped hour (e.g. `30 2 * * *` on 28 Mar 2027 in Berlin) never matches that day. If the scheduler fires such an entry at 03:00 instead, the hook arms one check-in too many. Accepted: an extra check-in is harmless.
+  - **Fall back:** a time inside the repeated hour matches at both passes (`30 2 * * *` from 02:50 CEST matches 02:30 CET 40 minutes later). If the scheduler fires such an entry only once, one hold is skipped, once a year, for an entry in that hour. Accepted as is.
 
 **`_pinned_cron(t)`** converts the epoch `t` with `time.localtime(t)` and returns `f"{tm_min} {tm_hour} {tm_mday} {tm_mon} *"`.
 - Converting from a timestamp always yields a wall-clock time that exists. A spring-forward gap is skipped, and in a fall-back hour the first occurrence is used.
@@ -525,7 +542,7 @@ sequenceDiagram
 
 **Idle stop and state:** a stop with nothing in flight writes the reset state only when a window was open (a missing file and a reset file both read as "no window"), so idle stops create no state file. Pruning of old state files runs on saves.
 
-**Pinned time of a pending check-in:** derived from `schedule` (nearest of last, this and next year; tested incl. DST and year end). `next_fire_at` is deliberately not used; using it is a possible later simplification, not part of spec 029.
+**Pinned time of a pending check-in:** derived from `schedule`: the nearest to `now` of last, this and next year, with both readings (`fold` 0 and 1) of a wall-clock time a fall-back repeats. A hold at 02:50 CEST on a fall-back day pins `10 2 …`, which next comes at 02:10 CET; with only the first reading it would read as 40 minutes past and be deleted as stale. The other way round, a marker cron missed at the first pass reads as pending until the second pass plus 120 s; accepted, as that delays one check-in by at most an hour, once a year. Tested incl. both DST days and year end. `next_fire_at` is deliberately not used; using it is a possible later simplification, not part of spec 029.
 
 **Check-in detection:** `_is_checkin(c)` is true when `c['prompt']` is a string that starts with `MARKER`.
 
@@ -691,7 +708,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
   - Every PRD AC has an automated test: pytest for `bg_checkin.py`, bats for the guard, and a text test for the brief rule and for `CHECKIN_PROMPT`.
   - F2 is additionally covered by one recorded live observation (plan T2.3).
 - **Cap:** for base 20, 60 and 240 the final report comes 240 minutes after the window started, ±1 minute.
-- **Time:** `_pinned_cron` and `_fires_within` are tested under `TZ=Europe/Berlin` for:
+- **Time:** `_pinned_cron`, `_fires_within` and the pending check are tested under `TZ=Europe/Berlin` for:
   - the spring-forward and fall-back days;
   - 23:50 + 20 min;
   - 31 Dec + 80 min;
