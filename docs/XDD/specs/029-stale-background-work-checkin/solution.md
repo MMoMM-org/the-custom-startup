@@ -181,7 +181,7 @@ inbound:
   - name: "Stop hook input"
     type: JSON on stdin
     format: Claude Code hook input
-    data_flow: "session_id, cwd, stop_hook_active, agent_id (key absent in the main session), background_tasks[] {id, type, status, description, command (shell) or agent_type (subagent)}, session_crons[] {id, schedule, recurring, prompt}. Observed in T1.1: type \"shell\" or \"subagent\", status \"running\"; a `claude -p` Stop carries the same keys"
+    data_flow: "session_id, cwd, stop_hook_active, agent_id (key absent in the main session; documented, not observed in a subagent Stop in T1.1), background_tasks[] {id, type, status, description, command (shell) or agent_type (subagent)}, session_crons[] {id, schedule, recurring, prompt} (always [] in T1.1; entry fields documented, not observed). Observed in T1.1: type \"shell\" or \"subagent\", status \"running\"; a `claude -p` Stop carries the same keys"
   - name: "PreToolUse hook input (Bash)"
     type: JSON on stdin
     data_flow: "agent_id (present only inside a subagent or in-process teammate), tool_name, tool_input.run_in_background"
@@ -792,7 +792,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 
 | Term | Definition | Context |
 |------|------------|---------|
-| `background_tasks` | Stop input array of in-flight tasks (shell, subagent, monitor, workflow, teammate, …) | Arming |
+| `background_tasks` | Stop input array of in-flight tasks (shell, subagent observed in T1.1; monitor, workflow, teammate documented, not observed) | Arming |
 | `session_crons` | Stop input array of pending session wake-ups (CronCreate, ScheduleWakeup, /loop) | Pending detection, coexistence |
 | Agent caller | A tool call whose hook input carries `agent_id`: a subagent or an in-process teammate | Guard |
 | Stale check-in | A one-shot marker cron more than 120 s past its pinned time | ADR-2 |

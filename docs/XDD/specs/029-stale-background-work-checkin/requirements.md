@@ -165,7 +165,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 - Retrying, re-dispatching or merging anything on its own during a check-in.
 - Detecting an active `/goal`. Its state is not visible to hooks; a duplicate check-in in a session with a goal is accepted.
 - Shells other than Bash: on Windows, shell commands run through the PowerShell tool, which the guard does not watch.
-- Recovering a check-in that never fired (the machine slept through it, the clock jumped): the next owner prompt or background event restarts the cycle.
+- Recovering a check-in that never fired (the machine slept through it, the clock jumped): the chain restarts at the next turn that ends with background work in flight.
 
 ## Detailed Feature Specifications
 
@@ -182,7 +182,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 **Business Rules:**
 - Rule 1: At most one check-in is pending per session.
 - Rule 2: Only the main session of an interactive session arms check-ins.
-- Rule 3: The interval sequence is 20, 40, 80, 80, … minutes within a window. The window starts at the first hold while background work runs and ends when no background work is in flight (or at an owner prompt where Claude Code marks it).
+- Rule 3: The interval sequence is 20, 40, 80, 80, … minutes within a window. The window starts at the first hold while background work runs and ends when no background work is in flight.
 - Rule 4: No check-in is scheduled later than 240 minutes after the window started. The arming point at or after 240 minutes produces one final report and no further check-in.
 - Rule 5: The session is held at most once per stop. If Claude still does not schedule, the stop goes through.
 - Rule 6: The check-in text is constant. Nothing from commands, outputs or agent messages is copied into it.
@@ -190,7 +190,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 **Edge Cases:**
 - Claude resumes a session: shells are gone, the check-in comes back → the check-in reports those tasks as lost and arms nothing more if nothing else runs.
 - Many background tasks at once → one check-in covers all of them.
-- The owner prompts while a check-in is pending → the pending check-in stays and fires as scheduled. The window continues unless Claude Code marks the prompt as the owner's (Rule 3).
+- The owner prompts while a check-in is pending → the pending check-in stays and fires as scheduled. The window continues: Claude Code marks no owner prompt (T1.1, Rule 3).
 - An unrelated daily reminder is pending → it does not count as a check-in (Feature 7).
 - The task list is missing from the hook input → the plugin does nothing (fail open).
 
@@ -251,7 +251,7 @@ These events are recorded only through the optional observability recording (Fea
 - [x] Owner plugin: tcs-helper (decided 2026-12-25).
 - [x] Subagent protection: brief rule + guard, auto-background gap evaluated in the SDD (decided 2026-12-25).
 - [x] Re-arm cap: back-off up to 240 minutes, the last interval shortened to fit (decided 2026-12-25, clamp decided 2026-12-26).
-- [x] Window reset: when no background work is in flight; at an owner prompt only where Claude Code marks it (decided 2026-12-26).
+- [x] Window reset: the window ends only when no background work is in flight; no owner-prompt marker exists (T1.1, decided 2026-12-26).
 - [x] How a non-interactive session is recognised at end of turn: `CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, observed in the T1.1 spike (SDD ADR-5).
 - [ ] Whether in-process Agent Team teammates are subagents for the guard: they carry the same marker. The SDD decides whether the guard refuses them too, or exempts them because they can schedule their own check-ins.
 
