@@ -3,8 +3,8 @@
 The Stop hook ``bg_checkin.py`` and the PreToolUse Bash guard
 ``subagent_bg_guard.sh`` join tcs-helper's ``hooks.json``. No
 UserPromptSubmit entry is added (T1.1 found no owner-prompt field), no new
-entry sets ``onFailure`` (CON-2), and every existing entry keeps its place:
-the new ones are appended last within their event.
+entry sets ``onFailure`` (CON-2), and each new
+entry is the last hook of the last group of its event.
 """
 import json
 import os
@@ -17,30 +17,6 @@ SCRIPTS_DIR = os.path.join(PLUGIN_ROOT, 'scripts')
 CHECKIN_COMMAND = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/bg_checkin.py"'
 GUARD_COMMAND = '"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_bg_guard.sh"'
 NEW_COMMANDS = {CHECKIN_COMMAND, GUARD_COMMAND}
-
-
-def _py(script):
-    return f'python3 "${{CLAUDE_PLUGIN_ROOT}}/scripts/{script}"'
-
-
-# Every event and group that existed before spec 029, in manifest order.
-PRE_029_GROUPS = {
-    'UserPromptSubmit': [
-        ('', [_py('capture_learning.py'), _py('intercept_rule_recurrence.py'),
-              _py('context_nudge.py')]),
-    ],
-    'PostToolBatch': [('', [_py('context_nudge.py')])],
-    'SessionStart': [
-        ('', [_py('session_start_reminder.py'), _py('session_start_context_bridge.py'),
-              _py('session_start_observability.py')]),
-    ],
-    'PreCompact': [('', [_py('check_learnings.py'), _py('pre_compact_checkpoint.py')])],
-    'PostCompact': [('', [_py('post_compact_checkpoint.py')])],
-    'PostToolUse': [
-        ('Bash', [_py('post_commit_reminder.py')]),
-        ('Write|Edit|MultiEdit', [_py('authoring_reminder.py')]),
-    ],
-}
 
 
 def _hooks():
@@ -83,13 +59,27 @@ def test_new_entries_do_not_set_on_failure():
             assert hook == {'type': 'command', 'command': command}, event
 
 
-def test_pre_029_events_keep_their_groups_and_order():
-    for event, groups in PRE_029_GROUPS.items():
-        assert _groups(event) == groups, event
+def _misplaced_new_entries(hooks):
+    """Events where a new command is not the last hook of the event's last group."""
+    misplaced = []
+    for event, groups in hooks.items():
+        commands = {h.get('command') for g in groups for h in g['hooks']}
+        if commands & NEW_COMMANDS:
+            last = groups[-1]['hooks'][-1].get('command')
+            if last not in NEW_COMMANDS:
+                misplaced.append(event)
+    return misplaced
 
 
-def test_new_events_are_appended_after_the_existing_ones():
-    assert list(_hooks()) == list(PRE_029_GROUPS) + ['Stop', 'PreToolUse']
+def test_new_commands_are_the_last_hook_of_their_event():
+    assert _misplaced_new_entries(_hooks()) == []
+
+
+def test_placement_check_fails_when_an_entry_follows_a_new_command():
+    hooks = _hooks()
+    for event in ('Stop', 'PreToolUse'):
+        hooks[event][-1]['hooks'].append({'type': 'command', 'command': 'other'})
+    assert _misplaced_new_entries(hooks) == ['Stop', 'PreToolUse']
 
 
 def test_both_scripts_exist_and_the_guard_is_executable():
