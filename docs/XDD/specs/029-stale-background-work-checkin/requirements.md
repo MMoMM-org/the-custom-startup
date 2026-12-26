@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.1"
+version: "1.2"
 ---
 
 # Product Requirements Document
@@ -93,7 +93,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
   - [ ] AC-1.2 Given a pending check-in already exists, When Claude ends its turn, Then the turn ends normally and no second check-in is scheduled.
   - [ ] AC-1.3 Given no background task is running, When Claude ends its turn, Then nothing is scheduled and the turn ends normally.
   - [ ] AC-1.4 Given Claude was already held once in this stop sequence and still has not scheduled a check-in, When it ends its turn again, Then the turn is allowed to end. The session is never held in a loop.
-  - [ ] AC-1.5 Given a non-interactive session (e.g. `claude -p`) that is recognised by a signal Claude Code provides, When Claude ends its turn with background work running, Then nothing is scheduled and the turn ends normally. Where no reliable signal exists, a non-interactive session is held once like an interactive one, which costs one extra short turn (SDD ADR-5).
+  - [ ] AC-1.5 Given a non-interactive session (e.g. `claude -p`) whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk-` (e.g. `claude -p`, the Agent SDK), When Claude ends its turn with background work running, Then nothing is scheduled and the turn ends normally. Any other value, or a missing variable, arms as before; a renamed variable costs one extra short turn (SDD ADR-5).
   - [ ] AC-1.6 Given the hook input is malformed, empty or lacks the task list, or the back-off state cannot be stored, When Claude ends its turn, Then the turn ends normally and nothing is printed. (Without stored state the cap could not hold.)
   - [ ] AC-1.8 Given scheduled tasks are disabled in Claude Code (`CLAUDE_CODE_DISABLE_CRON=1`), When Claude ends its turn with background work running, Then nothing is scheduled and the turn ends normally.
   - [ ] AC-1.7 Given a subagent ends its turn, When the arming check runs, Then it does not apply: only the main session schedules check-ins.
@@ -116,7 +116,7 @@ Claude Code's `/goal` has an idle check-in for exactly this. But it only runs wh
 - **Acceptance Criteria:**
   - [ ] AC-3.1 Given background work keeps running, When check-ins are re-armed, Then the intervals are 20, 40 and 80 minutes, then every 80 minutes. The window they belong to starts at the first hold while background work runs.
   - [ ] AC-3.2 Given the window started 240 minutes ago or less, When a check-in is armed, Then its interval is shortened so that it fires no later than 240 minutes after the window started; and When the arming point at or after 240 minutes comes with work still running, Then Claude sends one final report listing what is still running and schedules no further check-in.
-  - [ ] AC-3.3 Given a window is open or capped, When Claude ends a turn with no background work in flight, Then the window ends, and the next background work starts a new window at the first interval. An owner prompt also ends the window, but only where Claude Code marks owner prompts apart from agent report-backs, cross-session messages and loop prompts (SDD ADR-3).
+  - [ ] AC-3.3 Given a window is open or capped, When Claude ends a turn with no background work in flight, Then the window ends, and the next background work starts a new window at the first interval. The window ends only this way: Claude Code marks no owner prompt apart from an agent report-back (T1.1, SDD ADR-3).
   - [ ] AC-3.4 Given all background work is done, When a check-in completes, Then no further check-in is scheduled (AC-1.3) and the window ends (AC-3.3).
 
 #### Feature 4: Subagents cannot start background commands
@@ -252,7 +252,7 @@ These events are recorded only through the optional observability recording (Fea
 - [x] Subagent protection: brief rule + guard, auto-background gap evaluated in the SDD (decided 2026-12-25).
 - [x] Re-arm cap: back-off up to 240 minutes, the last interval shortened to fit (decided 2026-12-25, clamp decided 2026-12-26).
 - [x] Window reset: when no background work is in flight; at an owner prompt only where Claude Code marks it (decided 2026-12-26).
-- [ ] How a non-interactive session is recognised at end of turn: the SDD names the signal, verified by a spike.
+- [x] How a non-interactive session is recognised at end of turn: `CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`, observed in the T1.1 spike (SDD ADR-5).
 - [ ] Whether in-process Agent Team teammates are subagents for the guard: they carry the same marker. The SDD decides whether the guard refuses them too, or exempts them because they can schedule their own check-ins.
 
 ---

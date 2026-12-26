@@ -1,7 +1,7 @@
 ---
 title: "Check-ins for stale background work (#366)"
 status: approved
-version: "1.1"
+version: "1.2"
 ---
 
 # Solution Design Document
@@ -51,7 +51,7 @@ Not applicable to this document's consumers. The xdd-sdd skill gives the status 
 
 ## Constraints
 
-- **CON-1: Claude Code is not modified.** The feature uses only plugin hooks (Stop, PreToolUse, and UserPromptSubmit if ADR-3's spike finds an owner-prompt marker), Claude's own `CronCreate` tool, and skill text.
+- **CON-1: Claude Code is not modified.** The feature uses only plugin hooks (Stop and PreToolUse), Claude's own `CronCreate` tool, and skill text.
 - **CON-2: Fail open (ADR-10 in `docs/ai/memory/decisions.md`).** Any fault prints nothing and exits 0. Faults include malformed or empty input, a missing field, an unwritable state file and an exception. None of these hooks has `onFailure: "block"`.
 - **CON-3: Platforms.** macOS bash 3.2 (`/bin/bash`) and Linux bash 5. Python 3 stdlib only, as in the other tcs-helper hooks. Follow `docs/ai/memory/active.md`:
   - no `\s`/`{m,n}` in `[[ =~ ]]`;
@@ -125,7 +125,7 @@ The `CronCreate` parameters `cron`, `prompt` and `recurring` were verified again
   why: "Subprocess pytest pattern with HOME, CLAUDE_CONFIG_DIR and CLAUDE_PLUGIN_DATA isolated"
 - file: tests/tcs-helper/test_context_status_registration.py
   relevance: MEDIUM
-  why: "Asserts the exact UserPromptSubmit command list (:28); T2.1 must update it if a UserPromptSubmit entry is added"
+  why: "Asserts the exact UserPromptSubmit command list (:28); stays unchanged, because no UserPromptSubmit entry is added (ADR-3, T1.1)"
 - file: tests/test_hooks_plugin_root_quoting.py
   relevance: MEDIUM
   why: "Runs every registered command with {} on stdin; the new hooks must stay silent on it"
@@ -181,13 +181,10 @@ inbound:
   - name: "Stop hook input"
     type: JSON on stdin
     format: Claude Code hook input
-    data_flow: "session_id, cwd, stop_hook_active, agent_id (absent in the main session), background_tasks[] {id, type, status, ...}, session_crons[] {id, schedule, recurring, prompt}"
+    data_flow: "session_id, cwd, stop_hook_active, agent_id (key absent in the main session), background_tasks[] {id, type, status, description, command (shell) or agent_type (subagent)}, session_crons[] {id, schedule, recurring, prompt}. Observed in T1.1: type \"shell\" or \"subagent\", status \"running\"; a `claude -p` Stop carries the same keys"
   - name: "PreToolUse hook input (Bash)"
     type: JSON on stdin
     data_flow: "agent_id (present only inside a subagent or in-process teammate), tool_name, tool_input.run_in_background"
-  - name: "UserPromptSubmit hook input (only if the T1.1 spike finds an owner-prompt marker, ADR-3)"
-    type: JSON on stdin
-    data_flow: "session_id, agent_id, prompt, and the marker field the spike names"
 
 outbound:
   - name: "Stop hold"
@@ -263,7 +260,6 @@ graph LR
 |---|---|---|
 | `bg_checkin.py` Stop path | Decide whether to hold the stop. Compute the clamped next interval, build the hold reason, detect a pending or stale check-in or another wake-up, and keep the window and cap | F1 (AC-1.1–1.9), F3 (AC-3.1–3.4), F6 (AC-6.1–6.3), F7 (AC-7.1, 7.2) |
 | Check-in prompt (constant `CHECKIN_PROMPT` in `bg_checkin.py`) | What Claude is told to do when the check-in fires | F2 (AC-2.1–2.7) |
-| `bg_checkin.py` UserPromptSubmit path (conditional, ADR-3) | End the window on an owner prompt, if Claude Code marks owner prompts | F3 (AC-3.3, second sentence) |
 | `subagent_bg_guard.sh` | Refuse background Bash from agent callers; override | F4 (AC-4.1–4.6), F6 (AC-6.4) |
 | Implement skills brief text | Rule for implementers and reviewers | F5 (AC-5.1, 5.2) |
 | `hooks.json` entries | Registration | (enables F1–F4) |
@@ -272,8 +268,8 @@ graph LR
 
 ```
 plugins/tcs-helper/
-├── hooks/hooks.json                      # MODIFY: add Stop and PreToolUse Bash entries (+ UserPromptSubmit only per ADR-3)
-├── scripts/bg_checkin.py                 # NEW: Stop hook (+ UserPromptSubmit path per ADR-3)
+├── hooks/hooks.json                      # MODIFY: add Stop and PreToolUse Bash entries
+├── scripts/bg_checkin.py                 # NEW: Stop hook
 ├── scripts/subagent_bg_guard.sh          # NEW: PreToolUse Bash guard, #!/bin/bash, executable
 ├── tests/bats/subagent-bg-guard.bats     # NEW: guard tests
 ├── README.md                             # MODIFY: both hooks, config, override, limits
@@ -285,10 +281,9 @@ plugins/tcs-workflow/
 tests/tcs-helper/
 ├── test_bg_checkin.py                    # NEW: Stop behaviour, window, cap, cron matcher, prompt wording
 ├── test_bg_checkin_registration.py       # NEW: hooks.json entries
-└── test_context_status_registration.py   # MODIFY: only if a UserPromptSubmit entry is added (ADR-3)
 tests/test_implementer_status_contract.py # MODIFY: brief rule present in 4d, the fence and 3b; size budget
 docs/XDD/specs/029-stale-background-work-checkin/
-├── solution.md, README.md                # MODIFY in T1.1: spike results (recorded deviation)
+├── solution.md, README.md                # MODIFY in T1.1: spike results (recorded deviation, done)
 AGENTS.md                                 # MODIFY: tcs-helper hook list (:53)
 CHANGELOG.md                              # MODIFY: Unreleased entry
 ```
@@ -386,7 +381,7 @@ def stop_decision(payload, now, base, state, interactive, cron_enabled):
     if not any(isinstance(t, dict) for t in tasks):
         state.end_window(); state.save()                      # AC-1.3, AC-3.3, AC-3.4
         return None
-    if not interactive or not cron_enabled:     return None   # AC-1.5, AC-1.8
+    if not interactive or not cron_enabled:     return None   # AC-1.5 (entrypoint starts with 'sdk-'), AC-1.8
     if base == 0:                               return None   # AC-6.2
     pending, stale = _checkins(crons, now)                    # one-shot marker crons; recurring ones never count
     if pending:                                 return None   # AC-1.2
@@ -639,7 +634,7 @@ None beyond the independence stated in Cross-Component Boundaries.
 
 Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revised after spec validation on 2026-12-26, also confirmed by the owner.
 
-- [x] **ADR-1: Two scripts in tcs-helper.** `scripts/bg_checkin.py` (Stop, plus UserPromptSubmit per ADR-3; Python) and `scripts/subagent_bg_guard.sh` (PreToolUse Bash; bash).
+- [x] **ADR-1: Two scripts in tcs-helper.** `scripts/bg_checkin.py` (Stop; Python) and `scripts/subagent_bg_guard.sh` (PreToolUse Bash; bash).
   - Rationale: Python suits the stateful once-per-turn hook and reuses `tcs_config`. The guard runs on every Bash call, so bash with a one-fork fast path keeps it cheap.
   - Trade-offs: two languages in one feature; the guard's deny JSON is a constant string rather than jq-built.
   - User confirmed: yes.
@@ -651,7 +646,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
   - User confirmed: yes.
 - [x] **ADR-3: The window lives in a per-session state file** (`window_start`, `step`, `capped`). It ends when a stop finds nothing in flight.
   - The docs show that UserPromptSubmit also fires for agent report-backs, cross-session messages, and cron and loop prompts. A reset on UserPromptSubmit would therefore keep the cap from ever being reached.
-  - The T1.1 spike captures UserPromptSubmit for an owner prompt and for an agent report-back. Only if a field reliably marks owner prompts does a UserPromptSubmit path end the window on them. Otherwise no UserPromptSubmit hook is registered.
+  - T1.1 captured UserPromptSubmit for an owner-typed prompt and for a background agent's report-back (2026-12-26). The two inputs carry identical keys (`cwd`, `hook_event_name`, `permission_mode`, `prompt`, `prompt_id`, `scratchpad_dir`, `session_id`, `transcript_path`); only the prompt text differs, which is content, not a field. No field marks owner prompts, so no UserPromptSubmit hook is registered and `test_context_status_registration.py` stays unchanged.
   - Rationale: the window and cap must not depend on events the hook cannot tell apart.
   - Trade-offs:
     - An owner prompt mid-window may not restart the back-off; the owner is present at that point anyway.
@@ -661,14 +656,14 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
   - Rationale: the same config home as `context_nudge`. The guarded agent can edit files but not its own session's environment.
   - Trade-offs: the guard cannot be switched off per repo.
   - User confirmed: yes.
-- [x] **ADR-5: Spike first; arm anyway without a signal.** T1.1 captures:
-  - the Stop hook's environment and input in an interactive and in a `claude -p` session (the candidates are `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ATTENDED` and `permission_mode`);
-  - a real `background_tasks` entry (pinned as a test fixture);
+- [x] **ADR-5: Spike first; fail towards arming.** T1.1 captured (2026-12-26, interactive session and `claude -p`):
+  - the Stop hook's environment and input: `CLAUDE_CODE_ENTRYPOINT` is `cli` interactively and `sdk-cli` under `claude -p`; `CLAUDE_CODE_SESSION_ATTENDED` is `1` interactively and `0` under `-p`. Both are undocumented;
+  - real `background_tasks` entries, pinned as `tests/tcs-helper/fixtures/bg_checkin_stop_input.json`;
   - UserPromptSubmit input for an owner prompt and for a background agent's report-back (ADR-3).
 
-  Without a reliable non-interactive signal, the hook arms in `-p` too.
-  - Rationale: none of the candidates is documented. A wrong signal that silently disables the feature is worse than one extra turn.
-  - Trade-offs: without a signal, a `-p` run with background work spends one short extra turn. The SDD and PRD AC-1.5 already state this.
+  **Result:** `bg_checkin.py` prints nothing when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk-`. That covers `-p` and the Agent SDK, where an idle cron never fires. Any other value, or a missing variable, arms as before. `CLAUDE_CODE_SESSION_ATTENDED` is recorded but not used (owner decision, 2026-12-26).
+  - Rationale: the signal is undocumented. A wrong signal that silently disables the feature is worse than one extra turn, so every unknown value arms.
+  - Trade-offs: if Claude Code renames the variable, a `-p` run with background work spends one short extra turn. PRD AC-1.5 states this.
   - User confirmed: yes (scope extended 2026-12-26).
 - [x] **ADR-6: The guard applies to every caller with `agent_id`**, i.e. subagents and in-process teammates.
   - Rationale: simple and consistent; teammates can run commands in the foreground too.
@@ -724,7 +719,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 - [ ] WHEN a pending one-shot marker cron exists, THE SYSTEM SHALL print nothing (AC-1.2). A recurring or stale marker cron SHALL NOT count as pending.
 - [ ] WHEN `background_tasks` has no dict entry, THE SYSTEM SHALL print nothing and end the window (AC-1.3, AC-3.3, AC-3.4).
 - [ ] WHEN `stop_hook_active` is true, THE SYSTEM SHALL print nothing (AC-1.4).
-- [ ] WHEN the session is recognised as non-interactive by the T1.1 signal, THE SYSTEM SHALL print nothing (AC-1.5).
+- [ ] WHEN `CLAUDE_CODE_ENTRYPOINT` starts with `sdk-`, THE SYSTEM SHALL print nothing (AC-1.5). A different value, or a missing variable, SHALL NOT stop it from arming.
 - [ ] IF stdin is malformed, either array is missing or not a list, or the state cannot be saved, THEN THE SYSTEM SHALL print nothing and exit 0 (AC-1.6).
 - [ ] WHEN the Stop input carries `agent_id`, THE SYSTEM SHALL print nothing (AC-1.7).
 - [ ] WHEN `CLAUDE_CODE_DISABLE_CRON` is `1`, THE SYSTEM SHALL print nothing (AC-1.8).
@@ -742,7 +737,6 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 **Window and cap (PRD F3)**
 - [ ] WHEN consecutive holds occur in one window, THE SYSTEM SHALL use intervals base, 2×base, 4×base, then 4×base, each shortened to the minutes left until 240 minutes after `window_start` (AC-3.1, AC-6.1, AC-3.2).
 - [ ] WHEN 240 or more minutes have passed since `window_start` at a hold point, THE SYSTEM SHALL print the final-report reason once, set `capped`, and print nothing at later stops in that window (AC-3.2).
-- [ ] WHERE the T1.1 spike finds a field that marks owner prompts, WHEN UserPromptSubmit carries an owner prompt and no `agent_id`, THE SYSTEM SHALL end the window (AC-3.3).
 
 **Guard (PRD F4, F6)**
 - [ ] WHEN the PreToolUse input contains `"agent_id":"` or `"agent_id": "`, contains `"run_in_background":true` or `"run_in_background": true`, and the override is unset, THE SYSTEM SHALL print the deny JSON with the constant reason (AC-4.1).
@@ -764,7 +758,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 ### Known Technical Issues
 
 - A background subagent's foreground commands move to the background after about 180 s without a PreToolUse event. Only the brief rule covers this (ADR-8).
-- `-p` detection relies on an undocumented signal, or is absent (ADR-5).
+- `-p` detection relies on the undocumented `CLAUDE_CODE_ENTRYPOINT` variable; a rename costs one extra turn in `-p` (ADR-5).
 - A check-in the session sleeps through, or that a clock jump skips, does not fire. The chain restarts at the next turn that ends with work in flight. The stale-cron rule (ADR-2) keeps the missed one from blocking that.
 
 ### Technical Debt
@@ -773,6 +767,7 @@ Confirmed by the owner on 2026-12-25. ADR-3, ADR-5 and the cap clamp were revise
 
 ### Implementation Gotchas
 
+- The harness blocks a subagent's standalone foreground `sleep N` and points to Monitor (T1.1 observation). This does not affect the brief rule: test runs are not sleeps.
 - `stop_hook_active` is true only on the continuation a hold directly caused. A later, unrelated stop has it false again. This is intended: each stop may be held once.
 - The 8-consecutive-continuation cap (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`) is shared with other Stop hooks, such as a `/goal` evaluator. One hold per stop keeps this hook's share at 1.
 - `session_crons` prompts are capped at 1,000 characters with a `… [+N chars]` marker. Detection reads only the prefix.

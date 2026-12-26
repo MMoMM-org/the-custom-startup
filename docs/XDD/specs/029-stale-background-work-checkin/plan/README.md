@@ -80,11 +80,11 @@ When implementation requires changes from the specification:
 
 **Key Design Decisions**:
 
-- **ADR-1**: Two scripts in tcs-helper. `scripts/bg_checkin.py` (Stop + UserPromptSubmit, Python stdlib) and `scripts/subagent_bg_guard.sh` (PreToolUse Bash, one-`cat` fast path, constant deny JSON, no jq).
+- **ADR-1**: Two scripts in tcs-helper. `scripts/bg_checkin.py` (Stop, Python stdlib) and `scripts/subagent_bg_guard.sh` (PreToolUse Bash, one-`cat` fast path, constant deny JSON, no jq).
 - **ADR-2**: The Stop hold hands Claude a ready `CronCreate` call: a pinned one-shot cron in local time and the constant `CHECKIN_PROMPT`, which starts with `[tcs-bg-checkin]`. A check-in is pending when a `session_crons` prompt starts with the marker.
-- **ADR-3**: Window state per session in `$CLAUDE_PLUGIN_DATA/bg-checkin/<session_id>.json` (`window_start`, `step`, `capped`). The window ends when a stop finds nothing in flight. A UserPromptSubmit path exists only if the T1.1 spike finds a field marking owner prompts. Unwritable state means no hold. The cap is exact: intervals are clamped to 240 minutes after the window started.
+- **ADR-3**: Window state per session in `$CLAUDE_PLUGIN_DATA/bg-checkin/<session_id>.json` (`window_start`, `step`, `capped`). The window ends when a stop finds nothing in flight. There is no UserPromptSubmit path: the T1.1 spike found no field marking owner prompts. Unwritable state means no hold. The cap is exact: intervals are clamped to 240 minutes after the window started.
 - **ADR-4**: `[tcs] bg_checkin_minutes` (default 20, 0 = off, range 0..240). The guard override is only `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` in the environment.
-- **ADR-5**: The T1.1 spike also captures real `background_tasks` entries and UserPromptSubmit inputs. Without a reliable `-p` signal, arm anyway.
+- **ADR-5**: The T1.1 spike captured real `background_tasks` entries and UserPromptSubmit inputs. `-p` and the Agent SDK are recognised by `CLAUDE_CODE_ENTRYPOINT` starting with `sdk-`; any other value arms.
 
 **Implementation Context**:
 
@@ -120,7 +120,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 | AC-1.5 | T1.1 (signal) + T1.3 (check) |
 | AC-2.1–2.7 | T1.3 (constant `CHECKIN_PROMPT` and no-echo tests) + T2.3 (live observation) |
 | AC-3.1, 3.2, 3.4 | T1.3 |
-| AC-3.3 | T1.3 (window ends when nothing is in flight); owner-prompt clause T1.1 + T1.3 + T2.1 only if the spike finds a field |
+| AC-3.3 | T1.3 (window ends when nothing is in flight); owner-prompt clause dropped (T1.1 found no field) |
 | AC-4.1–4.6 | T1.2 |
 | AC-5.1, 5.2 | T1.4 |
 | AC-6.1–6.3 | T1.3 |

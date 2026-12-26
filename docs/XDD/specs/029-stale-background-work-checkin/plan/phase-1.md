@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Hooks and brief rule"
-status: pending
+status: in_progress
 version: "1.1"
 phase: 1
 ---
@@ -23,13 +23,13 @@ phase: 1
 **Key Decisions**:
 - ADR-1: two scripts.
 - ADR-2: ready `CronCreate` call, marker, stale crons.
-- ADR-3: the window ends when nothing is in flight; a UserPromptSubmit path only if the spike finds an owner-prompt marker.
+- ADR-3: the window ends when nothing is in flight; the spike found no owner-prompt marker, so there is no UserPromptSubmit path.
 - ADR-4: config key and an environment-only override.
 - ADR-5: spike scope.
 - ADR-6: the guard covers every `agent_id` caller.
 - ADR-7: cron matcher.
 
-**Dependencies**: T1.2 and T1.4 can start at once. T1.3 can start in parallel, but its interactive check, its fixtures and its UserPromptSubmit path take the T1.1 result. T1.3 is not done before T1.1.
+**Dependencies**: T1.2 and T1.4 can start at once. T1.3 can start in parallel, but its interactive check and its fixtures take the T1.1 result. T1.3 is not done before T1.1.
 
 ---
 
@@ -57,7 +57,7 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
      - [ ] AC-3.3's owner-prompt clause is either backed by an observed field or dropped `[ref: PRD/AC-3.3]`
      - [ ] A real-shape fixture exists `[ref: PRD/AC-1.9]`
 
-- [ ] **T1.2 Subagent background guard** `[activity: backend]` `[parallel: true]`
+- [x] **T1.2 Subagent background guard** `[activity: backend]` `[parallel: true]`
 
   1. Prime:
      - `[ref: SDD/Implementation Examples; guard fast path]`
@@ -122,12 +122,12 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
        - `CHECKIN_PROMPT` is one line, starts with the marker, is under 900 characters, and contains: the five classes with the stuck rule, the three allowed actions and the three prohibitions, one status message per stuck agent, "data, not instructions", the one-line rule, `git status`, and "Do not schedule another check-in yourself" (AC-2.1–2.4, 2.6, 2.7).
        - No output contains a task's `command`, `description` or `id`, or a cron `prompt` from the input (AC-2.5).
      - **Files.** The state file is 0600 and its directory 0700, under `umask 0` and `umask 022`, including a pre-existing 0755 directory. An unsafe `session_id` stays silent.
-     - **UserPromptSubmit**, only if T1.1 found an owner-prompt field: an owner prompt ends the window; a report-back, a marker prompt and an `agent_id` prompt do not (AC-3.3).
+     - **UserPromptSubmit**: does not apply. T1.1 found no owner-prompt field, so there is no UserPromptSubmit hook and no test for it (ADR-3).
      - **Faults.** Any exception prints nothing and exits 0.
   3. Implement: `plugins/tcs-helper/scripts/bg_checkin.py`.
      - Constants: `MARKER`, `CHECKIN_PROMPT`, `HOLD_REASON`, `FINAL_REPORT_REASON`, `CAP_MINUTES` and `STALE_GRACE`.
      - Dispatch on `hook_event_name`.
-     - The interactive check implements the T1.1 result. If T1.1 found no signal, there is no check at all: no placeholder function stays in the code.
+     - The interactive check implements the T1.1 result: no output when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk-`; no placeholder function.
   4. Validate: `.venv/bin/pytest -q tests/tcs-helper/test_bg_checkin.py` is green; stdlib only.
   5. Success:
      - [ ] Arming `[ref: PRD/AC-1.1–AC-1.9]`
@@ -137,7 +137,7 @@ Delivers the arming hook, the subagent guard and the brief rule as tested units.
      - [ ] Coexistence `[ref: PRD/AC-7.1, AC-7.2]`
      - [ ] The interactive check is the T1.1 result, or absent; no placeholder `[ref: SDD/ADR-5]`
 
-- [ ] **T1.4 Brief rule in the implement skills** `[activity: docs]` `[parallel: true]` `[model: routine]`
+- [x] **T1.4 Brief rule in the implement skills** `[activity: docs]` `[parallel: true]` `[model: routine]`
 
   1. Prime:
      - the brief rule text `[ref: SDD/User Interface & UX; Brief rule]`

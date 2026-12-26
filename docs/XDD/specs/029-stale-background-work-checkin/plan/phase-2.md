@@ -19,7 +19,7 @@ phase: 2
 
 **Key Decisions**:
 - ADR-1: tcs-helper owns both hooks.
-- ADR-3: a UserPromptSubmit entry only if T1.1 found an owner-prompt field.
+- ADR-3: no UserPromptSubmit entry; T1.1 found no owner-prompt field.
 - ADR-4: config key and override names, as documented for users.
 - ADR-8: Feature 8 becomes its own issue.
 
@@ -40,7 +40,7 @@ Makes the hooks live in every session with tcs-helper installed, documents them,
   2. Test: new `tests/tcs-helper/test_bg_checkin_registration.py`:
      - a `Stop` entry runs `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/bg_checkin.py"`;
      - a `PreToolUse` entry with matcher `Bash` runs `"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_bg_guard.sh"`;
-     - only if T1.1 found an owner-prompt field, `UserPromptSubmit` keeps its existing commands in order and appends `bg_checkin.py`, and the exact list in `test_context_status_registration.py:28` is updated to match;
+     - no `UserPromptSubmit` entry is added (T1.1 found no owner-prompt field), so `test_context_status_registration.py:28` stays unchanged;
      - none of the new entries has `onFailure: "block"` (CON-2);
      - both scripts exist and the guard is executable.
   3. Implement: the entries in `hooks.json`.
