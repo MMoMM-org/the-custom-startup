@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Registration, docs and validation"
-status: pending
+status: in_progress
 version: "1.1"
 phase: 2
 ---
@@ -13,7 +13,7 @@ phase: 2
 
 **Specification References**:
 - `[ref: SDD/Directory Map]`: files to modify
-- `[ref: SDD/Deployment View]`: release via auto-bump, CHANGELOG without version numbers
+- `[ref: SDD/Deployment View]`: release via auto-bump, plugin CHANGELOGs carry the target version heading (decided 2026-12-26)
 - `[ref: SDD/Quality Requirements]`
 - `[ref: PRD/Success Metrics]`
 
@@ -65,7 +65,7 @@ Makes the hooks live in every session with tcs-helper installed, documents them,
        - what the check-in does, and the interval key `bg_checkin_minutes` (0 = off, 1..240);
        - the guard, and `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` (owner-set only);
        - the limits: session-only; not in separate teammate sessions; a duplicate with an active `/goal` is possible; the automatic move to the background after about 180 s is covered only by the brief rule; a check-in the machine sleeps through is not recovered until the next turn; Windows (PowerShell) is not guarded.
-     - **CHANGELOG entries** with #366 in the tcs-helper, tcs-workflow and root CHANGELOGs. Use an Unreleased or unversioned heading; never write a version number, and never edit `plugin.json`.
+     - **CHANGELOG entries** with #366 in the tcs-helper, tcs-workflow and root CHANGELOGs. Plugin CHANGELOGs get the target version heading (tcs-helper `## [4.9.0] - <date>`, tcs-workflow `## [4.4.29] - <date>`; decided 2026-12-26), the root CHANGELOG an Unreleased section; never edit `plugin.json`.
      - **AGENTS.md:53:** add Stop and PreToolUse, and fix the missing PostToolBatch and PostCompact.
      - **Feature 8 issue:** create it via `/tcs-issues:issue` (owner's board) and put its number in the README and in SDD ADR-8.
   4. Validate: `scripts/ci/check-docs-sync.sh` and `scripts/ci/check-changelog-version-sync.sh` pass for the branch.

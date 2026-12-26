@@ -8,7 +8,7 @@ Add one when a change is worth a reader's attention. The top entry must never
 name a version `plugin.json` does not carry — `scripts/ci/check-changelog-version-sync.sh`
 enforces that on every merge.
 
-## [Unreleased]
+## [4.4.29] - 2026-12-26
 
 ### Changed
 

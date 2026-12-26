@@ -273,11 +273,11 @@ plugins/tcs-helper/
 ├── scripts/subagent_bg_guard.sh          # NEW: PreToolUse Bash guard, #!/bin/bash, executable
 ├── tests/bats/subagent-bg-guard.bats     # NEW: guard tests
 ├── README.md                             # MODIFY: both hooks, config, override, limits
-└── CHANGELOG.md                          # MODIFY: entry without a version number (#366)
+└── CHANGELOG.md                          # MODIFY: entry under "## [4.9.0] - <date>" (#366); the heading requests the minor bump
 plugins/tcs-workflow/
 ├── skills/implement-incremental/SKILL.md # MODIFY: 4d brief rule + reviewer fence sentence
 ├── skills/implement-direct/SKILL.md      # MODIFY: 3b implementer brief rule
-└── CHANGELOG.md                          # MODIFY: entry without a version number
+└── CHANGELOG.md                          # MODIFY: entry under "## [4.4.29] - <date>" (patch)
 tests/tcs-helper/
 ├── test_bg_checkin.py                    # NEW: Stop behaviour, window, cap, cron matcher, prompt wording
 ├── test_bg_checkin_registration.py       # NEW: hooks.json entries
@@ -552,7 +552,7 @@ sequenceDiagram
 
 - **Environment:** every session of a user who installed tcs-helper, through the plugin's `hooks.json`. There is no setup step.
 - **Configuration:** optional `[tcs] bg_checkin_minutes` in `.claude/startup.toml` or `~/.claude/startup.toml`; optional `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1` in the launch environment.
-- **Release:** merge, then auto-bump sets the tcs-helper and tcs-workflow versions. CHANGELOG entries carry no version number, and `plugin.json` is never hand-edited (`scripts/ci/check-changelog-version-sync.sh`).
+- **Release:** merge, then auto-bump sets the tcs-helper and tcs-workflow versions. The plugin CHANGELOGs carry the target version heading (tcs-helper 4.9.0 requests the minor bump, tcs-workflow 4.4.29 the patch), and `plugin.json` is never hand-edited (`scripts/ci/check-changelog-version-sync.sh`).
 
 ### Multi-Component Coordination (if applicable)
 
