@@ -48,8 +48,11 @@ _MF_THREADS_QUERY='query($owner: String!, $name: String!, $number: Int!) {
 _MF_RENDER='
 def first_line: (. // "") | split("\n") | map(select(test("\\S"))) | (.[0] // "")
   | sub("^#+\\s*"; "") | .[0:70];
+# A GitHub App is `app/<slug>` as the PR author but `<slug>` on its own
+# comments and reviews (#376).
+def login: (. // "") | sub("^app/"; "");
 (.pr // {}) as $pr
-| ($pr.author.login // "") as $author
+| ($pr.author.login | login) as $author
 | (($pr.commits // []) | last | .committedDate // "") as $last
 | [ (.threads // [])[] | select((.isResolved | not) and (.isOutdated | not))
     | "unresolved thread \(.path // "?"):\(.line // .originalLine // "?") \(.comments.nodes[0].author.login // "?"): \(.comments.nodes[0].body | first_line)" ] as $threads
@@ -58,12 +61,12 @@ def first_line: (. // "") | split("\n") | map(select(test("\\S"))) | (.[0] // ""
 | [ (.alerts // [])[]
     | "code scanning alert #\(.number) \(.rule.id // "?") \(.most_recent_instance.location.path // "?"):\(.most_recent_instance.location.start_line // "?")" ] as $alerts
 | [ (($pr.reviews // [])[]
-      | select((.author.login // "") != $author and (.submittedAt // "") > $last
+      | select((.author.login | login) != $author and (.submittedAt // "") > $last
                and (.state // "") != "APPROVED"
                and ((.body // "") | test("\\S")))
       | "review by \(.author.login // "?") after the last commit: \(.body | first_line)"),
     (($pr.comments // [])[]
-      | select((.author.login // "") != $author and (.createdAt // "") > $last
+      | select((.author.login | login) != $author and (.createdAt // "") > $last
                and (.isMinimized | not))
       | "comment by \(.author.login // "?") after the last commit: \(.body | first_line)") ] as $new
 | [ ($pr.statusCheckRollup // [])[]
