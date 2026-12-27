@@ -105,6 +105,46 @@ teardown() {
   [ "$output" = 'git commit -m "hello \\ world"' ]
 }
 
+# ---------- Field cap: single-line ASCII, 256 chars (#379) ----------
+
+@test "a command over 256 chars is cut to 256 and marked truncated" {
+  long="git commit -m $(printf 'x%.0s' $(seq 1 400))"
+  _audit_log hook=ask-guard env_var=E master=false command="$long" pattern=p
+  run jq -r '.command | length' "$AUDIT_FILE"
+  [ "$output" = "256" ]
+  run jq -r '.tool_input_truncated' "$AUDIT_FILE"
+  [ "$output" = "true" ]
+}
+
+@test "a pattern over 256 chars is cut to 256 as well" {
+  _audit_log hook=H env_var=E command=c pattern="$(printf 'p%.0s' $(seq 1 300))"
+  run jq -r '.pattern | length' "$AUDIT_FILE"
+  [ "$output" = "256" ]
+}
+
+@test "a short command is kept as is and not marked truncated" {
+  _audit_log hook=H env_var=E command="git push --force" pattern=p tool_input_truncated=false
+  run jq -r '.command + "|" + (.tool_input_truncated | tostring)' "$AUDIT_FILE"
+  [ "$output" = "git push --force|false" ]
+}
+
+@test "a multi-line command stays one valid JSONL line on the printf path" {
+  jq() { return 127; }
+  export -f jq
+  _audit_log hook=H env_var=E command="$(printf 'echo a\necho b\tc')" pattern=p
+  unset -f jq
+  run wc -l < "$AUDIT_FILE"
+  [ "${output// /}" = "1" ]
+  run jq -r '.command' "$AUDIT_FILE"
+  [ "$output" = "echo a echo b c" ]
+}
+
+@test "bytes outside printable ASCII become ?" {
+  _audit_log hook=H env_var=E command="$(printf 'echo \303\244 \033[31m')" pattern=p
+  run jq -r '.command' "$AUDIT_FILE"
+  [ "$output" = "echo ?? ?[31m" ]
+}
+
 # ---------- Rotation ----------
 
 @test "rotation triggered at 1024000 bytes: existing .jsonl moves to .1" {
