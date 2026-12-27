@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — JSON nesting on Python 3.14
+## [Unreleased] — merge-gate and JSON nesting fixes
 
 ### Fixed
 
+- **tcs-git-helpers no longer blocks an agent's auto-merge over its own comments (#376).** On a
+  pull request opened by a GitHub App, the `MERGE_WITH_FINDINGS` gate read the App's own reply to
+  a review as a new finding, because the author's login carries an `app/` prefix its comments do
+  not.
 - **The denials report skips deeply nested rows on every Python version (#373).** Transcript and
   override-log rows nested more than 1000 levels are skipped before parsing. Python 3.14 parsed a
   100,000-level row the old `RecursionError` guard was meant to skip, and counted its override.
