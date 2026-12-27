@@ -2454,7 +2454,7 @@ class TestOverridesUntrustedLog:
             self._event(1),
             b'{"repo": "/fake/repo/my-repo", "env_var": "CLAUDE_ALLOW_X\xff", "ts": "2026-11-02T10:00:00Z"}',
             "[1, 2]",
-            json.dumps(self._event(3, branch="x" * 9000)),
+            json.dumps(self._event(3, branch="x" * (1024 * 1024))),
             self._event(4, ts=12345),
             self._event(5, branch="feat/\u001b[31mred"),
             self._event(6),
@@ -2465,11 +2465,20 @@ class TestOverridesUntrustedLog:
         out = capsys.readouterr().out
         assert "CLAUDE_ALLOW_RULE_1" in out and "CLAUDE_ALLOW_RULE_6" in out
         assert "CLAUDE_ALLOW_X?" in out          # invalid UTF-8 shown as ?
-        assert "x" * 9000 not in out             # a line over 8 KiB is skipped
+        assert "CLAUDE_ALLOW_RULE_3" not in out  # a line over 1 MiB is skipped
         assert "CLAUDE_ALLOW_RULE_4" in out      # a non-string ts reads as ?
         assert "\u001b" not in out and "feat/?[31mred" in out
         # the non-object and the oversized line: dropped, but not silently
         assert "WARNING: 2 line(s) of the overrides log could not be read" in out
+
+    def test_a_long_command_does_not_drop_the_event(self, gsa, data_dir, capsys):
+        # ask-guard.sh logs the whole command; the row must still be listed.
+        self._write(data_dir, "overrides.jsonl", [self._event(1, command="echo " + "y" * 20000)])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        out = capsys.readouterr().out
+        assert "CLAUDE_ALLOW_RULE_1" in out and "WARNING" not in out
 
     def test_a_clean_log_carries_no_warning(self, gsa, data_dir, capsys):
         self._write(data_dir, "overrides.jsonl", [self._event(1)])
@@ -2479,7 +2488,7 @@ class TestOverridesUntrustedLog:
         assert "WARNING" not in capsys.readouterr().out
 
     def test_only_unreadable_lines_do_not_read_as_no_overrides(self, gsa, data_dir, capsys):
-        self._write(data_dir, "overrides.jsonl", [json.dumps(self._event(1, branch="x" * 9000))])
+        self._write(data_dir, "overrides.jsonl", [json.dumps(self._event(1, branch="x" * (1024 * 1024)))])
 
         gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
 

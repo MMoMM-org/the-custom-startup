@@ -973,7 +973,7 @@ def cmd_overrides(
     unreadable: list[Path] = []
     for suffix in (".3", ".2", ".1", ""):
         path = audit_path.with_name(OVERRIDES_LOG_NAME + suffix)
-        result = _scan_untrusted_jsonl(path, accept=_is_override_event)
+        result = _scan_untrusted_jsonl(path, accept=_is_override_event, max_line=OVERRIDES_MAX_LINE)
         repo_events.extend(e for e in result.records if e["repo"] == repo_path)
         skipped += result.skipped
         if result.unreadable:
@@ -1012,6 +1012,10 @@ def cmd_overrides(
 # chose, so its lines are untrusted like harness.jsonl: read with the same
 # reader, shown through _display_safe (#363).
 OVERRIDES_LOG_NAME = "overrides.jsonl"
+# A row carries the command, and ask-guard.sh logs it whole, so the harness
+# cap of 8 KiB would drop genuine rows. The log rotates at about 1 MB
+# (audit_log.sh), so one MiB still bounds the memory one line can take.
+OVERRIDES_MAX_LINE = 1024 * 1024
 
 
 def _is_override_event(obj: object) -> bool:

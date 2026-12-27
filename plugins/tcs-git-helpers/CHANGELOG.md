@@ -5,7 +5,7 @@
 ### Fixed
 
 - **`git-audit --overrides` reads its log as untrusted input (#363).** It now uses the reader that
-  `--harness` got in #345: a line that is not UTF-8, not an object, over 8 KiB or has a non-string
+  `--harness` got in #345: a line that is not UTF-8, not an object, over 1 MiB or has a non-string
   timestamp no longer crashes the listing, and control characters such as terminal escapes show as
   `?`. A skipped line or an unreadable log file is reported with a warning instead of passing
   silently or reading as "no overrides recorded yet". The rotated `overrides.jsonl.1`-`.3` files
