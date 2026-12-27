@@ -213,6 +213,34 @@ _IS_ERROR = re.compile(r'"is_error"\s*:\s*true')
 # objects that carry a timestamp after the top-level field.
 _TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"([^"]+)"')
 _TOOL_USE = '"tool_use"'
+# Rows nested deeper than this are skipped before json.loads, because how deep
+# it gets before a RecursionError depends on the Python version (#373). 1000
+# was the old default recursion limit; real rows nest a few levels.
+_MAX_NESTING = 1000
+# An escape (two characters, so an escaped quote never toggles), a quote or a
+# bracket. Each character is matched at most once: linear on any input,
+# including an unterminated string full of escaped quotes.
+_NESTING_TOKEN = re.compile(r'\\.|["\[\]{}]', re.DOTALL)
+
+
+def _nests_too_deep(line: str) -> bool:
+    if line.count("[") + line.count("{") <= _MAX_NESTING:
+        return False
+    depth = 0
+    in_string = False
+    for token in _NESTING_TOKEN.finditer(line):
+        char = token.group()
+        if char == '"':
+            in_string = not in_string
+        elif in_string or len(char) == 2:
+            continue
+        elif char in "[{":
+            depth += 1
+            if depth > _MAX_NESTING:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 @dataclass(frozen=True)
@@ -390,6 +418,9 @@ class _FileScan:
         is_error = _IS_ERROR.search(line) is not None
         if not (is_error or _TOOL_USE in line):
             return  # cheap prefilter: nothing this module reads
+        if _nests_too_deep(line):
+            self.skipped += 1
+            return
         try:
             entry = json.loads(line)
         except (ValueError, RecursionError):  # RecursionError: pathologically nested
@@ -745,6 +776,8 @@ def _override_log_path(repo_root: Path, home: Path) -> Path:
 def _override_switch(line: str, period: Period) -> str | None:
     """The `env_var` of one in-period override row, else None. The parsed row
     is dropped here, so no other field (`command` above all) leaves this function."""
+    if _nests_too_deep(line):
+        return None
     try:
         row = json.loads(line)
         if not isinstance(row, dict) or row.get("hook") == _ASK_GUARD_HOOK:
