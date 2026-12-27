@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — JSON nesting on Python 3.14
+
+### Fixed
+
+- **The denials report skips deeply nested rows on every Python version (#373).** Transcript and
+  override-log rows nested more than 1000 levels are skipped before parsing. Python 3.14 parsed a
+  100,000-level row the old `RecursionError` guard was meant to skip, and counted its override.
+
 ## [Unreleased] — background check-ins
 
 ### Added

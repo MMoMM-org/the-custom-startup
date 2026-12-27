@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 
@@ -189,6 +190,54 @@ def test_untrustworthy_content_is_unreadable(tmp_path, raw, expected_reason):
     status, data, fmt, reason = _read(tmp_path, raw)
 
     assert (status, data, fmt, reason) == ("unreadable", None, None, expected_reason)
+
+
+def _as_deep_parsing_python(fn):
+    """Run `fn` the way Python 3.14 parses JSON: 100,000 levels raise no
+    RecursionError (#373). A high recursion limit on a big thread stack does
+    the same under older versions."""
+    outcome = {}
+
+    def run():
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(1_000_000)
+        try:
+            outcome["value"] = fn()
+        except BaseException as exc:  # re-raised in the calling thread
+            outcome["error"] = exc
+        finally:
+            sys.setrecursionlimit(old_limit)
+
+    old_size = threading.stack_size(256 * MIB)
+    try:
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join()
+    finally:
+        threading.stack_size(old_size)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"[" * 100000, b"[" * 100000 + b"]" * 100000, _nested(100000)],
+    ids=["unterminated", "array", "object"],
+)
+def test_depth_is_refused_where_json_parses_deep_nesting(tmp_path, raw):
+    status, data, fmt, reason = _as_deep_parsing_python(lambda: _read(tmp_path, raw))
+
+    assert (status, data, fmt, reason) == ("unreadable", None, None, "too-deep")
+
+
+def test_brackets_inside_strings_do_not_count_as_depth(tmp_path):
+    raw = b'{"a": "' + b"[{" * 100 + b'\\"]"}'
+
+    status, data, _, reason = _read(tmp_path, raw)
+
+    assert (status, reason) == ("ok", None)
+    assert data == {"a": "[{" * 100 + '"]'}
 
 
 def test_every_reason_comes_from_the_fixed_vocabulary(tmp_path):

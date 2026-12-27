@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.9.1] - 2026-12-27
+
+### Fixed
+
+- **security-baseline refuses deeply nested settings on every Python version (#373).** The
+  64-level limit is now checked before parsing. It used to rely on `json` raising
+  `RecursionError`, which Python 3.14 does not do at the same depth, so an unterminated depth
+  bomb read as `invalid-json` instead of `too-deep`.
+
 ## [4.9.0] - 2026-12-26
 
 ### Added

@@ -157,6 +157,8 @@ def _parse(raw):
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return _failure("unreadable", "not-utf8")
+    if _nests_deeper_than(text, MAX_DEPTH):
+        return _failure("unreadable", "too-deep")
     try:
         data = json.loads(
             text,
@@ -172,8 +174,6 @@ def _parse(raw):
         return _failure("unreadable", "too-deep")
     except ValueError:
         return _failure("unreadable", "invalid-json")
-    if _exceeds_depth(data, MAX_DEPTH):
-        return _failure("unreadable", "too-deep")
     if not isinstance(data, dict):
         return _failure("unreadable", "not-object")
     fmt = _detect_format(text)
@@ -209,19 +209,26 @@ def _finite_float(literal):
     return value
 
 
-def _exceeds_depth(data, limit):
-    pending = [(data, 1)]
-    while pending:
-        node, depth = pending.pop()
-        if isinstance(node, dict):
-            children = node.values()
-        elif isinstance(node, list):
-            children = node
-        else:
-            continue
-        if depth > limit:
-            return True
-        pending.extend((child, depth + 1) for child in children)
+# A string, or one bracket outside of strings. A quote that opens no closed
+# string matches neither, so the brackets after it still count.
+_DEPTH_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
+
+
+def _nests_deeper_than(text, limit):
+    """True when containers nest more than `limit` deep, checked before parsing:
+    how deep json.loads gets before a RecursionError depends on the Python
+    version (#373)."""
+    if text.count("[") + text.count("{") <= limit:
+        return False
+    depth = 0
+    for token in _DEPTH_TOKEN.finditer(text):
+        char = token.group()
+        if char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
     return False
 
 
