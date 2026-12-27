@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1561,6 +1562,68 @@ def test_overrides_skips_a_pathologically_nested_row(tmp_path):
     home = _override_log(tmp_path / "h", nested, _override_row("CLAUDE_ALLOW_NO_VERIFY"))
 
     assert denials.read_overrides(OVR_REPO, [home], OVR_PERIOD).by_rule == {"NO_VERIFY": 1}
+
+
+def _as_deep_parsing_python(fn):
+    """Run `fn` the way Python 3.14 parses JSON: 100,000 levels raise no
+    RecursionError (#373). A high recursion limit on a big thread stack does
+    the same under older versions."""
+    outcome = {}
+
+    def run():
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(1_000_000)
+        try:
+            outcome["value"] = fn()
+        except BaseException as exc:  # re-raised in the calling thread
+            outcome["error"] = exc
+        finally:
+            sys.setrecursionlimit(old_limit)
+
+    old_size = threading.stack_size(256 * 1024 * 1024)
+    try:
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join()
+    finally:
+        threading.stack_size(old_size)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
+def test_scan_skips_a_deeply_nested_line_where_json_parses_it(tmp_path):
+    depth = 100_000
+    nested = '{"type":"user","is_error":true,"x":' + "[" * depth + "]" * depth + "}"
+
+    scan = _as_deep_parsing_python(lambda: _scan(tmp_path, [nested, _tool_result("t1", DENY)]))
+
+    assert [r.tool_use_id for r in scan.results] == ["t1"]
+    assert scan.skipped_lines == 1
+
+
+def test_overrides_skip_a_deeply_nested_row_where_json_parses_it(tmp_path):
+    nested = '{"ts": "2026-11-20T10:02:11Z", "env_var": "CLAUDE_ALLOW_RESET_HARD", "x": ' + "[" * 100000 + "]" * 100000 + "}"
+    home = _override_log(tmp_path / "h", nested, _override_row("CLAUDE_ALLOW_NO_VERIFY"))
+
+    overrides = _as_deep_parsing_python(lambda: denials.read_overrides(OVR_REPO, [home], OVR_PERIOD))
+
+    assert overrides.by_rule == {"NO_VERIFY": 1}
+
+
+def test_overrides_skip_an_unterminated_row_full_of_escaped_quotes(tmp_path):
+    truncated = '{"ts": "2026-11-20T10:02:11Z", "env_var": "CLAUDE_ALLOW_RESET_HARD", "x": "' + '\\"' * 20000 + "[" * 2000
+    home = _override_log(tmp_path / "h", truncated, _override_row("CLAUDE_ALLOW_NO_VERIFY"))
+
+    assert denials.read_overrides(OVR_REPO, [home], OVR_PERIOD).by_rule == {"NO_VERIFY": 1}
+
+
+def test_overrides_count_a_row_whose_strings_hold_many_brackets(tmp_path):
+    row = json.loads(_override_row("CLAUDE_ALLOW_RESET_HARD"))
+    row["command"] = "echo '" + "[{" * 2000 + "'"
+    home = _override_log(tmp_path / "h", json.dumps(row))
+
+    assert denials.read_overrides(OVR_REPO, [home], OVR_PERIOD).by_rule == {"RESET_HARD": 1}
 
 
 # ---------------------------------------------------------------------------
