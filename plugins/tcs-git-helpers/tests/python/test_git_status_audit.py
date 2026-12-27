@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2467,6 +2468,40 @@ class TestOverridesUntrustedLog:
         assert "x" * 9000 not in out             # a line over 8 KiB is skipped
         assert "CLAUDE_ALLOW_RULE_4" in out      # a non-string ts reads as ?
         assert "\u001b" not in out and "feat/?[31mred" in out
+        # the non-object and the oversized line: dropped, but not silently
+        assert "WARNING: 2 line(s) of the overrides log could not be read" in out
+
+    def test_a_clean_log_carries_no_warning(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl", [self._event(1)])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        assert "WARNING" not in capsys.readouterr().out
+
+    def test_only_unreadable_lines_do_not_read_as_no_overrides(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl", [json.dumps(self._event(1, branch="x" * 9000))])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        out = capsys.readouterr().out
+        assert "no overrides recorded yet" not in out
+        assert "1 line(s) of the overrides log could not be read" in out
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 file")
+    def test_an_unreadable_log_file_is_reported_not_taken_as_empty(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl.1", [self._event(1)])
+        self._write(data_dir, "overrides.jsonl", [self._event(2)])
+        locked = data_dir / "audit" / "overrides.jsonl"
+        locked.chmod(0)
+        try:
+            gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+        finally:
+            locked.chmod(0o600)
+
+        out = capsys.readouterr().out
+        assert "WARNING: could not read" in out and "overrides.jsonl" in out
+        assert "CLAUDE_ALLOW_RULE_1" in out
+        assert "CLAUDE_ALLOW_RULE_2" not in out
 
     def test_rotated_files_are_read_oldest_first(self, gsa, data_dir, capsys):
         self._write(data_dir, "overrides.jsonl.2", [self._event(1)])
