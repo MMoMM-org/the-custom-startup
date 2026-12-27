@@ -737,9 +737,11 @@ def test_old_state_files_are_pruned(tmp_path):
     env.state_dir.mkdir(parents=True)
     old = env.state_dir / 'old-session.json'
     old.write_text('{}', encoding='utf-8')
-    week_ago = time.time() - 8 * 24 * 3600
+    now = at('2026-12-26 10:05')
+    # Aged against the injected clock, not the real one, or the test expires.
+    week_ago = now - 8 * 24 * 3600
     os.utime(old, (week_ago, week_ago))
-    hold_reason(env.run())
+    hold_reason(env.run(now=now))
     assert not old.exists()
 
 
