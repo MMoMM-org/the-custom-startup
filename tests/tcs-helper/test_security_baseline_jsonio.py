@@ -240,6 +240,14 @@ def test_brackets_inside_strings_do_not_count_as_depth(tmp_path):
     assert data == {"a": "[{" * 100 + '"]'}
 
 
+def test_unterminated_string_full_of_escaped_quotes_reads_as_invalid(tmp_path):
+    # The brackets sit inside the open string, so they are no depth; the
+    # depth scan must not backtrack over the escaped quotes either (#373).
+    raw = b'{"a": "' + b'\\"' * 20000 + b"[" * 2000
+
+    assert _read(tmp_path, raw)[3] == "invalid-json"
+
+
 def test_every_reason_comes_from_the_fixed_vocabulary(tmp_path):
     samples = [
         b"\xef\xbb\xbf{}", b'{"a": NaN}', b"{,}", b"\xff", _nested(65), b"[]",

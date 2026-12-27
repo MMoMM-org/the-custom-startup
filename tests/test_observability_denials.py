@@ -1611,6 +1611,13 @@ def test_overrides_skip_a_deeply_nested_row_where_json_parses_it(tmp_path):
     assert overrides.by_rule == {"NO_VERIFY": 1}
 
 
+def test_overrides_skip_an_unterminated_row_full_of_escaped_quotes(tmp_path):
+    truncated = '{"ts": "2026-11-20T10:02:11Z", "env_var": "CLAUDE_ALLOW_RESET_HARD", "x": "' + '\\"' * 20000 + "[" * 2000
+    home = _override_log(tmp_path / "h", truncated, _override_row("CLAUDE_ALLOW_NO_VERIFY"))
+
+    assert denials.read_overrides(OVR_REPO, [home], OVR_PERIOD).by_rule == {"NO_VERIFY": 1}
+
+
 def test_overrides_count_a_row_whose_strings_hold_many_brackets(tmp_path):
     row = json.loads(_override_row("CLAUDE_ALLOW_RESET_HARD"))
     row["command"] = "echo '" + "[{" * 2000 + "'"

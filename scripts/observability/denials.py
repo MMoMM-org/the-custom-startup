@@ -217,18 +217,24 @@ _TOOL_USE = '"tool_use"'
 # it gets before a RecursionError depends on the Python version (#373). 1000
 # was the old default recursion limit; real rows nest a few levels.
 _MAX_NESTING = 1000
-# A string, or one bracket outside of strings. A quote that opens no closed
-# string matches neither, so the brackets after it still count.
-_NESTING_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
+# An escape (two characters, so an escaped quote never toggles), a quote or a
+# bracket. Each character is matched at most once: linear on any input,
+# including an unterminated string full of escaped quotes.
+_NESTING_TOKEN = re.compile(r'\\.|["\[\]{}]', re.DOTALL)
 
 
 def _nests_too_deep(line: str) -> bool:
     if line.count("[") + line.count("{") <= _MAX_NESTING:
         return False
     depth = 0
+    in_string = False
     for token in _NESTING_TOKEN.finditer(line):
         char = token.group()
-        if char in "[{":
+        if char == '"':
+            in_string = not in_string
+        elif in_string or len(char) == 2:
+            continue
+        elif char in "[{":
             depth += 1
             if depth > _MAX_NESTING:
                 return True

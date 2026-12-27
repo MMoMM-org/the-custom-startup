@@ -209,9 +209,10 @@ def _finite_float(literal):
     return value
 
 
-# A string, or one bracket outside of strings. A quote that opens no closed
-# string matches neither, so the brackets after it still count.
-_DEPTH_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
+# An escape (two characters, so an escaped quote never toggles), a quote or a
+# bracket. Each character is matched at most once: linear on any input,
+# including an unterminated string full of escaped quotes.
+_DEPTH_TOKEN = re.compile(r'\\.|["\[\]{}]', re.DOTALL)
 
 
 def _nests_deeper_than(text, limit):
@@ -221,9 +222,14 @@ def _nests_deeper_than(text, limit):
     if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
+    in_string = False
     for token in _DEPTH_TOKEN.finditer(text):
         char = token.group()
-        if char in "[{":
+        if char == '"':
+            in_string = not in_string
+        elif in_string or len(char) == 2:
+            continue
+        elif char in "[{":
             depth += 1
             if depth > limit:
                 return True
