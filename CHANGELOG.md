@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Override audit rows stay short and on one line (#379).** The audit writer cuts commands to
+  256 characters and flattens them, whichever hook logs them.
 - **`git-audit --overrides` survives a damaged or crafted log (#363).** Bad lines are skipped,
   terminal escapes are shown as `?`, and rotated log files are listed too.
 - **tcs-git-helpers no longer blocks an agent's auto-merge over its own comments (#376).** On a

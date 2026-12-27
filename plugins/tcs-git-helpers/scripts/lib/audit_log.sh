@@ -65,9 +65,19 @@ _rotate_if_oversized() {
   return 0
 }
 
-# Minimal JSON string escape: backslash and double-quote.
-# Callers pre-truncate command/pattern to single-line ASCII (CON: 256 chars
-# max per SDD §Audit Log Schema), so embedded newlines/CR are out of scope.
+# Field cap per SDD §Audit Log Schema: command and pattern are single-line
+# ASCII of at most 256 characters. Enforced here, not left to callers:
+# ask-guard.sh passes the whole command (#379).
+_AUDIT_LOG_FIELD_MAX=256
+
+# Tab, CR and LF become spaces, any other byte outside 0x20-0x7e becomes "?",
+# so the printf fallback below never has to escape a control character.
+_audit_log_flatten() {
+  printf '%s' "$1" | LC_ALL=C tr '\t\r\n' '   ' | LC_ALL=C tr -c ' -~' '?'
+}
+
+# Minimal JSON string escape: backslash and double-quote. Input has been
+# through _audit_log_flatten, so it holds no control characters.
 _audit_log_json_escape() {
   printf '%s' "$1" | LC_ALL=C sed -e 's|\\|\\\\|g' -e 's|"|\\"|g'
 }
@@ -134,6 +144,16 @@ _audit_log() {
       *) ;; # unknown keys are silently dropped — caller bug, not ours
     esac
   done
+
+  command="$(_audit_log_flatten "$command")"
+  pattern="$(_audit_log_flatten "$pattern")"
+  if [ "${#command}" -gt "$_AUDIT_LOG_FIELD_MAX" ]; then
+    command="${command:0:$_AUDIT_LOG_FIELD_MAX}"
+    trunc="true"
+  fi
+  if [ "${#pattern}" -gt "$_AUDIT_LOG_FIELD_MAX" ]; then
+    pattern="${pattern:0:$_AUDIT_LOG_FIELD_MAX}"
+  fi
 
   local ts repo branch
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"

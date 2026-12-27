@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.7.10] - 2026-12-27
+
+### Fixed
+
+- **Override audit rows keep the 256-character, single-line field cap (#379).** `_audit_log` now
+  enforces it itself instead of trusting callers: `command` and `pattern` are flattened to one
+  line (tab, CR and LF as spaces, other bytes outside printable ASCII as `?`) and cut to 256
+  characters, and a cut command sets `tool_input_truncated`. `ask-guard.sh` passed the whole
+  command, so rows could grow without bound and, without jq, a multi-line command broke the JSONL
+  line.
+
 ## [2.7.9] - 2026-12-27
 
 ### Fixed
