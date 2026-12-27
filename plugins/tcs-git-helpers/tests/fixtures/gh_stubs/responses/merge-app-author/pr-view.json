@@ -1,0 +1,10 @@
+{"number":53,"url":"https://github.com/test-user/test-repo/pull/53","author":{"id":"BOT_1","is_bot":true,"login":"app/mmomm-agent","name":""},
+ "commits":[{"oid":"eee5","committedDate":"2026-11-23T10:00:00Z","authoredDate":"2026-11-23T10:00:00Z","messageHeadline":"fix","messageBody":"","authors":[]}],
+ "reviews":[
+  {"id":"R7","author":{"login":"mmomm-agent"},"authorAssociation":"NONE","body":"Self-check: addressed the findings.","submittedAt":"2026-11-23T10:03:00Z","state":"COMMENTED","commit":{"oid":"eee5"}},
+  {"id":"R8","author":{"login":"dave"},"authorAssociation":"NONE","body":"Approved `eee5` — no findings.","submittedAt":"2026-11-23T10:05:00Z","state":"APPROVED","commit":{"oid":"eee5"}}],
+ "latestReviews":[
+  {"id":"","author":{"login":"dave"},"authorAssociation":"NONE","body":"Approved `eee5` — no findings.","submittedAt":"2026-11-23T10:05:00Z","state":"APPROVED","commit":{"oid":""}}],
+ "comments":[
+  {"id":"C9","author":{"login":"mmomm-agent"},"authorAssociation":"NONE","body":"Addressed the six findings in eee5.","createdAt":"2026-11-23T10:02:00Z","isMinimized":false}],
+ "statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","workflowName":"CI"}]}

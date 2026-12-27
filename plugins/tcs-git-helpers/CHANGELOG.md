@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.7.8] - 2026-12-27
+
+### Fixed
+
+- **`MERGE_WITH_FINDINGS` no longer counts a GitHub App author's own comments (#376).** A pull
+  request opened by an App names its author `app/<slug>`, while the App's comments and reviews
+  carry `<slug>`, so the author check never matched: a reply the agent wrote after the last commit
+  blocked `gh pr merge --auto` on its own pull request. Logins are now compared without the
+  `app/` prefix.
+
 ## [2.7.6] - 2026-12-23
 
 ### Added

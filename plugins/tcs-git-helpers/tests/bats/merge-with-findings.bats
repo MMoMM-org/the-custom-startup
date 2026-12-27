@@ -99,6 +99,12 @@ _gh_calls() { cat "$GH_STUB_ARGV_LOG"; }
   _lacks "$reason" "dave"
 }
 
+@test "merge with findings: a GitHub App author's own comments and reviews do not count (#376)" {
+  export GH_STUB_SCENARIO="merge-app-author"
+  run --separate-stderr _run_hook_with_cmd "gh pr merge 53 --auto --squash"
+  _assert_allow
+}
+
 @test "merge with findings: the denial stays within 15 lines" {
   run --separate-stderr _run_hook_with_cmd "gh pr merge 50"
   [ "$(_reason | wc -l | tr -d ' ')" -le 15 ]
