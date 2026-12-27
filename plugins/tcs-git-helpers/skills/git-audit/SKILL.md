@@ -24,7 +24,7 @@ State {
   // --brief      → single-line summary, ≤80 chars target
   // --cleanup    → list stale-merged branches; per-branch y/N prompt at a TTY, or --yes to delete all non-interactively (agents/CI have no TTY)
   // --json       → emit current stale-branch cache as JSON to stdout (tooling-consumable)
-  // --overrides  → tail of override audit log (default last 7 days; --limit N for last N events)
+  // --overrides  → tail of override audit log, rotated .1-.3 files included (last N events, default 20; --limit N)
   // --harness    → newest recorded harness warnings and tamper notices of this repo (default 20; --limit N, N ≥ 1)
   cacheAgeHours: number    // surfaced as "(cache Nh old)" warning when > 24
 }
@@ -62,7 +62,7 @@ Spec refs:
 | `--cleanup` | List candidates; interactive purge at a TTY | Worktree-checked-out branches excluded, except clean agent worktrees of merged PRs. Under Claude (no TTY) lists only — add `--yes` to delete all after user approval |
 | `--cleanup --yes` | Non-interactive: delete ALL listed candidates | For agents/CI (no TTY). Use only after the user approves the listed candidates |
 | `--json` | Stale-branch cache JSON | Tooling-consumable |
-| `--overrides` | Audit-log tail | Default last 7 days; pass `--limit N` for last N events |
+| `--overrides` | Audit-log tail | Last N events, default 20; pass `--limit N` for another count. Reads the rotated `.1`-`.3` files too |
 | `--harness` | Recorded harness warnings, newest first | Default 20; `--limit N` for the newest N. `[unconfirmed]` marks a record written when the hooks could not be confirmed; a missing record proves nothing |
 
 ## Workflow

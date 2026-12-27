@@ -30,6 +30,8 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
+from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -963,43 +965,67 @@ def cmd_overrides(
     if plugin_data_dir is None:
         plugin_data_dir = _plugin_data_dir()
 
-    audit_path = plugin_data_dir / "audit" / "overrides.jsonl"
+    audit_path = _audit_dir(plugin_data_dir) / OVERRIDES_LOG_NAME
 
-    if not audit_path.exists():
-        print("no overrides recorded yet")
-        return
-
-    # Read all lines, parse JSONL, filter by repo
+    # Oldest first: the rotation chain is .jsonl -> .1 -> .2 -> .3 (audit_log.sh).
     repo_events: list[dict] = []
-    try:
-        for raw_line in audit_path.read_text().splitlines():
-            raw_line = raw_line.strip()
-            if not raw_line:
-                continue
-            try:
-                event = json.loads(raw_line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("repo") == repo_path:
-                repo_events.append(event)
-    except OSError as exc:
-        print(f"[tcs-git-helpers] ERROR: could not read overrides log: {exc}", file=sys.stderr)
-        return
+    skipped = 0
+    unreadable: list[Path] = []
+    for suffix in (".3", ".2", ".1", ""):
+        path = audit_path.with_name(OVERRIDES_LOG_NAME + suffix)
+        result = _scan_untrusted_jsonl(path, accept=_is_override_event, max_line=OVERRIDES_MAX_LINE)
+        repo_events.extend(e for e in result.records if e["repo"] == repo_path)
+        skipped += result.skipped
+        if result.unreadable:
+            unreadable.append(path)
+
+    # An audit trail must not look complete when part of it was not read. On
+    # stdout: the skill passes stdout on verbatim, stderr only on failure.
+    for path in unreadable:
+        print(f"[tcs-git-helpers] WARNING: could not read {_display_safe(path)}")
+    if skipped:
+        print(
+            f"[tcs-git-helpers] WARNING: {skipped} line(s) of the overrides log could not be read "
+            "and were skipped (too long, not JSON, or not an event); they may belong to any repository"
+        )
 
     if not repo_events:
-        print("no overrides recorded yet")
+        if unreadable or skipped:
+            print("no readable override events for this repository (see the warning above)")
+        else:
+            print("no overrides recorded yet")
         return
 
     # Return last N in chronological order (tail -n limit)
     shown = repo_events[-limit:]
 
-    print(f"[tcs-git-helpers] Last {len(shown)} override event(s) for {repo_path}:")
+    print(f"[tcs-git-helpers] Last {len(shown)} override event(s) for {_display_safe(repo_path)}:")
     for ev in shown:
-        ts = ev.get("ts", "?")[:16]  # 2026-05-09T14:23
-        env_var = ev.get("env_var", "?")
-        branch = ev.get("branch", "?")
-        master_flag = " (master ⚠)" if ev.get("master") else ""
+        ts = _override_field(ev, "ts")[:16]  # 2026-05-09T14:23
+        env_var = _override_field(ev, "env_var")
+        branch = _override_field(ev, "branch")
+        master_flag = " (master ⚠)" if ev.get("master") is True else ""
         print(f"  {ts}Z  {env_var:<40}  {branch}{master_flag}")
+
+
+# overrides.jsonl is written by block-bad-git-ops.sh from a command the agent
+# chose, so its lines are untrusted like harness.jsonl: read with the same
+# reader, shown through _display_safe (#363).
+OVERRIDES_LOG_NAME = "overrides.jsonl"
+# A row carries the command, and ask-guard.sh logs it whole, so the harness
+# cap of 8 KiB would drop genuine rows. The log rotates at about 1 MB
+# (audit_log.sh), so one MiB still bounds the memory one line can take.
+OVERRIDES_MAX_LINE = 1024 * 1024
+
+
+def _is_override_event(obj: object) -> bool:
+    return isinstance(obj, dict) and isinstance(obj.get("repo"), str)
+
+
+def _override_field(event: dict, name: str) -> str:
+    """A string field made display-safe; anything else reads as "?"."""
+    value = event.get(name)
+    return _display_safe(value) if isinstance(value, str) else "?"
 
 
 # ---------------------------------------------------------------------------
@@ -1105,14 +1131,25 @@ def _is_harness_record(obj: object) -> bool:
     )
 
 
-def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[dict]:
+class _JsonlRead(NamedTuple):
+    records: list[dict]
+    skipped: int        # non-blank lines dropped: too long, not JSON, or not accepted
+    unreadable: bool    # the file exists but could not be read; a missing file is not
+
+
+def _scan_untrusted_jsonl(
+    path: Path,
+    accept: Callable[[object], bool] = _is_harness_record,
+    max_line: int = HARNESS_MAX_LINE,
+) -> _JsonlRead:
     """
-    Records of one JSONL file that is not trusted: binary read, lines over
-    `max_line` bytes skipped without being held in memory, invalid UTF-8
-    replaced, only dicts with the ADR-13 field types kept. Never raises on
-    content; an unreadable file yields no records.
+    One JSONL file that is not trusted: binary read, lines over `max_line`
+    bytes skipped without being held in memory, invalid UTF-8 replaced, only
+    objects `accept` passes kept (by default the ADR-13 field types). Never
+    raises on content, and counts what it dropped so a caller can say so.
     """
     records: list[dict] = []
+    skipped = 0
     try:
         with open(path, "rb") as fh:
             while True:
@@ -1122,6 +1159,7 @@ def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[
                 if len(chunk) > max_line and not chunk.endswith(b"\n"):
                     while chunk and not chunk.endswith(b"\n"):
                         chunk = fh.readline(65536)
+                    skipped += 1
                     continue
                 line = chunk.rstrip(b"\n")
                 if not line.strip():
@@ -1129,12 +1167,27 @@ def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[
                 try:
                     obj = json.loads(line.decode("utf-8", errors="replace"))
                 except (ValueError, RecursionError):
+                    skipped += 1
                     continue
-                if _is_harness_record(obj):
+                if accept(obj):
                     records.append(obj)
+                else:
+                    skipped += 1
+    except FileNotFoundError:
+        return _JsonlRead([], 0, False)
     except OSError:
-        return []
-    return records
+        return _JsonlRead(records, skipped, True)
+    return _JsonlRead(records, skipped, False)
+
+
+def _read_untrusted_jsonl(
+    path: Path,
+    accept: Callable[[object], bool] = _is_harness_record,
+    max_line: int = HARNESS_MAX_LINE,
+) -> list[dict]:
+    """The records of `_scan_untrusted_jsonl`; an unreadable file yields none."""
+    result = _scan_untrusted_jsonl(path, accept, max_line)
+    return [] if result.unreadable else result.records
 
 
 def _harness_more(total: int, listed: int, shown: int) -> str | None:

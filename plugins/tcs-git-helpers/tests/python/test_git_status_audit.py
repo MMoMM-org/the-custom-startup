@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2413,3 +2414,123 @@ class TestHarnessMode:
     @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash to run the hook sanitiser")
     def test_sanitize_like_hook_matches_the_bash_function(self, gsa, value):
         assert gsa._sanitize_like_hook(value) == _bash_sanitize(value)
+
+
+class TestOverridesUntrustedLog:
+    """git-audit --overrides reads overrides.jsonl as untrusted input (#363)."""
+
+    REPO = "/fake/repo/my-repo"
+
+    @pytest.fixture()
+    def data_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin_data"))
+        (tmp_path / "plugin_data" / "audit").mkdir(parents=True)
+        return tmp_path / "plugin_data"
+
+    @classmethod
+    def _event(cls, n: int, **over) -> dict:
+        event = {
+            "ts": f"2026-11-0{n}T10:00:00Z", "repo": cls.REPO, "branch": f"feat/b{n}",
+            "hook": "block-bad-git-ops", "env_var": f"CLAUDE_ALLOW_RULE_{n}", "master": False,
+            "command": "git push --force", "pattern": "", "tool_input_truncated": False,
+        }
+        event.update(over)
+        return event
+
+    @staticmethod
+    def _write(data_dir: Path, name: str, lines: list) -> None:
+        out = b""
+        for line in lines:
+            if isinstance(line, dict):
+                line = json.dumps(line)
+            if isinstance(line, str):
+                line = line.encode("utf-8")
+            out += line + b"\n"
+        (data_dir / "audit" / name).write_bytes(out)
+
+    def test_bad_lines_are_skipped_and_the_valid_events_listed(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl", [
+            self._event(1),
+            b'{"repo": "/fake/repo/my-repo", "env_var": "CLAUDE_ALLOW_X\xff", "ts": "2026-11-02T10:00:00Z"}',
+            "[1, 2]",
+            json.dumps(self._event(3, branch="x" * (1024 * 1024))),
+            self._event(4, ts=12345),
+            self._event(5, branch="feat/\u001b[31mred"),
+            self._event(6),
+        ])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        out = capsys.readouterr().out
+        assert "CLAUDE_ALLOW_RULE_1" in out and "CLAUDE_ALLOW_RULE_6" in out
+        assert "CLAUDE_ALLOW_X?" in out          # invalid UTF-8 shown as ?
+        assert "CLAUDE_ALLOW_RULE_3" not in out  # a line over 1 MiB is skipped
+        assert "CLAUDE_ALLOW_RULE_4" in out      # a non-string ts reads as ?
+        assert "\u001b" not in out and "feat/?[31mred" in out
+        # the non-object and the oversized line: dropped, but not silently
+        assert "WARNING: 2 line(s) of the overrides log could not be read" in out
+
+    def test_a_long_command_does_not_drop_the_event(self, gsa, data_dir, capsys):
+        # ask-guard.sh logs the whole command; the row must still be listed.
+        self._write(data_dir, "overrides.jsonl", [self._event(1, command="echo " + "y" * 20000)])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        out = capsys.readouterr().out
+        assert "CLAUDE_ALLOW_RULE_1" in out and "WARNING" not in out
+
+    def test_a_clean_log_carries_no_warning(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl", [self._event(1)])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        assert "WARNING" not in capsys.readouterr().out
+
+    def test_only_unreadable_lines_do_not_read_as_no_overrides(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl", [json.dumps(self._event(1, branch="x" * (1024 * 1024)))])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        out = capsys.readouterr().out
+        assert "no overrides recorded yet" not in out
+        assert "1 line(s) of the overrides log could not be read" in out
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 file")
+    def test_an_unreadable_log_file_is_reported_not_taken_as_empty(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl.1", [self._event(1)])
+        self._write(data_dir, "overrides.jsonl", [self._event(2)])
+        locked = data_dir / "audit" / "overrides.jsonl"
+        locked.chmod(0)
+        try:
+            gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+        finally:
+            locked.chmod(0o600)
+
+        out = capsys.readouterr().out
+        assert "WARNING: could not read" in out and "overrides.jsonl" in out
+        assert "CLAUDE_ALLOW_RULE_1" in out
+        assert "CLAUDE_ALLOW_RULE_2" not in out
+
+    def test_rotated_files_are_read_oldest_first(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl.2", [self._event(1)])
+        self._write(data_dir, "overrides.jsonl.1", [self._event(2)])
+        self._write(data_dir, "overrides.jsonl", [self._event(3)])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        out = capsys.readouterr().out
+        positions = [out.find(f"CLAUDE_ALLOW_RULE_{n}") for n in (1, 2, 3)]
+        assert -1 not in positions and positions == sorted(positions), out
+
+    def test_only_rotated_files_still_list(self, gsa, data_dir, capsys):
+        self._write(data_dir, "overrides.jsonl.1", [self._event(2)])
+
+        gsa.cmd_overrides(repo_path=self.REPO, limit=20, plugin_data_dir=data_dir)
+
+        assert "CLAUDE_ALLOW_RULE_2" in capsys.readouterr().out
+
+    def test_the_skill_documents_the_default_the_code_uses(self):
+        skill = (Path(__file__).resolve().parents[2] / "skills/git-audit/SKILL.md").read_text()
+        assert "7 days" not in skill
+        assert "default 20" in skill
