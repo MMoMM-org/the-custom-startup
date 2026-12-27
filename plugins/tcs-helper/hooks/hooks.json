@@ -46,6 +46,16 @@
       "matcher": "Write|Edit|MultiEdit",
       "hooks": [{"type": "command",
         "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/authoring_reminder.py\""}]
+    }],
+    "Stop": [{
+      "matcher": "",
+      "hooks": [{"type": "command",
+        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/bg_checkin.py\""}]
+    }],
+    "PreToolUse": [{
+      "matcher": "Bash",
+      "hooks": [{"type": "command",
+        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/subagent_bg_guard.sh\""}]
     }]
   }
 }

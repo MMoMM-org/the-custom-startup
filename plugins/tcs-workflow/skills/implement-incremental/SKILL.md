@@ -205,6 +205,9 @@ The brief tells the implementer subagent to:
 - Follow TDD (RED before GREEN)
 - Commit their work
 - Self-review before reporting
+- Run test suites and other long commands in the foreground with a timeout of up to
+  600000 ms (or wait with Monitor); never end your turn waiting on your own background
+  run. If one cannot finish in time, report BLOCKED (environment).
 - End the report with `Status:` and exactly one of these values, which 4e branches on:
   - `DONE` — task complete, tests pass, work committed
   - `DONE_WITH_CONCERNS` — complete, but something needs attention; list each concern and whether it is about correctness, scope or an observation
@@ -243,7 +246,10 @@ no status / other   → NEEDS_CONTEXT, never as DONE: re-dispatch with the same 
 > **Reviewer fence (4f and 4g).** Reviewers run in the same worktree as the user. Every reviewer
 > prompt states: read-only git in this worktree — no `stash`, `checkout`, `reset`, `restore` or
 > `clean`; mutation checks only in an isolated copy (`git archive` into a temp dir); never a
-> `CLAUDE_ALLOW_*` override, and a hook denial is reported, not bypassed. The agent definitions
+> `CLAUDE_ALLOW_*` override, and a hook denial is reported, not bypassed. It also states: run
+> long commands in the foreground with a timeout of up to 600000 ms (or wait with Monitor);
+> never end your turn waiting on your own background run. If one cannot finish in time,
+> report BLOCKED (environment). The agent definitions
 > carry the same rule; repeating it in the prompt covers a reviewer dispatched under another
 > type (#156).
 

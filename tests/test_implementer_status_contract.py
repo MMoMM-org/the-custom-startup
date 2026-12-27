@@ -102,3 +102,34 @@ def test_both_tiers_record_a_baseline_and_gate_on_it(skill, steps):
         start = text.index(heading)
         section = text[start:text.index("\n### ", start + 1)]
         assert "suite-gate.md" in section, f"{skill}: {heading} does not use the suite gate"
+
+
+# #366: an implementer or reviewer that ends its turn waiting on its own
+# background run strands the orchestrator. The brief rule says to wait in the
+# foreground, and the reviewer fence repeats it.
+
+BACKGROUND_RULE = (
+    "never end your turn waiting on your own background run. "
+    "If one cannot finish in time, report BLOCKED (environment)"
+)
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"^\s*(?:>|-)\s?", "", text, flags=re.M)).strip()
+
+
+@pytest.mark.parametrize("skill", sorted(CASES))
+def test_brief_forbids_waiting_on_own_background_run(skill):
+    assert BACKGROUND_RULE in _flat(_step(skill, CASES[skill][0])), f"{skill}: brief lacks the rule"
+
+
+def test_reviewer_fence_forbids_waiting_on_own_background_run():
+    text = (SKILLS / "implement-incremental" / "SKILL.md").read_text()
+    fence = re.search(r"^> \*\*Reviewer fence.*?(?=^[^>\n])", text, re.S | re.M)
+    assert fence and BACKGROUND_RULE in _flat(fence.group(0))
+
+
+def test_incremental_body_stays_within_budget():
+    text = (SKILLS / "implement-incremental" / "SKILL.md").read_bytes()
+    body = text[text.index(b"\n---\n", 4) + 5:]
+    assert len(body) <= 17_000

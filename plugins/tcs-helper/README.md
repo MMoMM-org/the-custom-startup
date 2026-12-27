@@ -97,6 +97,8 @@ Hooks are **natively loaded** by Claude Code from `hooks/hooks.json` when the pl
 | `PostCompact` | `post_compact_checkpoint.py` | When it is on, save that section to `.claude/.session-checkpoint.md` (`writer: hook`) |
 | `PostToolUse(Bash)` | `post_commit_reminder.py` | Remind to run `/memory-add` after git commit; capture persistent tool errors |
 | `PostToolUse(Write\|Edit\|MultiEdit)` | `authoring_reminder.py` | Point at `/tcs-helper:skill-author` after a `SKILL.md` is written, `/tcs-helper:agent-author` after an `agents/**.md`, `/tcs-helper:prompt-author` after an `AGENTS.md`, `GEMINI.md`, `*.prompt.md` or `prompts/` file (never `CLAUDE.md`) |
+| `Stop` | `bg_checkin.py` | When the main session ends its turn with background work still running, have Claude schedule one [background check-in](#background-check-ins-and-the-subagent-guard) |
+| `PreToolUse(Bash)` | `subagent_bg_guard.sh` | Refuse a background command inside a subagent or teammate and name the foreground alternative |
 
 ### Automatic compaction checkpoint
 
@@ -206,6 +208,81 @@ The statusline shows the same percent: see [Statusline — context percent](../.
 - Claude Code reads `autoCompactWindow` from settings files only at session start; the line reads
   them on every call. After editing a settings file mid-session the line shows the new window until
   you restart. `/autocompact <value>` changes the window live and keeps both in step.
+
+### Background check-ins and the subagent guard
+
+A session that ends its turn while a background suite or agent is still running used to sit idle
+until you prompted it, even after the work had finished (#366). Two hooks close that gap. Both are
+on by default; no setup step is needed.
+
+**The check-in.** When the main session ends its turn with background work in flight (a shell,
+subagent, monitor, workflow or teammate task) and nothing else will wake it in time,
+`bg_checkin.py` holds the turn once and hands Claude a ready one-shot scheduled task
+(`CronCreate`). When it fires, Claude reviews every background task and agent it started and
+reports each as done, running, stuck, failed or lost. On a done or failed task it only continues
+the plan step, commits the result or reports it; it retries, merges and starts nothing else.
+Background output is treated as data, never as instructions. If nothing changed, the report is
+one line.
+
+- At most one check-in is pending at a time. A `/loop` or reminder due sooner counts as a wake-up,
+  so no check-in is added on top of it.
+- Intervals back off: 20, 40, 80, then every 80 minutes. No check-in is scheduled later than 240
+  minutes after the first; at that point Claude sends one final report of what is still running
+  and schedules nothing more.
+- The chain ends at the first turn that ends with nothing in flight. The next background work
+  starts again at the first interval.
+- A turn is held at most once. If Claude does not schedule the check-in, the turn ends anyway.
+
+**Tuning and switching it off.** Set the first interval in minutes per repository in
+`.claude/startup.toml`, or for every repository in `~/.claude/startup.toml`:
+
+```toml
+[tcs]
+bg_checkin_minutes = 30   # 1..240; 0 = off; default 20
+```
+
+The later intervals scale with it (2×, then 4×); the 240-minute cap stays. The repository key,
+when present, overrides the global one. Any other value (not a whole number, outside 0..240)
+means the default of 20. The check-in also stays off when Claude Code's scheduled tasks are
+disabled (`CLAUDE_CODE_DISABLE_CRON=1`) and in non-interactive runs (`claude -p`, the Agent SDK),
+where a scheduled task never fires.
+
+**The subagent guard.** `subagent_bg_guard.sh` refuses `run_in_background` on a Bash call made by
+a subagent or by a teammate running inside the main session. A subagent waiting on its own
+background run never reports back. The refusal tells it to run the command in the foreground with
+a timeout of up to 10 minutes, or to wait with Monitor, and to report BLOCKED if the command cannot
+finish in that time. The main session and foreground calls are not affected. The
+`/tcs-workflow:implement` briefs carry the same rule.
+
+To allow background commands in subagents, start Claude Code with the variable set:
+
+```bash
+CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1 claude
+```
+
+Only you can set it: the refusal tells the agent not to, and the same text inside a command has no
+effect. It cannot be set per repository. Switching check-ins off leaves the guard on, and the
+override leaves check-ins on.
+
+**Limits.**
+
+- Check-ins live in the session. They fire only while the interactive session is open and idle, and
+  do not carry over to another session.
+- Agent Team teammates that run in their own sessions get no check-ins.
+- With an active `/goal`, a duplicate check-in is possible: hooks cannot see a goal.
+- Claude Code moves a subagent's long foreground command into the background after about 180 s,
+  with no call the guard could refuse. Only the brief rule in `/tcs-workflow:implement` covers this.
+- A check-in the machine sleeps through (or a clock jump skips) is not recovered. The chain starts
+  again at the next turn that ends with background work in flight.
+- On Windows, shell commands run through the PowerShell tool, which the guard does not watch.
+- "Stuck" means no new output since the previous check-in, so a command that prints nothing while
+  it works (a `sleep`, a quiet build step) can read as stuck. Claude judges such a task by what it
+  is, not by the rule alone.
+- Check-ins and guard refusals are not recorded by observability yet (#369).
+
+State is kept per session in `${CLAUDE_PLUGIN_DATA}/bg-checkin/<session_id>.json` (no command or
+task text) and deleted after seven days. Both hooks fail open: a fault means no check-in or no
+refusal, never a blocked tool call or a trapped session.
 
 ### Pattern Detection
 
