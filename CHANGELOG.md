@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`git-audit --overrides` survives a damaged or crafted log (#363).** Bad lines are skipped,
+  terminal escapes are shown as `?`, and rotated log files are listed too.
 - **tcs-git-helpers no longer blocks an agent's auto-merge over its own comments (#376).** On a
   pull request opened by a GitHub App, the `MERGE_WITH_FINDINGS` gate read the App's own reply to
   a review as a new finding, because the author's login carries an `app/` prefix its comments do

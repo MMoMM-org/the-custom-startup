@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -963,28 +964,16 @@ def cmd_overrides(
     if plugin_data_dir is None:
         plugin_data_dir = _plugin_data_dir()
 
-    audit_path = plugin_data_dir / "audit" / "overrides.jsonl"
+    audit_path = _audit_dir(plugin_data_dir) / OVERRIDES_LOG_NAME
 
-    if not audit_path.exists():
-        print("no overrides recorded yet")
-        return
-
-    # Read all lines, parse JSONL, filter by repo
+    # Oldest first: the rotation chain is .jsonl -> .1 -> .2 -> .3 (audit_log.sh).
     repo_events: list[dict] = []
-    try:
-        for raw_line in audit_path.read_text().splitlines():
-            raw_line = raw_line.strip()
-            if not raw_line:
-                continue
-            try:
-                event = json.loads(raw_line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("repo") == repo_path:
+    for suffix in (".3", ".2", ".1", ""):
+        for event in _read_untrusted_jsonl(
+            audit_path.with_name(OVERRIDES_LOG_NAME + suffix), accept=_is_override_event
+        ):
+            if event["repo"] == repo_path:
                 repo_events.append(event)
-    except OSError as exc:
-        print(f"[tcs-git-helpers] ERROR: could not read overrides log: {exc}", file=sys.stderr)
-        return
 
     if not repo_events:
         print("no overrides recorded yet")
@@ -993,13 +982,29 @@ def cmd_overrides(
     # Return last N in chronological order (tail -n limit)
     shown = repo_events[-limit:]
 
-    print(f"[tcs-git-helpers] Last {len(shown)} override event(s) for {repo_path}:")
+    print(f"[tcs-git-helpers] Last {len(shown)} override event(s) for {_display_safe(repo_path)}:")
     for ev in shown:
-        ts = ev.get("ts", "?")[:16]  # 2026-05-09T14:23
-        env_var = ev.get("env_var", "?")
-        branch = ev.get("branch", "?")
-        master_flag = " (master ⚠)" if ev.get("master") else ""
+        ts = _override_field(ev, "ts")[:16]  # 2026-05-09T14:23
+        env_var = _override_field(ev, "env_var")
+        branch = _override_field(ev, "branch")
+        master_flag = " (master ⚠)" if ev.get("master") is True else ""
         print(f"  {ts}Z  {env_var:<40}  {branch}{master_flag}")
+
+
+# overrides.jsonl is written by block-bad-git-ops.sh from a command the agent
+# chose, so its lines are untrusted like harness.jsonl: read with the same
+# reader, shown through _display_safe (#363).
+OVERRIDES_LOG_NAME = "overrides.jsonl"
+
+
+def _is_override_event(obj: object) -> bool:
+    return isinstance(obj, dict) and isinstance(obj.get("repo"), str)
+
+
+def _override_field(event: dict, name: str) -> str:
+    """A string field made display-safe; anything else reads as "?"."""
+    value = event.get(name)
+    return _display_safe(value) if isinstance(value, str) else "?"
 
 
 # ---------------------------------------------------------------------------
@@ -1105,12 +1110,16 @@ def _is_harness_record(obj: object) -> bool:
     )
 
 
-def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[dict]:
+def _read_untrusted_jsonl(
+    path: Path,
+    accept: Callable[[object], bool] = _is_harness_record,
+    max_line: int = HARNESS_MAX_LINE,
+) -> list[dict]:
     """
     Records of one JSONL file that is not trusted: binary read, lines over
     `max_line` bytes skipped without being held in memory, invalid UTF-8
-    replaced, only dicts with the ADR-13 field types kept. Never raises on
-    content; an unreadable file yields no records.
+    replaced, only objects `accept` passes kept (by default the ADR-13 field
+    types). Never raises on content; an unreadable file yields no records.
     """
     records: list[dict] = []
     try:
@@ -1130,7 +1139,7 @@ def _read_untrusted_jsonl(path: Path, max_line: int = HARNESS_MAX_LINE) -> list[
                     obj = json.loads(line.decode("utf-8", errors="replace"))
                 except (ValueError, RecursionError):
                     continue
-                if _is_harness_record(obj):
+                if accept(obj):
                     records.append(obj)
     except OSError:
         return []
