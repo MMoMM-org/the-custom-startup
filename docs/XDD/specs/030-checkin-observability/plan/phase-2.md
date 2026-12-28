@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Report, denials, docs and validation"
-status: in_progress
+status: completed
 version: "1.1"
 phase: 2
 ---
@@ -61,7 +61,7 @@ Makes the records readable in the reports, documents them, and validates the who
   4. Validate: docs-sync and version-sync pass; links resolve (`test_docs_links.py`).
   5. Success: a reader of the observability README can find, read and interpret the new records `[ref: PRD/Value Proposition]`
 
-- [ ] **T2.4 Final validation** `[activity: validate]`
+- [x] **T2.4 Final validation** `[activity: validate]`
 
   1. **Suite.** `./scripts/dev/test.sh`; compare failure sets with the baseline.
   2. **bash 3.2 gate (hard).** The `macOS` check on the PR is green, or the owner's `.test-logs/latest/env.txt` shows bash 3.2 with `subagent-bg-guard.bats` passing. T2.4 is not done without one of them.
