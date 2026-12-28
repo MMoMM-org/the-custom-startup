@@ -275,6 +275,40 @@ _caller_for() {
   [ "$(_field session)" = "s-2" ]
 }
 
+@test "a refusal without session_id or with an empty one records session as empty" {
+  local p
+  _recording_on
+  for p in "$(_payload "$BG" "$AGENT" | sed 's/"session_id":"s-1",//')" \
+           "$(_payload "$BG" "$AGENT" | sed 's/"session_id":"s-1"/"session_id":""/')"; do
+    _lacks "$p" "s-1"
+    rm -rf "$OBS"
+    _guard "$p"
+    _assert_denied
+    _only_record
+    [ "$(_field event)" = "guard_refused" ]
+    [ "$(_field session)" = "" ]
+  done
+}
+
+@test "recording on from a repo subdirectory names the repo and uses its data dir (AC-5.2)" {
+  local repo="$BATS_TEST_TMPDIR/myrepo" events
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$BATS_TEST_TMPDIR" init -q myrepo
+  [ -d "$repo/.git" ]
+  mkdir -p "$repo/sub/deeper"
+  export CLAUDE_OBSERVABILITY_ENABLED=1
+  export GIT_CONFIG_GLOBAL=/dev/null
+  events="$HOME/.claude/plugins/data/observability-myrepo/observability/events.jsonl"
+  printf '%s' "$(_payload "$BG" "$AGENT")" > "$BATS_TEST_TMPDIR/payload.json"
+  cd "$repo/sub/deeper"
+  run --separate-stderr "$GUARD" < "$BATS_TEST_TMPDIR/payload.json"
+  _assert_denied
+  EVENTS="$events"
+  _only_record
+  [ "$(_field repo)" = "myrepo" ]
+  [ "$(_field event)" = "guard_refused" ]
+  [ ! -e "$OBS" ]
+}
+
 @test "a teammate caller without agent_type records caller_type=unknown" {
   _recording_on
   _guard "$(_payload "$BG" ',"agent_id":"tm-1"')"
@@ -432,7 +466,7 @@ assert not any("/" in v for v in rec.values()), rec
 # Script hygiene
 # ---------------------------------------------------------------------------
 
-@test "the guard is executable, starts with #!/bin/bash and uses no set -e or jq" {
+@test "the guard is executable, starts with #!/bin/bash and uses no set -e, =~ or jq" {
   [ -x "$GUARD" ]
   [ "$(head -n 1 "$GUARD")" = "#!/bin/bash" ]
   # Code lines only: the header comment may name what the guard avoids.
@@ -440,6 +474,7 @@ assert not any("/" in v for v in rec.values()), rec
   [ "$status" -eq 0 ]
   _lacks "$output" "set -e"
   _lacks "$output" "set -o errexit"
+  _lacks "$output" "=~" # CON-6: bash 3.2 regex forms fail silently
   run grep -cE '(^|[^[:alnum:]_])jq([^[:alnum:]_]|$)' "$GUARD"
   [ "$output" = "0" ]
 }

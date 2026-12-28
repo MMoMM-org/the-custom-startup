@@ -924,6 +924,24 @@ def test_failed_save_at_window_end_records_nothing(tmp_path):
     assert env.state()['step'] == 0
 
 
+def test_failed_save_at_the_cap_records_nothing_and_gives_no_final_report(tmp_path):
+    """Same technique as the window-end case: the cap stop whose state write fails must
+    neither record `capped` nor print the final report."""
+    env = Env(tmp_path)
+    called = tmp_path / 'writer-called'
+    script = _script_copy(tmp_path, '_observability_write() { mkdir "%s"; }\n' % called)
+    t0 = at('2026-12-26 10:00')
+    env.run(env.payload(), now=t0)
+    assert_silent(env.run(env.payload(), now=t0 + 240 * 60, extra=recording(env),
+                          script=script, max_file_size=0))
+    assert not called.exists()
+    assert env.state()['capped'] is False
+    final = env.run(env.payload(), now=t0 + 241 * 60, extra=recording(env), script=script)
+    assert hold_reason(final) == bg_checkin.FINAL_REPORT_REASON  # the control: a saved cap
+    assert called.is_dir()
+    assert env.state()['capped'] is True
+
+
 def test_no_open_window_records_nothing(tmp_path):
     env = Env(tmp_path)
     assert_silent(env.run(env.payload(tasks=[]), extra=recording(env)))
@@ -1022,6 +1040,7 @@ def test_records_carry_no_task_or_cron_text_ids_or_paths(tmp_path):
     text = (env.tmp / 'obs' / 'observability' / 'events.jsonl').read_text(encoding='utf-8')
     for needle in ('SECRETPATH', 'ZEBRACMD', 'QUAGGADESC', 'OKAPIDESC', 'general-purpose',
                    'GNUPROMPT', '/home', 'task-id-991', 'agent-id-77', 'cron-id-55',
+                   # '/' holds only while the writer's ts format has no slash.
                    'stale-id-66', bg_checkin.MARKER, str(env.tmp), '/'):
         assert needle not in text
 

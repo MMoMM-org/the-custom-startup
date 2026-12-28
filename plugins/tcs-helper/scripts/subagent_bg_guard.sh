@@ -54,10 +54,10 @@ if [ "${CLAUDE_OBSERVABILITY_ENABLED:-}" = 1 ]; then
     *) rest= ;;
   esac
   if [ -n "$rest" ]; then
-    kind=${rest%%\"*}
-    case "$kind" in
+    agent_kind=${rest%%\"*}
+    case "$agent_kind" in
       '' | *[!A-Za-z0-9_:.-]*) ;;
-      *) [ "${#kind}" -le 64 ] && caller=$kind ;;
+      *) [ "${#agent_kind}" -le 64 ] && caller=$agent_kind ;;
     esac
   fi
   case "$payload" in
