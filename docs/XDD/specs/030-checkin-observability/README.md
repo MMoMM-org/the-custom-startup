@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-27 |
-| **Current Phase** | SDD |
+| **Current Phase** | PLAN |
 | **Decomposition tier** | {{DECOMPOSITION_TIER}} |
 | **Model tier** | {{MODEL_TIER}} |
 | **Last Updated** | 2026-12-28 |
@@ -15,7 +15,7 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | 7 features, 26 ACs; design note docs/XDD/ideas/2026-12-28-checkin-observability.md |
-| solution.md | in_progress | |
+| solution.md | completed | ADR-1 to ADR-8 confirmed |
 | plan/ | pending | |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -37,6 +37,7 @@
 | 2026-12-27 | Approach A: write through the existing logwrite.sh into events.jsonl | One file, one format, one privacy and rotation rule. Rejected: B (separate file from Python), C (writer contract re-implemented in Python). Owner choice. |
 | 2026-12-28 | Window end recorded in every session, also sdk- and cron-disabled | The window did end; simplest rule. Owner choice after the gap review. |
 | 2026-12-28 | PRD approved | 7 features (5 Must, 2 Should), 26 ACs. Gap review folded in: save-before-record for window ends, caller-kind allow-list, real-run check that plugin hooks see the switch (AC-5.5). |
+| 2026-12-28 | ADR-1 to ADR-8 confirmed; SDD approved | Research: Claude Code docs (settings env reaches every subprocess, hooks inherit it), report/denials integration points, emitter mechanics. Owner choices: process env only (ADR-2), narrow the guard hygiene test instead of renaming the kind (ADR-6), bg_checkin counts toward last activity (ADR-7); ADR-1, 3, 4, 5, 8 as proposed. |
 
 ## Context
 
