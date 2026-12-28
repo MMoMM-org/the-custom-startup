@@ -56,6 +56,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import statistics
 import subprocess
 import sys
 from collections import Counter
@@ -1416,6 +1417,74 @@ def git_operations(records: Iterable[object]) -> list[GitOperation]:
 
 
 # ---------------------------------------------------------------------------
+# Background check-ins: `kind: bg_checkin` records from the check-in Stop hook
+# and the subagent background guard (spec 030 F6, ADR-7).
+# ---------------------------------------------------------------------------
+
+# The guard's own allow-list for `caller_type`; anything else renders as `unknown`.
+_CHECKIN_CALLER_RE = re.compile(r"[A-Za-z0-9_:.-]{1,64}")
+
+
+class BackgroundCheckins(NamedTuple):
+    """The counts behind the "Background check-ins" section.
+
+    `arms`, `window_ends` and `refusals` count records; `arms_by_step` and
+    `window_minutes` hold only the values that parsed, so a bad number drops
+    from its statistic, never the record from its count."""
+
+    arms: int
+    arms_by_step: Counter
+    cap_hits: int
+    window_ends: int
+    window_minutes: list[int]
+    refusals_by_caller: Counter
+
+
+def _checkin_number(value: object) -> int | None:
+    """A decimal-string field as `int`, or None -- the int guard of `_parse_bytes`,
+    stricter: every value is written as a string of ASCII digits, so a sign,
+    a blank, a fraction or a non-string is a producer bug, never a number."""
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        return None
+    return int(value)
+
+
+def _checkin_caller(value: object) -> str:
+    if isinstance(value, str) and _CHECKIN_CALLER_RE.fullmatch(value):
+        return value
+    return "unknown"
+
+
+def background_checkins(records: Iterable[object]) -> BackgroundCheckins:
+    """Count `kind: bg_checkin` records by event. Cap hits come from `capped`
+    records only, so a `window_end capped=yes` is not counted twice (AC-6.3);
+    a window end without a matching `armed` record still counts (AC-6.5)."""
+    arms = cap_hits = window_ends = 0
+    arms_by_step: Counter = Counter()
+    window_minutes: list[int] = []
+    refusals_by_caller: Counter = Counter()
+    for record in records:
+        if not isinstance(record, dict) or record.get("kind") != "bg_checkin":
+            continue
+        event = record.get("event")
+        if event == "armed":
+            arms += 1
+            step = _checkin_number(record.get("step"))
+            if step is not None:
+                arms_by_step[step] += 1
+        elif event == "capped":
+            cap_hits += 1
+        elif event == "window_end":
+            window_ends += 1
+            minutes = _checkin_number(record.get("window_min"))
+            if minutes is not None:
+                window_minutes.append(minutes)
+        elif event == "guard_refused":
+            refusals_by_caller[_checkin_caller(record.get("caller_type"))] += 1
+    return BackgroundCheckins(arms, arms_by_step, cap_hits, window_ends, window_minutes, refusals_by_caller)
+
+
+# ---------------------------------------------------------------------------
 # Hook durations: wrapper-sourced, single-invocation-scoped (T3.4, SDD-AC-17).
 # ---------------------------------------------------------------------------
 #
@@ -1864,6 +1933,43 @@ def _render_git_operations(operations: Sequence[GitOperation]) -> list[str]:
     return lines
 
 
+def _format_minutes(value: float) -> str:
+    """A median is a half minute when the count is even; a whole value prints without `.0`."""
+    return str(int(value)) if value == int(value) else f"{value:.1f}"
+
+
+def _render_background_checkins(checkins: BackgroundCheckins) -> list[str]:
+    """PRD F6: arms per step, cap hits, window ends with median and longest
+    length, refusals per caller -- or, with none, that none were recorded."""
+    refusals = sum(checkins.refusals_by_caller.values())
+    if not (checkins.arms or checkins.cap_hits or checkins.window_ends or refusals):
+        return [
+            "Background check-ins: none recorded. That is not proof none happened -- "
+            "recording may be off or check-ins did not arm.",
+            "",
+        ]
+    lines = [
+        f"Background check-ins: {checkins.arms} arm(s), {checkins.cap_hits} cap hit(s), "
+        f"{checkins.window_ends} window end(s), {refusals} guard refusal(s)"
+    ]
+    if checkins.arms_by_step:
+        steps = ", ".join(f"{step}: {count}" for step, count in sorted(checkins.arms_by_step.items()))
+        lines.append(f"  arms by step: {steps}")
+    if checkins.window_minutes:
+        lines.append(
+            "  window length (minutes to the first stop with nothing running): "
+            f"median {_format_minutes(statistics.median(checkins.window_minutes))}, "
+            f"longest {max(checkins.window_minutes)}"
+        )
+    if refusals:
+        by_caller = sorted(checkins.refusals_by_caller.items(), key=lambda item: (-item[1], item[0]))
+        lines.append("  guard refusals by caller: " + ", ".join(f"{caller}: {count}" for caller, count in by_caller))
+    lines.append("  (a window length is the time to the first stop with nothing running, not the end of the work)")
+    lines.append("  (refusals are not recorded while CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1 is set)")
+    lines.append("")
+    return lines
+
+
 def _format_ms(value: float) -> str:
     """Render one hook duration's `ms` value for display.
 
@@ -1964,6 +2070,8 @@ def build_load_report(
     # spec-021 T4.2: same optional-parameter posture -- `None` omits the git
     # section, so every pre-existing caller/test keeps working unchanged.
     git_ops: Sequence[GitOperation] | None = None,
+    # spec-030 T2.1 (ADR-7): same posture -- `None` omits the check-in section.
+    checkins: BackgroundCheckins | None = None,
 ) -> str:
     """Render the load report: per-file counts and reasons, and what never loaded.
 
@@ -2016,6 +2124,10 @@ def build_load_report(
     `git_ops` is optional (spec-021 T4.2, same posture): when given, a section
     lists this source's git records by session, then caller, or says none
     were recorded and that this is not proof none happened (PRD F4 AC3/AC5).
+
+    `checkins` is optional (spec-030 T2.1, same posture): when given, a section
+    after the git section counts this source's background check-in records, or
+    says none were recorded and that this is not proof none happened (PRD F6).
     """
     lines: list[str] = []
 
@@ -2067,6 +2179,10 @@ def build_load_report(
     if git_ops is not None:
         lines.append("")
         lines.extend(_render_git_operations(git_ops))
+
+    if checkins is not None:
+        lines.append("")
+        lines.extend(_render_background_checkins(checkins))
 
     if hooks is not None:
         lines.append("")
@@ -2218,6 +2334,7 @@ def _build_source_report(
         section_title=source.label,
         # Per source like hook timing, never unioned (019 ADR-7).
         git_ops=git_operations(records),
+        checkins=background_checkins(records),
     )
     if period is None:
         period = denials.period_from_args(None, None, now)
@@ -2509,6 +2626,7 @@ def _print_single_record_report(events_path: Path, args: argparse.Namespace) -> 
             firing=firing,
             hooks=hooks,
             git_ops=git_operations(records),
+            checkins=background_checkins(records),
         )
     )
     return 0
