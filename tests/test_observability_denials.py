@@ -455,6 +455,41 @@ def test_classify_matches_block_bad_git_ops_source_message():
     assert result.rules == ("RULE_A", "RULE_B")
 
 
+# spec-030 ADR-8: the subagent background guard emits its deny as a fixed JSON
+# string (`readonly DENY_JSON='...'`), not a `REASON=` line, so it gets its own
+# sync test instead of a HOOK_SOURCES entry.
+_SUBAGENT_BG_GUARD = REPO_ROOT / "plugins/tcs-helper/scripts/subagent_bg_guard.sh"
+_SUBAGENT_BG_GUARD_OWNER = ("hook deny", "tcs-helper/subagent_bg_guard")
+
+
+def _subagent_bg_guard_reason() -> str:
+    """The permissionDecisionReason inside the guard's `readonly DENY_JSON='...'` line."""
+    pattern = re.compile(r"^readonly DENY_JSON='(.*)'\s*$")
+    for line in _SUBAGENT_BG_GUARD.read_text(encoding="utf-8").splitlines():
+        match = pattern.match(line)
+        if match:
+            return json.loads(match.group(1))["hookSpecificOutput"]["permissionDecisionReason"]
+    raise AssertionError(f"{_SUBAGENT_BG_GUARD}: no readonly DENY_JSON='...' line")
+
+
+@pytest.mark.parametrize("prefix", ["", "PreToolUse:Bash hook error: "], ids=["bare", "prefixed"])
+def test_classify_attributes_subagent_bg_guard_deny(prefix):
+    text = prefix + "Background commands are refused inside subagents: a subagent waiting never reports back."
+
+    result = denials.classify(text, "Bash")
+
+    assert result is not None
+    assert (result.category, result.hook) == _SUBAGENT_BG_GUARD_OWNER
+    assert result.confidence == "high"
+
+
+def test_classify_matches_subagent_bg_guard_source_message():
+    result = denials.classify("PreToolUse:Bash hook error: " + _subagent_bg_guard_reason(), "Bash")
+
+    assert result is not None
+    assert (result.category, result.hook) == _SUBAGENT_BG_GUARD_OWNER
+
+
 # ---------------------------------------------------------------------------
 # Module contract: stdlib only (ADR-1), no wall clock or real $HOME (CON-5).
 # ---------------------------------------------------------------------------

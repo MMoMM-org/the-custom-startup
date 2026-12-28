@@ -142,6 +142,8 @@ TABLE: tuple[Row, ...] = (
     _row(HOOK_DENY, r"^Refusing to \w+ '[^']*': .* detected", "tcs-patterns/block-eslint-disable", "high"),
     _row(HOOK_DENY, r"^This reads a GitHub issue without its comments\.",
          "tcs-issues/require-issue-comments", "high"),
+    _row(HOOK_DENY, r"^Background commands are refused inside subagents",
+         "tcs-helper/subagent_bg_guard", "high"),
     _row(HOOK_DENY, r"^Dangerous flag detected", "external: dangerous flag", "medium"),
     _row(HOOK_DENY, r"^(rm -rf on critical directory blocked|Recursive force rm on a critical path blocked)",
          "external: critical rm", "medium"),

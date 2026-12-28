@@ -512,8 +512,8 @@ really came from that mechanism.
 
 Hook owners the report knows: `tcs-git-helpers/block-bad-git-ops` (counted per rule, such as
 `RESET_HARD`), `tcs-git-helpers/pre-edit-branch-check`, `tcs-git-helpers/protect-git-internals`,
-`tcs-git-helpers/worktree-exit-guard`, `tcs-patterns/block-eslint-disable` and
-`tcs-issues/require-issue-comments`. Two hooks that are not from this repository are shown as
+`tcs-git-helpers/worktree-exit-guard`, `tcs-patterns/block-eslint-disable`,
+`tcs-issues/require-issue-comments` and `tcs-helper/subagent_bg_guard`. Two hooks that are not from this repository are shown as
 `external: dangerous flag` and `external: critical rm`; those labels are fixed strings chosen here,
 not the hook's real name.
 
