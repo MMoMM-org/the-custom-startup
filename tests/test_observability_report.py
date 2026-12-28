@@ -3987,6 +3987,27 @@ def test_non_numeric_or_missing_numbers_drop_the_value_not_the_record():
     assert "900" not in text
 
 
+def test_an_oversized_number_drops_the_value_and_the_report_still_renders():
+    """AC-6.5: a digit string past Python's int-string limit (4300) must not crash the report."""
+    huge = "9" * 5000
+
+    text = _checkin_text([_armed(huge), _armed("1"), _window_end(huge), _window_end("20")])
+
+    assert "Background check-ins: 2 arm(s), 0 cap hit(s), 2 window end(s), 0 guard refusal(s)\n" in text
+    assert "  arms by step: 1: 1\n" in text
+    assert "median 20, longest 20\n" in text
+    assert "9999999999" not in text
+
+
+def test_caller_allow_list_matches_the_subagent_guard():
+    """The report's caller allow-list mirrors subagent_bg_guard.sh; drift must fail here."""
+    guard = (REPO_ROOT / "plugins" / "tcs-helper" / "scripts" / "subagent_bg_guard.sh").read_text()
+
+    assert report._CHECKIN_CALLER_RE.pattern == r"[A-Za-z0-9_:.-]{1,64}"
+    assert "*[!A-Za-z0-9_:.-]*" in guard
+    assert '"${#agent_kind}" -le 64' in guard
+
+
 def test_window_ends_without_any_window_min_omit_the_length_line():
     text = _checkin_text([_window_end(None), _window_end("x")])
 
@@ -4042,7 +4063,7 @@ def test_checkin_section_sits_after_git_operations_and_before_hook_durations():
 
     git_at = text.index("Git operations")
     checkin_at = text.index("Background check-ins")
-    hooks_at = text.index("Hook")
+    hooks_at = text.index("Hook timing: NOT INSTALLED")
     assert git_at < checkin_at < hooks_at
 
 

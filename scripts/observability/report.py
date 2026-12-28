@@ -1422,7 +1422,12 @@ def git_operations(records: Iterable[object]) -> list[GitOperation]:
 # ---------------------------------------------------------------------------
 
 # The guard's own allow-list for `caller_type`; anything else renders as `unknown`.
+# Keep in sync with plugins/tcs-helper/scripts/subagent_bg_guard.sh (class and 64
+# limit); test_caller_allow_list_matches_the_subagent_guard fails on drift.
 _CHECKIN_CALLER_RE = re.compile(r"[A-Za-z0-9_:.-]{1,64}")
+
+# A check-in number longer than this is a producer bug (see `_checkin_number`).
+_CHECKIN_NUMBER_MAX_DIGITS = 9
 
 
 class BackgroundCheckins(NamedTuple):
@@ -1443,8 +1448,14 @@ class BackgroundCheckins(NamedTuple):
 def _checkin_number(value: object) -> int | None:
     """A decimal-string field as `int`, or None -- the int guard of `_parse_bytes`,
     stricter: every value is written as a string of ASCII digits, so a sign,
-    a blank, a fraction or a non-string is a producer bug, never a number."""
+    a blank, a fraction or a non-string is a producer bug, never a number.
+
+    More than `_CHECKIN_NUMBER_MAX_DIGITS` digits is one too: no step count or
+    window length gets near it, and the cap keeps `int()` clear of Python's
+    int-string limit (4300 digits, ValueError) instead of catching it."""
     if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        return None
+    if len(value) > _CHECKIN_NUMBER_MAX_DIGITS:
         return None
     return int(value)
 
@@ -1933,7 +1944,7 @@ def _render_git_operations(operations: Sequence[GitOperation]) -> list[str]:
     return lines
 
 
-def _format_minutes(value: float) -> str:
+def _format_minutes(value: float | int) -> str:
     """A median is a half minute when the count is even; a whole value prints without `.0`."""
     return str(int(value)) if value == int(value) else f"{value:.1f}"
 
