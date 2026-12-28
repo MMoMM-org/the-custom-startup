@@ -66,7 +66,7 @@ if [ "${CLAUDE_OBSERVABILITY_ENABLED:-}" = 1 ]; then
     *) sid= ;;
   esac
   sid=${sid%%\"*} # the writer caps and sanitises it
-  # shellcheck source=./observability/logwrite.sh
+  # shellcheck disable=SC1091
   . "${BASH_SOURCE[0]%/*}/observability/logwrite.sh" >/dev/null 2>&1 &&
     _observability_write kind=bg_checkin "session=$sid" event=guard_refused "caller_type=$caller" >/dev/null 2>&1
 fi
