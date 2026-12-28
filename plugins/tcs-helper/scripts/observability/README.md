@@ -143,7 +143,8 @@ jq 'select(.kind == "skill")' "$HOME/.claude/plugins/data/observability-the-cust
 ```
 
 Every line carries four fields no matter what kind of event it is — `ts` (UTC timestamp), `kind`
-(what happened — `instruction`, `skill`, `dispatch`, `agent`, `git`, `state`, or `hook`),
+(what happened — `instruction`, `skill`, `dispatch`, `agent`, `git`, `bg_checkin`, `state`, or
+`hook`),
 `session` (the session it happened in), and `repo` (this repo's name, never an absolute path) —
 plus a handful of fields specific to that `kind`. A line may also carry `"truncated":true` if one
 of its fields was cut down to the 256-byte-per-field limit.
@@ -160,9 +161,10 @@ that record". These are the others:
 | `dispatch` | One per `Agent` tool call: `subagent_type` (the agent's type), `name` (the spawn name, `""` when none was given), `tool_use_id`, and `caller` — `main`, or `subagent` with `caller_agent_type` and `caller_agent_id`. Never the prompt; the description only as `detail:description`, with `DETAIL` on. |
 | `agent` | `agent_type` (the subagent type, qualified, e.g. `tcs-workflow:code-quality-reviewer`; for a caller-named ad-hoc agent it is that caller-supplied name, which matches no shipped entry on purpose) and `agent_id` (the harness's identifier for that one dispatch). |
 | `git` | One per git invocation that is not read-only: `subcommand` (a git command name, or `?` when unknown, an alias or undeterminable), `action` (a sub-verb from a closed list, e.g. `stash drop`, else `""`), `flags` (flag names only — `-mX` is `-m`, `--o=X` is `--o`; `(executor)` when the command ran through `bash -c` or `eval`; `(oversize)`, with subcommand `?`, when the command was longer than the 4096-byte parse cap), `overrides` (the `CLAUDE_ALLOW_*` names assigned `=1` in that clause), `override_first` (the override in first position of the whole command, so every record of that command carries it), the same caller fields as `dispatch`, and `tool_use_id`. Never values, paths, messages, URLs or the command line. Among the invocations not recognised, and so not recorded: git behind `xargs`, `find -exec`, a script file, or a wrapper other than `env sudo time nice timeout nohup exec command`. |
+| `bg_checkin` | One per background check-in event, written by tcs-helper's check-in `Stop` hook (`bg_checkin.py`) and its subagent guard (`subagent_bg_guard.sh`). `event` says which, and the other fields follow it: `armed` (a turn was held for a check-in) with `step` (1 for the first check-in of a window), `interval_min` (minutes until it fires) and `tasks_shell`, `tasks_subagent`, `tasks_other` (background tasks in flight, by type); `capped` (the 240-minute cap was reached and a final report requested) with `tasks_running` and `window_min`; `window_end` (the first stop with nothing in flight) with `last_step`, `capped` (`yes`/`no`) and `window_min`, absent when the window's start is unknown; `guard_refused` (the guard refused a background command) with `caller_type` (the subagent's type if it matches `[A-Za-z0-9_:.-]{1,64}`, else `unknown`). Numbers are written as strings of digits. Never command, task or prompt text, cron text, ids or paths. |
 | `state` | `enabled` and `detail` (each switch as it stood at that moment) and `note`, which carries the self-check's probe nonce — that nonce is the whole mechanism by which the check confirms *this* run's write landed rather than some earlier one's. |
 
-Every one of those is a name, a reason, a size or a switch position. None of them is a file's
+Every one of those is a name, a reason, a size, a count or a switch position. None of them is a file's
 contents, a command line, or an absolute path.
 
 ### Is it actually working right now?
@@ -250,6 +252,44 @@ A source with no git records says *"no git activity was recorded. That is not pr
 happened"*: read-only commands are never recorded, some invocations are not recognised, and a
 session whose `PreToolUse` registration does not cover `Bash` records none.
 
+## How to read the Background check-ins section
+
+Each source's section has one block for its `bg_checkin` records, e.g.
+
+```
+Background check-ins: 5 arm(s), 1 cap hit(s), 3 window end(s), 2 guard refusal(s)
+  arms by step: 1: 3, 2: 2
+  window length (minutes to the first stop with nothing running): median 25, longest 240
+  guard refusals by caller: tcs-team:the-developer:build-feature: 2
+  (a window length is the time to the first stop with nothing running, not the end of the work)
+  (refusals are not recorded while CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1 is set)
+```
+
+- **The first line** counts records: `armed` records as arms, `capped` records as cap hits,
+  `window_end` records as window ends, and `guard_refused` records as guard refusals. A cap hit is
+  counted from `capped` records only, so a window end with `capped=yes` is not counted twice.
+- **Arms by step** shows how often each check-in step was reached: step 1 is the first check-in of
+  a window, step 2 the second, and so on. Many arms at step 1 and few later means most background
+  work finished before the second check-in.
+- **Window length** is the median and the longest `window_min` of the window ends. A window starts
+  at the first held turn and ends at the first stop with nothing running. That stop can come long
+  after the work finished, if nobody prompted the session, so the length is not how long the work
+  took. A window end without a known start has no length; it still counts on the first line.
+- **Guard refusals by caller** lists the subagent types the guard refused, most first. A type that
+  does not match the guard's allow-list is shown as `unknown`.
+- **The two notes** are always printed. The first is the window-length caveat above. The second:
+  while you run Claude Code with `CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1`, the guard refuses nothing,
+  so it records nothing.
+
+A source with no `bg_checkin` record says *"Background check-ins: none recorded. That is not proof
+none happened -- recording may be off or check-ins did not arm."* Check-ins do not arm when the
+check-in is switched off (`bg_checkin_minutes = 0`), in non-interactive runs (`claude -p`, the
+Agent SDK), or when no turn ended with background work in flight.
+
+After switching recording on, start a new session. Both hooks read `CLAUDE_OBSERVABILITY_ENABLED`
+from the hook environment, and whether `/reload-plugins` refreshes that environment is not
+documented. A new session is the safe path.
+
 ## What is recorded, and what is deliberately not
 
 By default (`DETAIL` off), each record keeps only what is needed to know *that* something loaded or
@@ -258,7 +298,8 @@ fired, and roughly what it was — never its content:
 - **Kept:** which instruction file loaded and why, which skill or agent ran, file paths (made
   relative to this repo, or reduced to just a filename if outside it), the size of a loaded file,
   and — for a git operation — only names: subcommand, action, flag names and override names, never
-  values or the command line. Other Bash calls are not recorded at all.
+  values or the command line. Other Bash calls are not recorded at all. A background check-in keeps
+  only counts, minutes, steps, yes/no and the refused caller's type.
 - **Dropped:** command-line arguments, file contents, the full text of any Write/Edit change,
   `transcript_path`, your absolute home-directory path, and any prompt or response text.
 
@@ -513,9 +554,9 @@ really came from that mechanism.
 Hook owners the report knows: `tcs-git-helpers/block-bad-git-ops` (counted per rule, such as
 `RESET_HARD`), `tcs-git-helpers/pre-edit-branch-check`, `tcs-git-helpers/protect-git-internals`,
 `tcs-git-helpers/worktree-exit-guard`, `tcs-patterns/block-eslint-disable`,
-`tcs-issues/require-issue-comments` and `tcs-helper/subagent_bg_guard`. Two hooks that are not from this repository are shown as
-`external: dangerous flag` and `external: critical rm`; those labels are fixed strings chosen here,
-not the hook's real name.
+`tcs-issues/require-issue-comments` and `tcs-helper/subagent_bg_guard`. Two hooks that are not
+from this repository are shown as `external: dangerous flag` and `external: critical rm`; those
+labels are fixed strings chosen here, not the hook's real name.
 
 A hook deny whose text matches no known opening is kept as `unattributed` under `hook deny`, not
 dropped. A rising `unattributed` count means a hook changed its wording or a new hook appeared;

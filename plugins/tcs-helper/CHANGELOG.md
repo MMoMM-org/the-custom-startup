@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.10.0] - 2026-12-28
+
+### Added
+
+- **Background check-ins are recorded by observability (#369).** With
+  `CLAUDE_OBSERVABILITY_ENABLED=1`, `scripts/bg_checkin.py` and `scripts/subagent_bg_guard.sh`
+  write `bg_checkin` records through `observability/logwrite.sh`: `armed` (a held turn, with the
+  step, the interval and the tasks in flight by type), `capped` (the 240-minute cap),
+  `window_end` (the last step, whether the cap was hit, and the window length) and
+  `guard_refused` (the refused caller's type, or `unknown`). No command, task or prompt text, ids
+  or paths. The observability report shows them in a "Background check-ins" section; see
+  "How to read the Background check-ins section" in `scripts/observability/README.md`. After
+  switching recording on, start a new session.
+
 ## [4.9.1] - 2026-12-27
 
 ### Fixed

@@ -278,7 +278,13 @@ override leaves check-ins on.
 - "Stuck" means no new output since the previous check-in, so a command that prints nothing while
   it works (a `sleep`, a quiet build step) can read as stuck. Claude judges such a task by what it
   is, not by the rule alone.
-- Check-ins and guard refusals are not recorded by observability yet (#369).
+
+**Observability.** With observability recording on (`CLAUDE_OBSERVABILITY_ENABLED=1`), both hooks
+write `bg_checkin` records (#369): each held turn, the 240-minute cap, each window end and each
+guard refusal. They hold counts, minutes, steps, yes/no and the refused caller's type, never
+command or task text. The observability report shows them in its "Background check-ins" section:
+[how to read it](scripts/observability/README.md#how-to-read-the-background-check-ins-section).
+After switching recording on, start a new session.
 
 State is kept per session in `${CLAUDE_PLUGIN_DATA}/bg-checkin/<session_id>.json` (no command or
 task text) and deleted after seven days. Both hooks fail open: a fault means no check-in or no
