@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Live check and emitters"
-status: in_progress
+status: completed
 version: "1.1"
 phase: 1
 ---
@@ -45,7 +45,7 @@ Establishes the four records in the two hooks, after proving that the hooks see 
      - [x] A plugin-registered Stop hook and a plugin-registered PreToolUse hook each saw `CLAUDE_OBSERVABILITY_ENABLED=1` from the settings `env` block `[ref: PRD/AC-5.5]`
      - [x] The result is recorded in solution.md (spike result under ADR-2) and the spec README Decisions Log; if either hook did not see it, stop and return to the SDD for a fallback before T1.2 `[ref: SDD/ADR-2]`
 
-- [ ] **T1.2 Stop hook records armed, capped and window_end** `[activity: backend]` `[parallel: true]` `[ref: SDD/Implementation Examples; Stop hook, window end]` `[ref: SDD/Internal API Changes]`
+- [x] **T1.2 Stop hook records armed, capped and window_end** `[activity: backend]` `[parallel: true]` `[ref: SDD/Implementation Examples; Stop hook, window end]` `[ref: SDD/Internal API Changes]`
 
   1. Prime: `plugins/tcs-helper/scripts/bg_checkin.py` (main L366-375, _on_stop L348-352, stop_decision L307-310, _armable_crons L271-285, _arm L288-304, _base_minutes L324-329, Context L71); `plugins/tcs-helper/scripts/lib/checkpoint.py` (repo_root L66, _toplevel above it, _git L41-54); `logwrite.sh` `_observability_write` and `_observability_toplevel` `[ref: SDD/Integration Points]`; `tests/tcs-helper/test_bg_checkin.py` Env harness (L75-76 strips CLAUDE_*, L101-108).
   2. Test (red), all through the subprocess harness with `CLAUDE_OBSERVABILITY_ENABLED=1`, `CLAUDE_OBSERVABILITY_DATA=<tmp>` and an isolated `HOME`:
@@ -60,10 +60,10 @@ Establishes the four records in the two hooks, after proving that the hooks see 
   3. Implement: `Context.root` = the git toplevel (`checkpoint._toplevel`) or None, one git call shared with `_base_minutes` (which reads the config from `root or cwd`); `_armable_crons` and `_arm` return `(value, event)` with events as dicts of strings; `stop_decision` and `_on_stop` return `(reason, event)` (always a 2-tuple); `main` keeps `_read_payload` and `HANDLERS`, prints with the trailing newline and flushes, then calls `_record_event` only when the switch is `1`; `_record_event` runs the one `subprocess.run` per ADR-3 inside `try/except Exception`. The state save result gates `window_end`.
   4. Validate: `test_bg_checkin.py` and `test_bg_checkin_registration.py` pass; existing check-in behaviour tests unchanged; no new dependency (stdlib only).
   5. Success:
-     - [ ] Each Stop-side event writes exactly the fields of the SDD data table `[ref: SDD/Data Storage Changes]`
-     - [ ] Recording never changes the hook's output `[ref: PRD/AC-5.4]`
+     - [x] Each Stop-side event writes exactly the fields of the SDD data table `[ref: SDD/Data Storage Changes]`
+     - [x] Recording never changes the hook's output `[ref: PRD/AC-5.4]`
 
-- [ ] **T1.3 Guard records guard_refused** `[activity: backend]` `[parallel: true]` `[ref: SDD/Implementation Examples; guard deny path]` `[ref: SDD/ADR-5, ADR-6]`
+- [x] **T1.3 Guard records guard_refused** `[activity: backend]` `[parallel: true]` `[ref: SDD/Implementation Examples; guard deny path]` `[ref: SDD/ADR-5, ADR-6]`
 
   1. Prime: `plugins/tcs-helper/scripts/subagent_bg_guard.sh` (L26-41); `plugins/tcs-helper/scripts/observability/log_tool.sh` L61-63 (fork-free sourcing); `plugins/tcs-helper/tests/bats/subagent-bg-guard.bats` (_payload L32-34, AGENT fixtures L55-83, _count_execs L186-208, hygiene L214-245); `plugins/tcs-helper/tests/bats/observability-writer.bats` L528-556 (git counter shim); docs/ai/memory/active.md bash 3.2 rules.
   2. Test (red), bats with `CLAUDE_OBSERVABILITY_ENABLED=1`, `CLAUDE_OBSERVABILITY_DATA=$BATS_TEST_TMPDIR/obs`, isolated `HOME` and `XDG_CONFIG_HOME`:
@@ -79,9 +79,9 @@ Establishes the four records in the two hooks, after proving that the hooks see 
   3. Implement: after `printf '%s\n' "$DENY_JSON"`, only when the switch is `1`: set `LC_ALL=C`, extract `agent_type` and `session_id` by quote-anchored `case` and parameter expansion, allow-list with `case` globs and `${#}`, source `${BASH_SOURCE[0]%/*}/observability/logwrite.sh` and call `_observability_write kind=bg_checkin ... event=guard_refused caller_type=...`, both redirected to `/dev/null`. No `[[ =~ ]]`.
   4. Validate: `subagent-bg-guard.bats` passes (shellcheck test included where shellcheck exists); bash 3.2 is proven in T2.4.
   5. Success:
-     - [ ] Every refusal writes one record with an allow-listed caller kind `[ref: PRD/AC-4.1, AC-4.2]`
-     - [ ] The guard with recording off is unchanged in cost and output `[ref: PRD/AC-5.1]`
+     - [x] Every refusal writes one record with an allow-listed caller kind `[ref: PRD/AC-4.1, AC-4.2]`
+     - [x] The guard with recording off is unchanged in cost and output `[ref: PRD/AC-5.1]`
 
-- [ ] **T1.4 Phase Validation** `[activity: validate]`
+- [x] **T1.4 Phase Validation** `[activity: validate]`
 
   - Run the suite gate against the baseline set; run `test_bg_checkin.py` and `subagent-bg-guard.bats`; drift check against SDD ADR-2 to ADR-6 and the data table; confirm T1.1's result is in solution.md and the Decisions Log.
