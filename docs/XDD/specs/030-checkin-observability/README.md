@@ -5,9 +5,9 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-27 |
-| **Current Phase** | PLAN |
-| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
-| **Model tier** | {{MODEL_TIER}} |
+| **Current Phase** | Ready |
+| **Decomposition tier** | Incremental |
+| **Model tier** | hard |
 | **Last Updated** | 2026-12-28 |
 
 ## Documents
@@ -16,7 +16,7 @@
 |----------|--------|-------|
 | requirements.md | completed | 7 features, 26 ACs; design note docs/XDD/ideas/2026-12-28-checkin-observability.md |
 | solution.md | completed | ADR-1 to ADR-8 confirmed |
-| plan/ | pending | |
+| plan/ | completed | 2 phases, 8 tasks; all 26 ACs mapped |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -38,6 +38,10 @@
 | 2026-12-28 | Window end recorded in every session, also sdk- and cron-disabled | The window did end; simplest rule. Owner choice after the gap review. |
 | 2026-12-28 | PRD approved | 7 features (5 Must, 2 Should), 26 ACs. Gap review folded in: save-before-record for window ends, caller-kind allow-list, real-run check that plugin hooks see the switch (AC-5.5). |
 | 2026-12-28 | ADR-1 to ADR-8 confirmed; SDD approved | Research: Claude Code docs (settings env reaches every subprocess, hooks inherit it), report/denials integration points, emitter mechanics. Owner choices: process env only (ADR-2), narrow the guard hygiene test instead of renaming the kind (ADR-6), bg_checkin counts toward last activity (ADR-7); ADR-1, 3, 4, 5, 8 as proposed. |
+| 2026-12-28 | Decomposition tier: Incremental | Classifier recommended Incremental (rule 1: 5 Must-Have features; 26 ACs; no new components, only existing units modified; no parallel markers). Accepted. |
+| 2026-12-28 | Model tier: hard | Classifier recommended hard (rule 3: adr_count=8; high_risks=2; novel_pattern=false). Accepted. |
+| 2026-12-28 | Plan written: 2 phases, 8 tasks | Phase 1: live check that plugin hooks see the switch (T1.1, before any emitter), Stop hook records (T1.2), guard record (T1.3); Phase 2: report section, denials row, docs, final validation with bash 3.2 gate and live observation. |
+| 2026-12-28 | Spec validation: 0 FAIL, 18 WARN (4 MEDIUM); all folded in (owner choice) | Completeness/coverage, consistency, alignment with code. Fixes: SDD main example keeps HANDLERS, the session check and the trailing newline, `_on_stop` always returns a 2-tuple; guard sets `LC_ALL=C` before the allow-list (UTF-8 collation); slow-writer test and the guard's bound (harness hook timeout); `Context.root` is the git toplevel or None; `window_min` required on `capped`; a dedicated denials sync test (HOOK_SOURCES has no extractor slot); session-id forging test; wording and line refs. PRD 1.1, SDD 1.1, plan phases 1.1. |
 
 ## Context
 

@@ -1,7 +1,7 @@
 ---
 title: "Background check-in observability"
 status: complete
-version: "1.0"
+version: "1.1"
 ---
 
 # Solution Design Document
@@ -112,7 +112,7 @@ version: "1.0"
 ```yaml
 - file: plugins/tcs-helper/scripts/bg_checkin.py
   relevance: HIGH
-  why: "Stop hook: main L366-375, _on_stop L348-352, stop_decision L307-310, _armable_crons L276-285, _arm L288-304, _base_minutes L324-329 (repo root), Context L71"
+  why: "Stop hook: main L366-375, _on_stop L348-352, stop_decision L307-310, _armable_crons L271-285, _arm L288-304, _base_minutes L324-329 (repo root), Context L71"
 - file: plugins/tcs-helper/scripts/subagent_bg_guard.sh
   relevance: HIGH
   why: "Guard: DENY_JSON L26, cat L28, agent_id case L30-33, background case L34-37, override L38, printf L40"
@@ -256,7 +256,7 @@ tests/
 ├── tcs-helper/test_bg_checkin.py              # MODIFY: event records via CLAUDE_OBSERVABILITY_DATA
 ├── test_observability_report.py               # MODIFY: section tests
 ├── fixtures/observability/t30_golden/golden_report.txt   # MODIFY: regenerate (none-recorded line)
-├── test_observability_denials.py              # MODIFY: HOOK_SOURCES entry with DENY_JSON extractor
+├── test_observability_denials.py              # MODIFY: dedicated sync test reading DENY_JSON
 └── test_observability_denials_docs.py         # unchanged (checks the README owner)
 CHANGELOG.md                                   # MODIFY
 ```
@@ -284,7 +284,7 @@ No schema change: `events.jsonl` has no per-kind schema and no kind allow-list. 
 | `interval_min` | armed | decimal string, after the cap clamp |
 | `tasks_shell`, `tasks_subagent`, `tasks_other` | armed | decimal strings; dict entries by `type` (`shell`, `subagent`, anything else) |
 | `tasks_running` | capped | decimal string, dict entries |
-| `window_min` | capped, window_end | decimal string, `(now - window_start) // 60`; omitted when `window_start` is null |
+| `window_min` | capped, window_end | decimal string, `(now - window_start) // 60`; always present on `capped` (the cap is computed from a known start); on `window_end` omitted when `window_start` is null |
 | `last_step` | window_end | decimal string |
 | `capped` | window_end | `yes` \| `no` |
 | `caller_type` | guard_refused | `agent_type` if it matches the allow-list, else `unknown` |
@@ -295,11 +295,13 @@ None of these names is on the writer's drop list (`logwrite.sh` L578), so all su
 
 ```yaml
 bg_checkin.py:
-  Context: "namedtuple gains `root` (str or None), the repo root _base_minutes already resolves"
+  Context: "namedtuple gains `root`: the git toplevel of the payload cwd (checkpoint._toplevel), or None when git fails. _base_minutes reads the config from `root or cwd`, so one git call serves both (today repo_root falls back to cwd, which would hide a failed lookup)"
   _armable_crons(payload, ctx, state) -> (crons_or_None, event_or_None)
   _arm(crons, ctx, state, tasks) -> (reason_or_None, event_or_None)
   stop_decision(payload, ctx, state) -> (reason_or_None, event_or_None)
-  _record_event(event, ctx, session_id) -> None   # never raises, never prints
+  _on_stop(payload) -> (reason_or_None, event_or_None)   # always a 2-tuple, also for an invalid session
+  main(): "a handler result is always unpacked as (reason, event)"
+  _record_event(event) -> None   # event carries _session and _root; never raises, never prints
   event: "dict of str -> str, always with key 'event'"
 ```
 
@@ -307,7 +309,7 @@ bg_checkin.py:
 
 ```pseudocode
 EVENT armed:        {event: "armed", step, interval_min, tasks_shell, tasks_subagent, tasks_other}
-EVENT capped:       {event: "capped", tasks_running, window_min?}
+EVENT capped:       {event: "capped", tasks_running, window_min}
 EVENT window_end:   {event: "window_end", last_step, window_min?, capped: yes|no}
 EVENT guard_refused (bash only): caller_type
 ```
@@ -327,25 +329,35 @@ EVENT guard_refused (bash only): caller_type
 
 #### Example: Stop hook, decide then record
 
-**Why this example:** the order (print, flush, then record) is what keeps CON-5 true.
+**Why this example:** the order (print, flush, then record) is what keeps CON-5 true. Illustrative; it keeps the existing `_read_payload` and `HANDLERS` dispatch, the session check before `_context`, and the trailing newline of today's output (bg_checkin.py L346-375).
 
 ```python
+def _on_stop(payload):
+    session_id = payload.get('session_id')
+    if not isinstance(session_id, str) or not _SAFE_SESSION.fullmatch(session_id):
+        return None, None
+    ctx = _context(payload)
+    reason, event = stop_decision(payload, ctx, CheckinState(_state_path(session_id)))
+    if event is not None:
+        event = dict(event, _session=session_id, _root=ctx.root)
+    return reason, event
+
+
 def main():
     try:
-        payload = json.load(sys.stdin)
-        ctx = _context(payload)
-        reason, event = _on_stop(payload, ctx)        # decision only
+        payload = _read_payload()
+        handler = HANDLERS.get(payload.get('hook_event_name')) if payload else None
+        reason, event = handler(payload) if handler else (None, None)
         if reason:
-            sys.stdout.write(json.dumps({'decision': 'block', 'reason': reason}))
+            sys.stdout.write(json.dumps({'decision': 'block', 'reason': reason}) + '\n')  # json-ascii: machine-read
             sys.stdout.flush()
         if event and os.environ.get('CLAUDE_OBSERVABILITY_ENABLED') == '1':
-            _record_event(event, ctx, payload.get('session_id'))
+            _record_event(event)
     except Exception:
         pass
-    sys.exit(0)
 ```
 
-`_record_event` builds `key=value` strings from the event dict (values already decimal strings or fixed words), resolves the writer as `Path(__file__).parent / 'observability' / 'logwrite.sh'`, returns if it is missing, and runs the one `subprocess.run` above inside `try/except Exception`. `_observability_toplevel=` is passed only when `ctx.root` is set; otherwise the writer's own git fallback applies.
+`_record_event` takes `_session` and `_root` out of the event, builds `key=value` strings from the rest (values already decimal strings or fixed words), resolves the writer as `Path(__file__).parent / 'observability' / 'logwrite.sh'`, returns if it is missing, and runs the one `subprocess.run` above inside `try/except Exception`. `_observability_toplevel=` is passed only when `_root` is a git toplevel; otherwise the writer's own git fallback applies.
 
 #### Example: window end only after a successful save (traced)
 
@@ -369,6 +381,7 @@ Trace: state `{window_start: 1000, step: 3, capped: False}`, `now = 1000 + 95*60
 ```bash
 printf '%s\n' "$DENY_JSON"
 if [ "${CLAUDE_OBSERVABILITY_ENABLED:-}" = 1 ]; then
+  LC_ALL=C                                        # byte ranges and byte length for the allow-list
   caller=unknown
   case "$payload" in
     *'"agent_type":"'*) rest=${payload#*\"agent_type\":\"} ;;
@@ -394,7 +407,7 @@ fi
 exit 0
 ```
 
-`agent_type` is quote-anchored like the existing `agent_id` gate: inside a JSON string a quote is escaped, so `"agent_type":"` cannot come from free text. The first occurrence is the harness's top-level field because the Bash `tool_input` has no `agent_type` key. `${BASH_SOURCE%/*}`, parameter expansion and `case` fork nothing; the writer forks `date` and, without a toplevel, `git rev-parse` (ADR-5).
+`LC_ALL=C` comes first: in a UTF-8 locale bash 3.2 ranges like `A-Z` follow the locale's collation and `${#}` counts characters, so a non-ASCII name could pass. `agent_type` is quote-anchored like the existing `agent_id` gate: inside a JSON string a quote is escaped, so `"agent_type":"` cannot come from free text. The first occurrence is the harness's top-level field because the Bash `tool_input` has no `agent_type` key. `${BASH_SOURCE%/*}`, parameter expansion and `case` fork nothing; the writer forks `date` and, without a toplevel, `git rev-parse` (ADR-5).
 
 #### Test Examples as Interface Documentation
 
@@ -440,7 +453,7 @@ sequenceDiagram
 | Recording off | no event processing beyond the decision; guard does nothing after printf | AC-5.1 |
 | Writer file missing (copy without `observability/`) | `_record_event` returns; guard's `.` fails, `&&` skips the write | AC-5.4 |
 | Data dir unwritable, disk full | writer returns 0 silently (fail-open) | AC-5.4 |
-| Writer slow | Python `timeout=2`, `TimeoutExpired` caught; output already flushed | AC-5.4 |
+| Writer slow | Stop hook: `timeout=2`, `TimeoutExpired` caught, output already flushed. Guard: the deny JSON is printed before the writer runs, so a slow write delays only the hook's exit; the harness hook timeout bounds it | AC-5.4 |
 | Any exception in `_record_event` | caught; exit 0; nothing printed | AC-5.4 |
 | State save fails at window end | no event (AC-3.3); at arm/cap: no hold, no event, as today | AC-3.3, AC-1.3 |
 | `agent_type` missing or invalid | `caller_type=unknown` | AC-4.2 |
@@ -487,12 +500,13 @@ Background check-ins: 14 arm(s), 2 cap hit(s), 9 window end(s), 3 guard refusal(
   arms by step: 1: 9, 2: 4, 3: 1
   window length (minutes to the first stop with nothing running): median 35, longest 260
   guard refusals by caller: general-purpose: 2, unknown: 1
+  (a window length is the time to the first stop with nothing running, not the end of the work)
   (refusals are not recorded while CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1 is set)
 ```
 
 With no records: `Background check-ins: none recorded. That is not proof none happened -- recording may be off or check-ins did not arm.`
 
-Counting rules: cap hits = `capped` records only (a `window_end capped=yes` is not counted again, AC-6.3); window ends without a matching `armed` (rotation) count (AC-6.5); non-numeric or missing number fields drop the value from that statistic, not the record (int guard like `_parse_bytes`).
+Counting rules (enforced by tests, not stated as a note; the design note's third note is dropped for that reason): cap hits = `capped` records only (a `window_end capped=yes` is not counted again, AC-6.3); window ends without a matching `armed` (rotation) count (AC-6.5); non-numeric or missing number fields drop the value from that statistic, not the record (int guard like `_parse_bytes`).
 
 ### System-Wide Patterns
 
@@ -528,11 +542,11 @@ Counting rules: cap hits = `capped` records only (a `window_end capped=yes` is n
   - User confirmed: yes (2026-12-28)
 - [x] ADR-7 Report: a "Background check-ins" section after the git section (extractor plus renderer plus an optional `build_load_report` keyword passed by both callers); median via `statistics.median`; `bg_checkin` records count toward "last activity" like every kind; orphan window ends count; T30 golden file regenerated.
   - Rationale: same pattern as the git section; staleness and "off" already come from the `state` record.
-  - Trade-offs: the golden file changes by one line even without records.
+  - Trade-offs: the golden diff is exactly the none-recorded line, even without records.
   - User confirmed: yes (2026-12-28)
-- [x] ADR-8 Denials: a hook row `^Background commands are refused inside subagents` → `tcs-helper/subagent_bg_guard`, high confidence, among the hook rows; a `HOOK_SOURCES` entry with an extractor that reads `permissionDecisionReason` from `DENY_JSON`; the owner listed in the README's Denials part.
+- [x] ADR-8 Denials: a hook row `^Background commands are refused inside subagents` → `tcs-helper/subagent_bg_guard`, high confidence, among the hook rows; a sync test with its own extractor that reads `permissionDecisionReason` from `DENY_JSON`; the owner listed in the README's Denials part.
   - Rationale: the guard's text changes fail the sync test (AC-7.2); the docs test already requires the owner entry.
-  - Trade-offs: one bespoke extractor in the test.
+  - Trade-offs: `HOOK_SOURCES` reads `^\s*REASON=` lines and has no extractor slot, so the guard gets its own sync test that reads `readonly DENY_JSON='...'`, parses it and takes `hookSpecificOutput.permissionDecisionReason`.
   - User confirmed: yes (2026-12-28)
 
 ## Quality Requirements
@@ -561,7 +575,7 @@ Counting rules: cap hits = `capped` records only (a `window_end capped=yes` is n
 - [ ] THE SYSTEM SHALL write records through `_observability_write` with the repository's toplevel, so they land beside that repository's other records (AC-5.2).
 - [ ] THE SYSTEM SHALL write only the fields in the data table (AC-5.3).
 - [ ] IF recording fails in any way, THEN THE SYSTEM SHALL produce the same stdout, stderr and exit status as with recording off (AC-5.4).
-- [ ] WHEN the owner runs a real interactive session with recording on, THE SYSTEM SHALL produce `armed` and `guard_refused` records (AC-5.5, plan task).
+- [ ] WHEN the owner runs a real interactive session with recording on, THE SYSTEM SHALL produce `armed`, `window_end` and `guard_refused` records (AC-5.5, plan task; `capped` is covered by tests only, it needs 240 minutes).
 
 **Report and denials (PRD F6, F7)**
 - [ ] WHEN the report runs, THE SYSTEM SHALL render the "Background check-ins" section with arms per step, cap hits from `capped` only, window ends with median and longest length, refusals per caller, the two notes, or the none-recorded line (AC-6.1-6.5).
@@ -584,9 +598,10 @@ Counting rules: cap hits = `capped` records only (a `window_end capped=yes` is n
 - The writer writes every value as a string; tests compare `'1'`, not `1`.
 - Sourcing `logwrite.sh` exports `LC_ALL=C` in the guard's shell; harmless, the guard exits right after.
 - The T30 golden file changes; regenerate with its `regenerate.py`.
-- The guard hygiene test (L238-244) must change in the same commit as the guard (ADR-6).
+- The guard hygiene test (L239-245) must change in the same commit as the guard (ADR-6).
 - bash 3.2: no `[[ =~ ]]` for the allow-list; use `case` globs (docs/ai/memory/active.md).
-- The fork test runs under `env -i`; a recording-on variant must pass `CLAUDE_OBSERVABILITY_ENABLED=1` and `CLAUDE_OBSERVABILITY_DATA` and shim `git`, `date`, `stat`, `mkdir`.
+- The fork test runs under `env -i`; a recording-on variant must pass `CLAUDE_OBSERVABILITY_ENABLED=1` and `CLAUDE_OBSERVABILITY_DATA` (so `basename` is not needed) and shim `git`, `date`, `stat`, `mkdir`; the log stays small, so the rotation's `mv`/`rm` never run.
+- Session id in the guard: extracted like `agent_type`, quote-anchored; the writer sanitises and caps it; a test shows that `"session_id":"evil"` inside the command does not set it.
 
 ## Glossary
 

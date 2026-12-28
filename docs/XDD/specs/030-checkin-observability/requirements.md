@@ -1,7 +1,7 @@
 ---
 title: "Background check-in observability"
 status: complete
-version: "1.0"
+version: "1.1"
 ---
 
 # Product Requirements Document
@@ -100,7 +100,7 @@ None. The main-session Claude and its subagents trigger the events but do not re
 #### Feature 2: Record the cap being reached
 - **User Story:** As the owner, I want a record when a window reaches the 240-minute cap, so that I can see how often background work outlives the check-ins.
 - **Acceptance Criteria:**
-  - [ ] AC-2.1: Given recording is on and an armed window has reached 240 minutes, When the one final report is requested, Then exactly one `capped` record is written with the number of tasks still running and the window's length in minutes.
+  - [ ] AC-2.1: Given recording is on and an armed window has reached 240 minutes, When the stop hook asks Claude for its one final status at the cap, Then exactly one `capped` record is written with the number of tasks still running and the window's length in minutes.
   - [ ] AC-2.2: Given a window was already capped, When later stops arrive while work still runs, Then no further `capped` record is written for that window.
 
 #### Feature 3: Record a window's end
@@ -124,9 +124,9 @@ None. The main-session Claude and its subagents trigger the events but do not re
 - **User Story:** As the owner, I want these records to follow the rules of the existing recording, so that switching recording on changes nothing about how the hooks behave and exposes nothing new.
 - **Acceptance Criteria:**
   - [ ] AC-5.1: Given recording is off, When any of the events above occurs, Then nothing is written, and the guard costs a Bash call exactly what it costs today.
-  - [ ] AC-5.2: Given recording is on, When a record is written, Then it lands in the repository's existing observability records, alongside the other records of that repository, with the same rotation and size rules.
+  - [ ] AC-5.2: Given recording is on, When a record is written, Then it lands in the repository's existing observability records, alongside the other records of that repository, with the same rotation and size rules (those rules come from the existing recorder and are covered by its own tests).
   - [ ] AC-5.3: Given any of the events above, When its record is written, Then it contains no command, description, prompt or cron text, no task, cron or agent ids and no paths; only counts, minutes, steps, yes/no and the caller kind, plus the session and repository name every record carries.
-  - [ ] AC-5.4: Given recording fails (the recorder is missing, the data directory is unwritable, or the write is slow), When a hook decides, Then its decision and output are exactly what they would be with recording off: the same hold, final report or refusal text, no extra output, and the hook still ends normally.
+  - [ ] AC-5.4: Given recording fails (the recorder is missing, the data directory is unwritable, or the write takes longer than 2 seconds), When a hook decides, Then its decision and output are exactly what they would be with recording off: the same hold, final report or refusal text, no extra output, and the hook still ends normally; a slow write delays the end of the hook by at most the hook's own time limit.
   - [ ] AC-5.5: Given recording is switched on the usual way (observability-setup), When the hooks run in a real interactive session, Then the records appear; this is verified once in a real run before the feature is considered done.
 
 ### Should Have Features
@@ -184,7 +184,7 @@ None. The candidates raised during the brainstorm are listed under Won't Have.
 ### Key Performance Indicators
 
 - **Adoption:** Records appear in every repository where recording is on and check-ins arm, with no setup step beyond observability-setup.
-- **Engagement:** The owner reads the "Background check-ins" section after changing the interval or the brief rules.
+- **Engagement (qualitative, not measured):** The owner reads the "Background check-ins" section after changing the interval or the brief rules.
 - **Quality:** Zero records containing command, task or prompt text, ids or paths; zero changes to a hook decision caused by recording; a guard with recording off keeps its single external call.
 - **Business Impact:** Spec 029's metrics (arming happens; share of windows reaching the cap; subagent background attempts) become measurable from records instead of memory.
 
