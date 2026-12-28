@@ -524,6 +524,7 @@ Counting rules (enforced by tests, not stated as a note; the design note's third
   - Rationale: the docs state settings `env` reaches every subprocess and hooks inherit the environment; the writer uses the same rule; no file read per Bash call.
   - Trade-offs: an untrusted workspace's project `env` is not applied; a live check (AC-5.5) is the proof.
   - User confirmed: yes (2026-12-28)
+  - Live check (T1.1, 2026-12-28): a throwaway capture script registered as a plugin `Stop` hook and a plugin `PreToolUse` (Bash) hook in the installed tcs-helper 4.8.1 copy, recording switched on in the repo's `.claude/settings.local.json` `env` block, after `/reload-plugins`: both hooks saw `CLAUDE_OBSERVABILITY_ENABLED=1` (PreToolUse 12:31:40, Stop 12:31:43); `CLAUDE_OBSERVABILITY_DATA` unset as expected. No fallback needed.
 - [x] ADR-3 Python to bash: one `subprocess.run(['bash', '-c', ...])` per event, only when enabled, DEVNULL on all streams, `timeout=2`, inside `try`; writer path relative to `__file__`; `_observability_toplevel=<ctx.root>` passed.
   - Rationale: no Python copy of the writer; passing the root keeps the repo name equal to the other records from a subdirectory or worktree.
   - Trade-offs: about one process start per arm or window end, when recording is on.

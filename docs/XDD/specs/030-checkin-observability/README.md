@@ -42,6 +42,8 @@
 | 2026-12-28 | Model tier: hard | Classifier recommended hard (rule 3: adr_count=8; high_risks=2; novel_pattern=false). Accepted. |
 | 2026-12-28 | Plan written: 2 phases, 8 tasks | Phase 1: live check that plugin hooks see the switch (T1.1, before any emitter), Stop hook records (T1.2), guard record (T1.3); Phase 2: report section, denials row, docs, final validation with bash 3.2 gate and live observation. |
 | 2026-12-28 | Spec validation: 0 FAIL, 18 WARN (4 MEDIUM); all folded in (owner choice) | Completeness/coverage, consistency, alignment with code. Fixes: SDD main example keeps HANDLERS, the session check and the trailing newline, `_on_stop` always returns a 2-tuple; guard sets `LC_ALL=C` before the allow-list (UTF-8 collation); slow-writer test and the guard's bound (harness hook timeout); `Context.root` is the git toplevel or None; `window_min` required on `capped`; a dedicated denials sync test (HOOK_SOURCES has no extractor slot); session-id forging test; wording and line refs. PRD 1.1, SDD 1.1, plan phases 1.1. |
+| 2026-12-28 | Implementation started (/implement 030, Standard mode, same branch, PR at the end) | Suite baseline on 1d2dae87: pytest 5846 passed; bats failure set {test_degraded_mode_when_gh_missing} (known container failure). |
+| 2026-12-28 | T1.1 live check passed: plugin hooks see the recording switch | Capture script as plugin Stop and PreToolUse (Bash) hook in the installed tcs-helper 4.8.1, switch in the repo's settings.local.json env block, after /reload-plugins: both saw CLAUDE_OBSERVABILITY_ENABLED=1. ADR-2 holds; no settings fallback. Capture hook removed afterwards. |
 
 ## Context
 

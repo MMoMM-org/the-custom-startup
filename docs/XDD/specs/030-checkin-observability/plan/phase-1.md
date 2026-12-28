@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Live check and emitters"
-status: pending
+status: in_progress
 version: "1.1"
 phase: 1
 ---
@@ -35,15 +35,15 @@ phase: 1
 
 Establishes the four records in the two hooks, after proving that the hooks see the recording switch.
 
-- [ ] **T1.1 Live check: plugin hooks see the recording switch** `[activity: validate]` `[ref: SDD/Architecture Decisions; ADR-2]` `[ref: PRD/AC-5.5]`
+- [x] **T1.1 Live check: plugin hooks see the recording switch** `[activity: validate]` `[ref: SDD/Architecture Decisions; ADR-2]` `[ref: PRD/AC-5.5]`
 
   1. Prime: Claude Code docs on settings `env` and hook environment `[ref: SDD/Implementation Context; Documentation Context]`; how spec 029 ran its spike (029 solution.md, spike results) and the CLAUDE.md rule for testing an unpushed change (cache + marketplace copy, `/reload-plugins`). Announce the check to the owner first: it needs the owner to edit settings and start a session.
   2. Test: a throwaway capture script (in the session scratchpad, never committed) registered as a plugin `Stop` and `PreToolUse` (Bash) hook in the installed tcs-helper copy writes only whether `CLAUDE_OBSERVABILITY_ENABLED` is `1`, plus `CLAUDE_OBSERVABILITY_DATA` set or unset, to a scratch file. Expected red state: before the owner sets the switch, both report "unset".
   3. Implement: the owner sets `CLAUDE_OBSERVABILITY_ENABLED=1` in the repo's `.claude/settings.local.json` `env` block (as observability-setup does), starts a new interactive session, ends one turn and runs one Bash command.
   4. Validate: both captures report `1`. Clean up in this order: remove the hook registrations and the switch, owner runs `/reload-plugins` or starts a new session, then delete the capture script and scratch files.
   5. Success:
-     - [ ] A plugin-registered Stop hook and a plugin-registered PreToolUse hook each saw `CLAUDE_OBSERVABILITY_ENABLED=1` from the settings `env` block `[ref: PRD/AC-5.5]`
-     - [ ] The result is recorded in solution.md (spike result under ADR-2) and the spec README Decisions Log; if either hook did not see it, stop and return to the SDD for a fallback before T1.2 `[ref: SDD/ADR-2]`
+     - [x] A plugin-registered Stop hook and a plugin-registered PreToolUse hook each saw `CLAUDE_OBSERVABILITY_ENABLED=1` from the settings `env` block `[ref: PRD/AC-5.5]`
+     - [x] The result is recorded in solution.md (spike result under ADR-2) and the spec README Decisions Log; if either hook did not see it, stop and return to the SDD for a fallback before T1.2 `[ref: SDD/ADR-2]`
 
 - [ ] **T1.2 Stop hook records armed, capped and window_end** `[activity: backend]` `[parallel: true]` `[ref: SDD/Implementation Examples; Stop hook, window end]` `[ref: SDD/Internal API Changes]`
 
