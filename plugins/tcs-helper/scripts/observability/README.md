@@ -144,10 +144,9 @@ jq 'select(.kind == "skill")' "$HOME/.claude/plugins/data/observability-the-cust
 
 Every line carries four fields no matter what kind of event it is — `ts` (UTC timestamp), `kind`
 (what happened — `instruction`, `skill`, `dispatch`, `agent`, `git`, `bg_checkin`, `state`, or
-`hook`),
-`session` (the session it happened in), and `repo` (this repo's name, never an absolute path) —
-plus a handful of fields specific to that `kind`. A line may also carry `"truncated":true` if one
-of its fields was cut down to the 256-byte-per-field limit.
+`hook`), `session` (the session it happened in), and `repo` (this repo's name, never an absolute
+path) — plus a handful of fields specific to that `kind`. A line may also carry `"truncated":true`
+if one of its fields was cut down to the 256-byte-per-field limit.
 
 ### The fields each kind carries
 
@@ -161,11 +160,11 @@ that record". These are the others:
 | `dispatch` | One per `Agent` tool call: `subagent_type` (the agent's type), `name` (the spawn name, `""` when none was given), `tool_use_id`, and `caller` — `main`, or `subagent` with `caller_agent_type` and `caller_agent_id`. Never the prompt; the description only as `detail:description`, with `DETAIL` on. |
 | `agent` | `agent_type` (the subagent type, qualified, e.g. `tcs-workflow:code-quality-reviewer`; for a caller-named ad-hoc agent it is that caller-supplied name, which matches no shipped entry on purpose) and `agent_id` (the harness's identifier for that one dispatch). |
 | `git` | One per git invocation that is not read-only: `subcommand` (a git command name, or `?` when unknown, an alias or undeterminable), `action` (a sub-verb from a closed list, e.g. `stash drop`, else `""`), `flags` (flag names only — `-mX` is `-m`, `--o=X` is `--o`; `(executor)` when the command ran through `bash -c` or `eval`; `(oversize)`, with subcommand `?`, when the command was longer than the 4096-byte parse cap), `overrides` (the `CLAUDE_ALLOW_*` names assigned `=1` in that clause), `override_first` (the override in first position of the whole command, so every record of that command carries it), the same caller fields as `dispatch`, and `tool_use_id`. Never values, paths, messages, URLs or the command line. Among the invocations not recognised, and so not recorded: git behind `xargs`, `find -exec`, a script file, or a wrapper other than `env sudo time nice timeout nohup exec command`. |
-| `bg_checkin` | One per background check-in event, written by tcs-helper's check-in `Stop` hook (`bg_checkin.py`) and its subagent guard (`subagent_bg_guard.sh`). `event` says which, and the other fields follow it: `armed` (a turn was held for a check-in) with `step` (1 for the first check-in of a window), `interval_min` (minutes until it fires) and `tasks_shell`, `tasks_subagent`, `tasks_other` (background tasks in flight, by type); `capped` (the 240-minute cap was reached and a final report requested) with `tasks_running` and `window_min`; `window_end` (the first stop with nothing in flight) with `last_step`, `capped` (`yes`/`no`) and `window_min`, absent when the window's start is unknown; `guard_refused` (the guard refused a background command) with `caller_type` (the subagent's type if it matches `[A-Za-z0-9_:.-]{1,64}`, else `unknown`). Numbers are written as strings of digits. Never command, task or prompt text, cron text, ids or paths. |
+| `bg_checkin` | One per background check-in event, written by tcs-helper's check-in `Stop` hook (`bg_checkin.py`) and its subagent guard (`subagent_bg_guard.sh`). `event` says which, and the other fields follow it: `armed` (a turn was held for a check-in) with `step` (1 for the first check-in of a window), `interval_min` (minutes until it fires) and `tasks_shell`, `tasks_subagent`, `tasks_other` (background tasks in flight, by type); `capped` (the 240-minute cap was reached and a final report requested) with `tasks_running` and `window_min`; `window_end` (the first stop with nothing in flight) with `last_step`, `capped` (`yes`/`no`) and `window_min`, absent when the window's start is unknown; `guard_refused` (the guard refused a background command) with `caller_type` (the subagent's type if it matches `[A-Za-z0-9_:.-]{1,64}`, else `unknown`). Numbers are written as strings of digits. The report ignores a value that is not 1 to 9 digits; the record still counts. Never command, task or prompt text, cron text, ids or paths. |
 | `state` | `enabled` and `detail` (each switch as it stood at that moment) and `note`, which carries the self-check's probe nonce — that nonce is the whole mechanism by which the check confirms *this* run's write landed rather than some earlier one's. |
 
-Every one of those is a name, a reason, a size, a count or a switch position. None of them is a file's
-contents, a command line, or an absolute path.
+Every one of those is a name, a reason, a size, a count or a switch position. None of them is a
+file's contents, a command line, or an absolute path.
 
 ### Is it actually working right now?
 
