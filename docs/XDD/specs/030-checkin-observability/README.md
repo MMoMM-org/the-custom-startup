@@ -45,6 +45,7 @@
 | 2026-12-28 | Implementation started (/implement 030, Standard mode, same branch, PR at the end) | Suite baseline on 1d2dae87: pytest 5846 passed; bats failure set {test_degraded_mode_when_gh_missing} (known container failure). |
 | 2026-12-28 | T1.1 live check passed: plugin hooks see the recording switch | Capture script as plugin Stop and PreToolUse (Bash) hook in the installed tcs-helper 4.8.1, switch in the repo's settings.local.json env block, after /reload-plugins: both saw CLAUDE_OBSERVABILITY_ENABLED=1. ADR-2 holds; no settings fallback. Capture hook removed afterwards. |
 | 2026-12-28 | Phase 1 complete: T1.2 (c5ca00df), T1.3 (2b5985c2) | Both implementers on opus (hard tier, served model confirmed); spec compliance and code quality PASS for each; drift check PASS for both hooks (only harmless extras). Suite gate: pytest 5882 passed, bats 2186 ok, no failures. Advisory items kept for later: guard repo-name test from a subdirectory, `=~` hygiene check, an empty-session test, a capped save-failure test, renaming the guard's `kind` variable. |
+| 2026-12-28 | Phase 1 advisory items done (3d7635ed) | Owner choice before Phase 2: guard repo-name test from a subdirectory (AC-5.2), `=~` hygiene check, `kind` renamed `agent_kind`, empty or missing session pinned as `session=""`, a capped save-failure test, a comment on the privacy '/' needle. Code quality PASS. Then paused by the owner; Phase 2 is next. |
 
 ## Context
 
