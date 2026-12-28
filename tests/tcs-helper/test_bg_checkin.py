@@ -1,7 +1,8 @@
 """Tests for the background check-in arming hook (spec 029 T1.3, #366).
 
 PRD AC-1.1 .. AC-1.9, AC-2.1 .. AC-2.7, AC-3.1 .. AC-3.4, AC-6.1 .. AC-6.3,
-AC-7.1, AC-7.2; SDD ADR-5.
+AC-7.1, AC-7.2; SDD ADR-5. Recording (spec 030 T1.2, #369): PRD AC-1.1 .. AC-3.5,
+AC-5.1 .. AC-5.4; SDD ADR-3, ADR-4.
 
 Stop runs are subprocesses with an isolated HOME, CLAUDE_CONFIG_DIR,
 CLAUDE_PLUGIN_DATA and TZ; time is injected with TCS_BG_CHECKIN_NOW. The cron
@@ -11,6 +12,7 @@ TZ switched in-process through time.tzset().
 import json
 import os
 import re
+import resource
 import shutil
 import stat
 import subprocess
@@ -99,11 +101,16 @@ class Env:
         return payload
 
     def run(self, payload=None, now=None, raw=None, data=True, extra=None,
-            script=SCRIPT, umask=None):
+            script=SCRIPT, umask=None, cwd=None, max_file_size=None):
         stdin = raw if raw is not None else json.dumps(payload or self.payload())
-        preexec = (lambda: os.umask(umask)) if umask is not None else None
+
+        def preexec():
+            if umask is not None:
+                os.umask(umask)
+            if max_file_size is not None:
+                resource.setrlimit(resource.RLIMIT_FSIZE, (max_file_size, max_file_size))
         return subprocess.run([sys.executable, script], input=stdin, capture_output=True,
-                              text=True, cwd=str(self.project), preexec_fn=preexec,
+                              text=True, cwd=str(cwd or self.project), preexec_fn=preexec,
                               env=self.env(at('2026-12-26 10:05') if now is None else now,
                                            data, extra))
 
@@ -777,3 +784,289 @@ def test_non_digit_now_override_falls_back_to_the_clock(tmp_path):
     allowed = {datetime.fromtimestamp(t + 20 * 60, BERLIN).strftime('%-M %-H %-d %-m *')
                for t in (before, after)}
     assert cron_of(reason) in allowed
+
+
+# --- Recording (spec 030 T1.2, #369) ---
+# PRD AC-1.1 .. AC-1.3, AC-2.1, AC-2.2, AC-3.1 .. AC-3.5, AC-5.1 .. AC-5.4.
+
+HEADER = {'ts', 'kind', 'session', 'repo', 'event'}
+ARMED_FIELDS = HEADER | {'step', 'interval_min', 'tasks_shell', 'tasks_subagent', 'tasks_other'}
+CAPPED_FIELDS = HEADER | {'tasks_running', 'window_min'}
+WINDOW_END_FIELDS = HEADER | {'last_step', 'capped', 'window_min'}
+LIB_DIR = os.path.join(SCRIPTS_DIR, 'lib')
+
+
+def recording(env, **extra):
+    return dict({'CLAUDE_OBSERVABILITY_ENABLED': '1',
+                 'CLAUDE_OBSERVABILITY_DATA': str(env.tmp / 'obs')}, **extra)
+
+
+def records(env, events_file=None):
+    path = events_file or env.tmp / 'obs' / 'observability' / 'events.jsonl'
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def subagent_task(task_id='agent1'):
+    return {'id': task_id, 'type': 'subagent', 'status': 'running',
+            'description': 'review', 'agent_type': 'general-purpose'}
+
+
+def git_init(env, path):
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(['git', '-C', str(path), 'init', '-q'], check=True,
+                   env=dict(env.env(0), XDG_CONFIG_HOME=str(env.tmp / 'xdg')))
+
+
+def test_held_stop_records_one_armed_event_with_counts(tmp_path):
+    env = Env(tmp_path)
+    tasks = [shell_task(), subagent_task(), 7, {'id': 'm1', 'type': 'monitor'}, {'id': 'n1'}]
+    hold_reason(env.run(env.payload(tasks=tasks), extra=recording(env)))
+    [rec] = records(env)
+    assert set(rec) == ARMED_FIELDS
+    assert (rec['kind'], rec['event'], rec['session']) == ('bg_checkin', 'armed', SESSION)
+    assert (rec['step'], rec['interval_min']) == ('1', '20')
+    assert (rec['tasks_shell'], rec['tasks_subagent'], rec['tasks_other']) == ('1', '1', '2')
+
+
+def test_second_hold_of_a_window_records_step_2(tmp_path):
+    env = Env(tmp_path)
+    t0 = at('2026-12-26 10:05')
+    hold_reason(env.run(env.payload(), now=t0, extra=recording(env)))
+    hold_reason(env.run(env.payload(), now=t0 + 1200, extra=recording(env)))
+    assert [(r['event'], r['step'], r['interval_min']) for r in records(env)] == \
+        [('armed', '1', '20'), ('armed', '2', '40')]
+
+
+def test_clamped_final_interval_is_recorded(tmp_path):
+    env = Env(tmp_path)
+    t0 = at('2026-12-26 10:05')
+    for offset in (0, 20, 60, 140, 220):
+        hold_reason(env.run(env.payload(crons=[]), now=t0 + offset * 60, extra=recording(env)))
+    assert [r['interval_min'] for r in records(env)] == ['20', '40', '80', '80', '20']
+    assert records(env)[-1]['step'] == '5'
+
+
+@pytest.mark.parametrize('case', ['pending', 'sdk', 'off', 'cron_disabled', 'other_cron',
+                                  'unwritable_state'])
+def test_stop_not_held_records_no_armed_event(tmp_path, case):
+    env = Env(tmp_path, setting='0' if case == 'off' else None)
+    extra = recording(env)
+    payload = env.payload()
+    if case == 'pending':
+        payload = env.payload(crons=[checkin_cron('25 10 26 12 *')])
+    elif case == 'sdk':
+        extra['CLAUDE_CODE_ENTRYPOINT'] = 'sdk-cli'
+    elif case == 'cron_disabled':
+        extra['CLAUDE_CODE_DISABLE_CRON'] = '1'
+    elif case == 'other_cron':
+        payload = env.payload(crons=[cron('*/5 * * * *')])
+    elif case == 'unwritable_state':
+        env.data.write_text('x', encoding='utf-8')
+    assert_silent(env.run(payload, now=at('2026-12-26 10:10'), extra=extra))
+    assert records(env) == []
+
+
+def test_cap_records_one_capped_event_and_later_stops_none(tmp_path):
+    env = Env(tmp_path)
+    t0 = at('2026-12-26 10:00')
+    env.run(env.payload(), now=t0)
+    final = env.run(env.payload(), now=t0 + 240 * 60, extra=recording(env))
+    assert hold_reason(final) == bg_checkin.FINAL_REPORT_REASON
+    assert_silent(env.run(env.payload(), now=t0 + 250 * 60, extra=recording(env)))
+    [rec] = records(env)
+    assert set(rec) == CAPPED_FIELDS
+    assert (rec['event'], rec['tasks_running'], rec['window_min']) == ('capped', '2', '240')
+
+
+@pytest.mark.parametrize('extra', [{}, {'CLAUDE_CODE_ENTRYPOINT': 'sdk-cli'},
+                                   {'CLAUDE_CODE_DISABLE_CRON': '1'}])
+def test_closing_an_open_window_records_window_end(tmp_path, extra):
+    env = Env(tmp_path)
+    t0 = at('2026-12-26 10:05')
+    env.run(env.payload(), now=t0)
+    env.run(env.payload(), now=t0 + 1200)
+    assert_silent(env.run(env.payload(tasks=[]), now=t0 + 1500, extra=recording(env, **extra)))
+    [rec] = records(env)
+    assert set(rec) == WINDOW_END_FIELDS
+    assert (rec['event'], rec['last_step'], rec['capped'], rec['window_min']) == \
+        ('window_end', '2', 'no', '25')
+
+
+def test_closing_a_capped_window_records_capped_yes(tmp_path):
+    env = Env(tmp_path)
+    t0 = at('2026-12-26 10:00')
+    env.run(env.payload(), now=t0)
+    env.run(env.payload(), now=t0 + 240 * 60)
+    assert_silent(env.run(env.payload(tasks=[]), now=t0 + 260 * 60, extra=recording(env)))
+    [rec] = records(env)
+    assert (rec['event'], rec['last_step'], rec['capped'], rec['window_min']) == \
+        ('window_end', '1', 'yes', '260')
+
+
+def test_failed_save_at_window_end_records_nothing(tmp_path):
+    """A zero file-size limit makes the state write fail (Python ignores SIGXFSZ); the
+    writer shim marks a call with mkdir, which the limit does not stop."""
+    env = Env(tmp_path)
+    called = tmp_path / 'writer-called'
+    script = _script_copy(tmp_path, '_observability_write() { mkdir "%s"; }\n' % called)
+    t0 = at('2026-12-26 10:05')
+    env.run(env.payload(), now=t0)
+    assert_silent(env.run(env.payload(tasks=[]), now=t0 + 600, extra=recording(env),
+                          script=script, max_file_size=0))
+    assert not called.exists()
+    assert env.state()['step'] == 1
+    assert_silent(env.run(env.payload(tasks=[]), now=t0 + 900, extra=recording(env),
+                          script=script))
+    assert called.is_dir()                                # the control: a saved end records
+    assert env.state()['step'] == 0
+
+
+def test_failed_save_at_the_cap_records_nothing_and_gives_no_final_report(tmp_path):
+    """Same technique as the window-end case: the cap stop whose state write fails must
+    neither record `capped` nor print the final report."""
+    env = Env(tmp_path)
+    called = tmp_path / 'writer-called'
+    script = _script_copy(tmp_path, '_observability_write() { mkdir "%s"; }\n' % called)
+    t0 = at('2026-12-26 10:00')
+    env.run(env.payload(), now=t0)
+    assert_silent(env.run(env.payload(), now=t0 + 240 * 60, extra=recording(env),
+                          script=script, max_file_size=0))
+    assert not called.exists()
+    assert env.state()['capped'] is False
+    final = env.run(env.payload(), now=t0 + 241 * 60, extra=recording(env), script=script)
+    assert hold_reason(final) == bg_checkin.FINAL_REPORT_REASON  # the control: a saved cap
+    assert called.is_dir()
+    assert env.state()['capped'] is True
+
+
+def test_no_open_window_records_nothing(tmp_path):
+    env = Env(tmp_path)
+    assert_silent(env.run(env.payload(tasks=[]), extra=recording(env)))
+    assert records(env) == []
+
+
+def test_window_end_omits_window_min_when_start_is_unknown(tmp_path):
+    env = Env(tmp_path)
+    env.state_dir.mkdir(parents=True)
+    env.state_file.write_text('{"window_start": null, "step": 2, "capped": false}',
+                              encoding='utf-8')
+    assert_silent(env.run(env.payload(tasks=[]), extra=recording(env)))
+    [rec] = records(env)
+    assert set(rec) == WINDOW_END_FIELDS - {'window_min'}
+    assert (rec['last_step'], rec['capped']) == ('2', 'no')
+
+
+@pytest.mark.parametrize('switch', [None, '0', 'true', ''])
+def test_recording_off_writes_nothing(tmp_path, switch):
+    env = Env(tmp_path)
+    extra = {'CLAUDE_OBSERVABILITY_DATA': str(env.tmp / 'obs')}
+    if switch is not None:
+        extra['CLAUDE_OBSERVABILITY_ENABLED'] = switch
+    t0 = at('2026-12-26 10:05')
+    hold_reason(env.run(env.payload(), now=t0, extra=extra))
+    assert_silent(env.run(env.payload(tasks=[]), now=t0 + 600, extra=extra))
+    assert not (env.tmp / 'obs').exists()
+
+
+def _script_copy(tmp_path, writer_body=None):
+    """bg_checkin.py with its lib/, and a logwrite.sh only if writer_body is given."""
+    scripts = tmp_path / 'copy'
+    shutil.copytree(LIB_DIR, scripts / 'lib', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copy(SCRIPT, scripts / 'bg_checkin.py')
+    if writer_body is not None:
+        (scripts / 'observability').mkdir()
+        (scripts / 'observability' / 'logwrite.sh').write_text(writer_body, encoding='utf-8')
+    return str(scripts / 'bg_checkin.py')
+
+
+HANGING_WRITER = '_observability_write() { exec sleep 30; }\n'
+
+
+@pytest.mark.parametrize('mode', ['on', 'missing_writer', 'unwritable_data', 'hanging_writer'])
+@pytest.mark.parametrize('tasks', [None, []], ids=['hold', 'window_end'])
+def test_recording_never_changes_the_hook_output(tmp_path, mode, tasks):
+    def run_pair(env, extra, script):
+        t0 = at('2026-12-26 10:05')
+        first = env.run(env.payload(), now=t0, extra=extra, script=script)
+        second = env.run(env.payload(tasks=tasks), now=t0 + 1200, extra=extra, script=script)
+        return [(r.returncode, r.stdout, r.stderr) for r in (first, second)]
+
+    (tmp_path / 'off').mkdir()
+    (tmp_path / 'on').mkdir()
+    baseline = run_pair(Env(tmp_path / 'off'), {}, SCRIPT)
+    env = Env(tmp_path / 'on')
+    extra, script = recording(env), SCRIPT
+    if mode == 'missing_writer':
+        script = _script_copy(tmp_path)
+    elif mode == 'unwritable_data':
+        (env.tmp / 'obs').write_text('x', encoding='utf-8')
+    elif mode == 'hanging_writer':
+        script = _script_copy(tmp_path, HANGING_WRITER)
+    started = time.monotonic()
+    got = run_pair(env, extra, script)
+    assert got == baseline
+    assert all(code == 0 and err == '' for code, _, err in got)
+    assert got[0][1].endswith('}\n')
+    if mode == 'hanging_writer':
+        assert time.monotonic() - started < 20     # the 2 s timeout, not the 30 s sleep
+    if mode == 'on':
+        assert [r['event'] for r in records(env)] == \
+            ['armed', 'armed' if tasks is None else 'window_end']
+
+
+@pytest.mark.parametrize('session_id', ['../evil', '', 42, None])
+def test_invalid_session_with_recording_on_is_silent_and_records_nothing(tmp_path, session_id):
+    env = Env(tmp_path)
+    assert_silent(env.run(env.payload(session_id=session_id), extra=recording(env)))
+    assert records(env) == []
+
+
+def test_records_carry_no_task_or_cron_text_ids_or_paths(tmp_path):
+    env = Env(tmp_path)
+    tasks = [shell_task(command='cat /etc/SECRETPATH/x # ZEBRACMD', description='QUAGGADESC',
+                        task_id='task-id-991'),
+             {'id': 'agent-id-77', 'type': 'subagent', 'status': 'running',
+              'description': 'OKAPIDESC', 'agent_type': 'general-purpose'}]
+    crons = [cron('57 8 * * *', prompt='GNUPROMPT /home/x', cron_id='cron-id-55'),
+             checkin_cron('25 8 26 12 *', cron_id='stale-id-66')]
+    t0 = at('2026-12-26 10:05')
+    hold_reason(env.run(env.payload(tasks=tasks, crons=crons), now=t0, extra=recording(env)))
+    env.run(env.payload(tasks=tasks, crons=[]), now=t0 + 240 * 60, extra=recording(env))
+    assert_silent(env.run(env.payload(tasks=[]), now=t0 + 250 * 60, extra=recording(env)))
+    assert [r['event'] for r in records(env)] == ['armed', 'capped', 'window_end']
+    text = (env.tmp / 'obs' / 'observability' / 'events.jsonl').read_text(encoding='utf-8')
+    for needle in ('SECRETPATH', 'ZEBRACMD', 'QUAGGADESC', 'OKAPIDESC', 'general-purpose',
+                   'GNUPROMPT', '/home', 'task-id-991', 'agent-id-77', 'cron-id-55',
+                   # '/' holds only while the writer's ts format has no slash.
+                   'stale-id-66', bg_checkin.MARKER, str(env.tmp), '/'):
+        assert needle not in text
+
+
+def test_record_from_a_repo_subdirectory_names_the_repo(tmp_path):
+    env = Env(tmp_path)
+    repo = env.tmp / 'myrepo'
+    git_init(env, repo)
+    sub = repo / 'sub' / 'deeper'
+    sub.mkdir(parents=True)
+    extra = {'CLAUDE_OBSERVABILITY_ENABLED': '1'}
+    hold_reason(env.run(env.payload(cwd=str(sub)), extra=extra))
+    events = env.home / '.claude/plugins/data/observability-myrepo/observability/events.jsonl'
+    [rec] = records(env, events)
+    assert (rec['repo'], rec['event']) == ('myrepo', 'armed')
+
+
+def test_record_outside_a_repo_uses_the_writer_fallback(tmp_path):
+    """No toplevel is passed, so the writer resolves one from its own cwd: here a repo
+    subdirectory, which an empty pre-resolved toplevel would have named 'sub'."""
+    env = Env(tmp_path)
+    repo = env.tmp / 'myrepo'
+    git_init(env, repo)
+    (repo / 'sub').mkdir()
+    extra = {'CLAUDE_OBSERVABILITY_ENABLED': '1'}
+    hold_reason(env.run(env.payload(), extra=extra, cwd=repo / 'sub'))
+    events = env.home / '.claude/plugins/data/observability-myrepo/observability/events.jsonl'
+    [rec] = records(env, events)
+    assert rec['repo'] == 'myrepo'

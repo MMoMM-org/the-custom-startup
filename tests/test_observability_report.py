@@ -3852,6 +3852,248 @@ def test_truncated_marker_requires_the_boolean_true_not_a_truthy_string():
     assert "      push -- flags: -f\n" in text
 
 
+# --- background check-ins (spec 030 T2.1, PRD F6, ADR-7) ----------------------
+#
+# The two check-in hooks write `kind: bg_checkin` records (SDD Data Storage
+# Changes); every value is a string. The section counts them; a number field
+# that is missing or not a decimal string drops that value from its statistic,
+# never the record.
+
+CHECKIN_NONE_LINE = (
+    "Background check-ins: none recorded. That is not proof none happened -- "
+    "recording may be off or check-ins did not arm."
+)
+CHECKIN_DURATION_NOTE = (
+    "  (a window length is the time to the first stop with nothing running, not the end of the work)"
+)
+CHECKIN_OVERRIDE_NOTE = "  (refusals are not recorded while CLAUDE_ALLOW_SUBAGENT_BACKGROUND=1 is set)"
+
+
+def _checkin(event: str, session: str = "s1", **fields: str) -> dict:
+    return {
+        "ts": "2026-12-28T09:00:00Z", "kind": "bg_checkin", "session": session,
+        "repo": "the-custom-startup", "event": event, **fields,
+    }
+
+
+def _armed(step: str, interval_min: str = "15") -> dict:
+    return _checkin("armed", step=step, interval_min=interval_min, tasks_shell="1", tasks_subagent="0", tasks_other="0")
+
+
+def _capped(window_min: str = "240") -> dict:
+    return _checkin("capped", tasks_running="2", window_min=window_min)
+
+
+def _window_end(window_min: str | None, last_step: str = "2", capped: str = "no") -> dict:
+    record = _checkin("window_end", last_step=last_step, capped=capped)
+    if window_min is not None:
+        record["window_min"] = window_min
+    return record
+
+
+def _refused(caller_type: str) -> dict:
+    return _checkin("guard_refused", caller_type=caller_type)
+
+
+def _checkin_text(records: list) -> str:
+    return report.build_load_report({}, [], checkins=report.background_checkins(records))
+
+
+def test_checkin_records_of_all_four_events_render_their_counts():
+    """AC-6.1: arms per step, cap hits, window ends with median and longest, refusals per caller."""
+    records = [
+        _armed("1"), _armed("2"), _armed("1"), _armed("3"), _armed("1"),
+        _capped("240"),
+        _window_end("30"), _window_end("40"), _window_end("260", capped="yes"),
+        _refused("general-purpose"), _refused("unknown"), _refused("general-purpose"),
+    ]
+
+    text = _checkin_text(records)
+
+    assert (
+        "Background check-ins: 5 arm(s), 1 cap hit(s), 3 window end(s), 3 guard refusal(s)\n"
+        "  arms by step: 1: 3, 2: 1, 3: 1\n"
+        "  window length (minutes to the first stop with nothing running): median 40, longest 260\n"
+        "  guard refusals by caller: general-purpose: 2, unknown: 1\n"
+    ) in text
+
+
+def test_checkin_median_of_an_even_count_keeps_its_half_minute():
+    text = _checkin_text([_window_end("30"), _window_end("41")])
+
+    assert "median 35.5, longest 41\n" in text
+
+
+def test_checkin_steps_sort_numerically_not_as_text():
+    text = _checkin_text([_armed("10"), _armed("2"), _armed("1")])
+
+    assert "  arms by step: 1: 1, 2: 1, 10: 1\n" in text
+
+
+def test_no_checkin_records_render_the_none_recorded_line():
+    """AC-6.2: like the report's other sections, absence is stated and not read as proof."""
+    text = _checkin_text([_skill_record("tcs-issues:issue")])
+
+    assert CHECKIN_NONE_LINE + "\n" in text
+    assert "arm(s)" not in text
+    assert CHECKIN_DURATION_NOTE not in text
+
+
+def test_a_capped_window_that_ends_counts_one_cap_hit():
+    """AC-6.3: cap hits come from `capped` records only; `capped=yes` on the end is not counted again."""
+    text = _checkin_text([_armed("1"), _capped("240"), _window_end("240", capped="yes")])
+
+    assert "Background check-ins: 1 arm(s), 1 cap hit(s), 1 window end(s), 0 guard refusal(s)\n" in text
+
+
+def test_a_window_end_with_capped_yes_but_no_capped_record_counts_no_cap_hit():
+    text = _checkin_text([_window_end("240", capped="yes")])
+
+    assert "0 cap hit(s), 1 window end(s)" in text
+
+
+def test_checkin_section_states_both_notes():
+    """AC-6.4: what a window length means, and that the override is not recorded."""
+    text = _checkin_text([_window_end("30"), _refused("Explore")])
+
+    assert CHECKIN_DURATION_NOTE + "\n" + CHECKIN_OVERRIDE_NOTE + "\n" in text
+
+
+def test_a_window_end_without_any_armed_record_still_counts():
+    """AC-6.5: older records rotated away leave orphan window ends; they count and nothing fails."""
+    text = _checkin_text([_window_end("55")])
+
+    assert "Background check-ins: 0 arm(s), 0 cap hit(s), 1 window end(s), 0 guard refusal(s)\n" in text
+    assert "median 55, longest 55\n" in text
+    assert "arms by step" not in text
+
+
+def test_non_numeric_or_missing_numbers_drop_the_value_not_the_record():
+    """AC-6.5 / SDD counting rules: an int guard like `_parse_bytes`, never a crash or a silent zero."""
+    records = [
+        _armed("1"), _armed("two"), _armed("-1"), _armed(" 3"),
+        _window_end("20"), _window_end("abc"), _window_end(None), _window_end("1.5"), _window_end("true"),
+    ]
+    bad_type = _window_end("20")
+    bad_type["window_min"] = 900
+    no_step = _armed("1")
+    del no_step["step"]
+
+    text = _checkin_text([*records, bad_type, no_step])
+
+    assert "Background check-ins: 5 arm(s), 0 cap hit(s), 6 window end(s), 0 guard refusal(s)\n" in text
+    assert "  arms by step: 1: 1\n" in text
+    assert "median 20, longest 20\n" in text
+    assert "900" not in text
+
+
+def test_an_oversized_number_drops_the_value_and_the_report_still_renders():
+    """AC-6.5: a digit string past Python's int-string limit (4300) must not crash the report."""
+    huge = "9" * 5000
+
+    text = _checkin_text([_armed(huge), _armed("1"), _window_end(huge), _window_end("20")])
+
+    assert "Background check-ins: 2 arm(s), 0 cap hit(s), 2 window end(s), 0 guard refusal(s)\n" in text
+    assert "  arms by step: 1: 1\n" in text
+    assert "median 20, longest 20\n" in text
+    assert "9999999999" not in text
+
+
+def test_caller_allow_list_matches_the_subagent_guard():
+    """The report's caller allow-list mirrors subagent_bg_guard.sh; drift must fail here."""
+    guard = (REPO_ROOT / "plugins" / "tcs-helper" / "scripts" / "subagent_bg_guard.sh").read_text()
+
+    assert report._CHECKIN_CALLER_RE.pattern == r"[A-Za-z0-9_:.-]{1,64}"
+    assert "*[!A-Za-z0-9_:.-]*" in guard
+    assert '"${#agent_kind}" -le 64' in guard
+
+
+def test_window_ends_without_any_window_min_omit_the_length_line():
+    text = _checkin_text([_window_end(None), _window_end("x")])
+
+    assert "2 window end(s)" in text
+    assert "window length (minutes" not in text
+
+
+def test_only_kind_bg_checkin_records_are_counted():
+    impostor = _armed("1")
+    impostor["kind"] = "git"
+    unknown_event = _checkin("fired", step="1")
+    not_a_string = _checkin("armed", step="1")
+    not_a_string["event"] = ["armed"]
+
+    text = _checkin_text([impostor, unknown_event, not_a_string, "text", ["armed"], None])
+
+    assert CHECKIN_NONE_LINE in text
+
+
+def test_checkin_section_never_renders_a_field_outside_the_data_table():
+    armed = _armed("1")
+    armed["command"] = "sleep 600 # SECRET-COMMAND"
+    armed["path"] = "/Users/someone/secret.txt"
+    refused = _refused("Explore")
+    refused["agent_id"] = "SECRET-AGENT-ID"
+
+    text = _checkin_text([armed, refused])
+
+    assert "SECRET" not in text
+    assert "/Users/someone" not in text
+    assert "  guard refusals by caller: Explore: 1\n" in text
+
+
+def test_a_caller_type_outside_the_guard_allow_list_renders_as_unknown():
+    """The guard writes only `[A-Za-z0-9_:.-]{1,64}` or `unknown`; anything else is not rendered raw."""
+    no_caller = _refused("Explore")
+    del no_caller["caller_type"]
+
+    text = _checkin_text([_refused("evil type\nINJECTED"), _refused(""), _refused("x" * 65), no_caller, _refused("Explore")])
+
+    assert "INJECTED" not in text
+    assert "x" * 65 not in text
+    assert "  guard refusals by caller: unknown: 4, Explore: 1\n" in text
+
+
+def test_checkin_section_sits_after_git_operations_and_before_hook_durations():
+    text = report.build_load_report(
+        {}, [],
+        git_ops=report.git_operations([]),
+        checkins=report.background_checkins([]),
+        hooks=report.hook_duration_stats([]),
+    )
+
+    git_at = text.index("Git operations")
+    checkin_at = text.index("Background check-ins")
+    hooks_at = text.index("Hook timing: NOT INSTALLED")
+    assert git_at < checkin_at < hooks_at
+
+
+def test_build_load_report_without_checkins_omits_the_section():
+    assert "Background check-ins" not in report.build_load_report({}, [])
+
+
+def test_cli_single_source_renders_checkin_section(tmp_path):
+    events = tmp_path / "events.jsonl"
+    _write_jsonl(events, [_armed("1"), _window_end("12"), _skill_record("tcs-issues:issue")])
+
+    result = _run_report_cli(["--events", str(events), "--repo-root", str(tmp_path), "--home", str(tmp_path / "home")])
+
+    assert result.returncode == 0, result.stderr
+    assert "Background check-ins: 1 arm(s), 0 cap hit(s), 1 window end(s), 0 guard refusal(s)\n" in result.stdout
+    assert "  arms by step: 1: 1\n" in result.stdout
+
+
+def test_source_report_renders_checkin_section(tmp_path):
+    repo_root = tmp_path / "repo"
+    home = tmp_path / "home"
+    repo_root.mkdir()
+    home.mkdir()
+    _write_source_events(repo_root, home, [_capped("240"), _refused("Explore")])
+    source = sources.Source(label="repo-a", repo_root=repo_root, homes=[sources.HomeStatus(home=home, state=sources.RECORDING)])
+
+    text, _ = report._build_source_report(source, DENIALS_NOW, DENIALS_PERIOD)
+
+    assert "Background check-ins: 0 arm(s), 1 cap hit(s), 0 window end(s), 1 guard refusal(s)\n" in text
+
 # --- scope as a dimension of one path (#262) ---------------------------------
 #
 # Outside-repo paths redact to their basename (R-3), so User ~/.claude/CLAUDE.md

@@ -18,10 +18,16 @@ Silent for an ``agent_id`` caller, on the continuation a hold caused, when
 an idle cron never fires there, SDD ADR-5), and when
 ``CLAUDE_CODE_DISABLE_CRON=1``. Fails open: any fault prints nothing and exits 0.
 ``TCS_BG_CHECKIN_NOW`` (epoch seconds, digits only) overrides the clock for tests.
+
+With ``CLAUDE_OBSERVABILITY_ENABLED=1`` each hold, the cap and each saved window
+end are recorded as kind ``bg_checkin`` through ``observability/logwrite.sh``
+(spec 030, #369), after the output is flushed: counts, minutes, steps and yes/no
+only, never task or cron text, ids or paths.
 """
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from collections import namedtuple
@@ -68,7 +74,12 @@ FINAL_REPORT_REASON = (
     'Report in one message what is still running and since when, then end your turn. '
     'Do not schedule another check-in.')
 
-Context = namedtuple('Context', 'now base interactive cron_enabled')
+Context = namedtuple('Context', 'now base interactive cron_enabled root')
+
+RECORDING_SWITCH = 'CLAUDE_OBSERVABILITY_ENABLED'
+WRITER = os.path.join('observability', 'logwrite.sh')
+WRITER_TIMEOUT_SECONDS = 2
+WRITE_COMMAND = '. "$1" && shift && _observability_write "$@"'
 
 
 # --- state ---
@@ -268,46 +279,79 @@ def _delete_clause(stale):
 
 # --- Stop decision ---
 
+def _end_window(ctx, state):
+    """Close an open window; the window_end event only once the closed state is saved
+    (spec 030 AC-3.3), without a length when the start is unknown (AC-3.4)."""
+    if not state.is_open():
+        return None                                           # spec 030 AC-3.5
+    last, start, capped = state.step, state.window_start, state.capped
+    state.end_window()
+    if not state.save(ctx.now):
+        return None
+    event = {'event': 'window_end', 'last_step': str(last), 'capped': 'yes' if capped else 'no'}
+    if start is not None:
+        event['window_min'] = str((ctx.now - start) // 60)
+    return event
+
+
 def _armable_crons(payload, ctx, state):
-    """The session_crons list when a hold is worth considering; None otherwise."""
+    """(session_crons, None) when a hold is worth considering; (None, window_end event
+    or None) otherwise."""
     if payload.get('agent_id') or payload.get('stop_hook_active'):
-        return None                                           # AC-1.7, AC-1.4
+        return None, None                                     # AC-1.7, AC-1.4
     tasks, crons = payload.get('background_tasks'), payload.get('session_crons')
     if not isinstance(tasks, list) or not isinstance(crons, list):
-        return None                                           # AC-1.6
+        return None, None                                     # AC-1.6
     if not any(isinstance(task, dict) for task in tasks):
-        if state.is_open():                                   # AC-1.3, AC-3.3, AC-3.4
-            state.end_window()
-            state.save(ctx.now)
-        return None
+        return None, _end_window(ctx, state)                  # AC-1.3, AC-3.3, AC-3.4
     if not ctx.interactive or not ctx.cron_enabled or ctx.base == 0:
-        return None                                           # AC-1.5, AC-1.8, AC-6.2
-    return crons
+        return None, None                                     # AC-1.5, AC-1.8, AC-6.2
+    return crons, None
 
 
-def _arm(crons, ctx, state):
+def _task_counts(tasks):
+    """Dict entries by type: shell, subagent, anything else."""
+    kinds = [task.get('type') for task in tasks if isinstance(task, dict)]
+    shell, subagent = kinds.count('shell'), kinds.count('subagent')
+    return {'tasks_shell': str(shell), 'tasks_subagent': str(subagent),
+            'tasks_other': str(len(kinds) - shell - subagent)}
+
+
+def _arm(crons, ctx, state, tasks):
+    """(reason, event): a hold with its armed event, the final report with its capped
+    event, or (None, None)."""
     pending, stale = _checkins(crons, ctx.now)
     if pending or state.capped:
-        return None                                           # AC-1.2, AC-3.2
+        return None, None                                     # AC-1.2, AC-3.2
     start = ctx.now if state.window_start is None else state.window_start
     left = CAP_MINUTES - (ctx.now - start) // 60
     if left <= 0:
         state.capped = True
-        return FINAL_REPORT_REASON if state.save(ctx.now) else None
+        if not state.save(ctx.now):
+            return None, None
+        running = sum(1 for task in tasks if isinstance(task, dict))
+        return FINAL_REPORT_REASON, {'event': 'capped', 'tasks_running': str(running),
+                                     'window_min': str((ctx.now - start) // 60)}
     interval = min(state.next_interval(ctx.base), left)       # AC-3.1, AC-3.2 clamp
     if any(_fires_within(c, ctx.now, interval) for c in crons if not _is_checkin(c)):
-        return None                                           # AC-7.1
+        return None, None                                     # AC-7.1
     state.window_start, state.step = start, state.step + 1
     if not state.save(ctx.now):
-        return None                                           # AC-1.6: no state, no hold
-    return HOLD_REASON.format(cron=_pinned_cron(ctx.now + interval * 60),
-                              minutes=interval, delete=_delete_clause(stale))
+        return None, None                                     # AC-1.6: no state, no hold
+    reason = HOLD_REASON.format(cron=_pinned_cron(ctx.now + interval * 60),
+                                minutes=interval, delete=_delete_clause(stale))
+    event = {'event': 'armed', 'step': str(state.step), 'interval_min': str(interval)}
+    event.update(_task_counts(tasks))
+    return reason, event
 
 
 def stop_decision(payload, ctx, state):
-    """The hold or final-report reason for this Stop, or None to let it end."""
-    crons = _armable_crons(payload, ctx, state)
-    return None if crons is None else _arm(crons, ctx, state)
+    """(reason, event): the hold or final-report reason for this Stop, or None to let it
+    end, and the check-in event to record, or None."""
+    crons, event = _armable_crons(payload, ctx, state)
+    if crons is None:
+        return None, event
+    return _arm(crons, ctx, state, payload['background_tasks'])
 
 
 # --- environment ---
@@ -321,11 +365,18 @@ def _import_libs():
     return checkpoint, tcs_config
 
 
-def _base_minutes(payload):
-    checkpoint, tcs_config = _import_libs()
+def _roots(payload):
+    """(git toplevel or None, the directory the config is read from): one git call."""
+    checkpoint, _ = _import_libs()
     cwd = payload.get('cwd')
-    root = checkpoint.repo_root(cwd if isinstance(cwd, str) and cwd else os.getcwd())
-    value = tcs_config.read_tcs_int(root, CONFIG_KEY, 0, CAP_MINUTES)
+    cwd = cwd if isinstance(cwd, str) and cwd else os.getcwd()
+    root = checkpoint._toplevel(cwd)
+    return root, root or (cwd if os.path.isdir(cwd) else None)
+
+
+def _base_minutes(config_root):
+    _, tcs_config = _import_libs()
+    value = tcs_config.read_tcs_int(config_root, CONFIG_KEY, 0, CAP_MINUTES)
     return DEFAULT_MINUTES if value is None else value
 
 
@@ -335,9 +386,11 @@ def _now():
 
 
 def _context(payload):
-    return Context(now=_now(), base=_base_minutes(payload),
+    root, config_root = _roots(payload)
+    return Context(now=_now(), base=_base_minutes(config_root),
                    interactive=not os.environ.get('CLAUDE_CODE_ENTRYPOINT', '').startswith('sdk-'),
-                   cron_enabled=os.environ.get('CLAUDE_CODE_DISABLE_CRON') != '1')
+                   cron_enabled=os.environ.get('CLAUDE_CODE_DISABLE_CRON') != '1',
+                   root=root)
 
 
 def _state_path(session_id):
@@ -348,8 +401,33 @@ def _state_path(session_id):
 def _on_stop(payload):
     session_id = payload.get('session_id')
     if not isinstance(session_id, str) or not _SAFE_SESSION.fullmatch(session_id):
-        return None
-    return stop_decision(payload, _context(payload), CheckinState(_state_path(session_id)))
+        return None, None
+    ctx = _context(payload)
+    reason, event = stop_decision(payload, ctx, CheckinState(_state_path(session_id)))
+    if event is not None:
+        event = dict(event, _session=session_id, _root=ctx.root)
+    return reason, event
+
+
+def _record_event(event):
+    """Append the event through the observability writer (SDD ADR-3); never raises,
+    never prints. The toplevel is passed only when git found one, else the writer
+    resolves it itself."""
+    try:
+        event = dict(event)
+        session, root = event.pop('_session'), event.pop('_root')
+        writer = os.path.join(os.path.dirname(os.path.abspath(__file__)), WRITER)
+        if not os.path.isfile(writer):
+            return
+        args = ['kind=bg_checkin', 'session=' + session]
+        if root:
+            args.append('_observability_toplevel=' + root)
+        args += ['%s=%s' % item for item in event.items()]
+        subprocess.run(['bash', '-c', WRITE_COMMAND, '_', writer] + args,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=WRITER_TIMEOUT_SECONDS)
+    except Exception:
+        pass
 
 
 def _read_payload():
@@ -367,10 +445,12 @@ def main():
     try:
         payload = _read_payload()
         handler = HANDLERS.get(payload.get('hook_event_name')) if payload else None
-        reason = handler(payload) if handler else None
+        reason, event = handler(payload) if handler else (None, None)
         if reason:
             sys.stdout.write(json.dumps({'decision': 'block', 'reason': reason}) + '\n')  # json-ascii: machine-read
             sys.stdout.flush()
+        if event and os.environ.get(RECORDING_SWITCH) == '1':
+            _record_event(event)
     except Exception:
         pass
 

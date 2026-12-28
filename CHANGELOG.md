@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — background check-in observability
+
+### Added
+
+- **Observability records background check-ins and guard refusals (#369).** With
+  `CLAUDE_OBSERVABILITY_ENABLED=1`, tcs-helper's check-in `Stop` hook and subagent background
+  guard write `bg_checkin` records: each held turn, the 240-minute cap, each window end and each
+  refusal. They carry counts, minutes, steps, yes/no and the refused caller's type, never command,
+  task or prompt text, ids or paths. `report.py` shows them per source in a new "Background
+  check-ins" section (arms by step, cap hits, median and longest window length, refusals by
+  caller), and the denials report names the guard as `tcs-helper/subagent_bg_guard`. After
+  switching recording on, start a new session.
+
 ## [Unreleased] — merge-gate and JSON nesting fixes
 
 ### Fixed
