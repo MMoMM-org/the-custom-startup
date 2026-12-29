@@ -170,6 +170,23 @@ _override_advice() {
   esac
 }
 
+# The reference file under references/ that explains a rule (spec 031, F4).
+# Prints nothing for a rule without its own reference.
+_reference_for() {
+  case "$1" in
+    SANDBOX_*|HOOKSPATH_OVERRIDE)
+      printf '%s' "sandbox-and-git-config.md" ;;
+    FORCE_PUSH)
+      printf '%s' "force-push-safety.md" ;;
+    PUSH_TO_CLOSED_PR|RESUME_MERGED_BRANCH)
+      printf '%s' "squash-merge-trap.md" ;;
+    BRANCH_FROM_UNFINISHED)
+      printf '%s' "branch-lifecycle.md" ;;
+    RESET_HARD|CLEAN_FORCE|DESTRUCTIVE_*|STASH_DESTROY|REFLOG_EXPIRE|FORCE_BRANCH_DELETE|REMOTE_BRANCH_DELETE)
+      printf '%s' "destructive-ops.md" ;;
+  esac
+}
+
 # Append a denial reason to the cascading-denial accumulator. Always 0.
 _record_deny() {
   local rule="$1" msg="$2"
@@ -224,7 +241,22 @@ _emit_permission_decision_deny() {
     body="${body}"$'\n'"  - ${DENY_REASONS[$i]}"
   done
   local plugin_root="${CLAUDE_PLUGIN_ROOT:-tcs-git-helpers}"
-  body="${body}"$'\n'"References: ${plugin_root}/references/destructive-ops.md, ${plugin_root}/references/force-push-safety.md, ${plugin_root}/references/sandbox-and-git-config.md"
+  # The matched rules' own references, each once, first-matched first; the
+  # three defaults only when none of them has one (spec 031, F4).
+  local rule ref refs="" seen=" "
+  for ((i = 0; i < n; i++)); do
+    rule="${DENY_REASONS[$i]#\[}"
+    rule="${rule%%\]*}"
+    ref="$(_reference_for "$rule")"
+    [ -n "$ref" ] || continue
+    case "$seen" in *" $ref "*) continue ;; esac
+    seen="${seen}${ref} "
+    refs="${refs:+${refs}, }${plugin_root}/references/${ref}"
+  done
+  if [ -z "$refs" ]; then
+    refs="${plugin_root}/references/destructive-ops.md, ${plugin_root}/references/force-push-safety.md, ${plugin_root}/references/sandbox-and-git-config.md"
+  fi
+  body="${body}"$'\n'"References: ${refs}"
   body="${body}"$'\n'"Master override: CLAUDE_ALLOW_GIT_BAD_OPS=1 (loud warn; granular preferred)"
 
   # #42 near-miss hint: an override token is present in the command but was not

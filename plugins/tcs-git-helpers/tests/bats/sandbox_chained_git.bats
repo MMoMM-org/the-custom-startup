@@ -221,6 +221,13 @@ _reason() {
   _has "$reason" "Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token (a leading 'cd <path> &&' is fine), not mid-command."
 }
 
+@test "A5 the refusal cites only sandbox-and-git-config.md (spec 031, F4)" {
+  _template
+  export CLAUDE_PLUGIN_ROOT="/r"
+  _denied 'git push -u origin feat; echo "rc=$?"'
+  [ "$(_reason | grep '^References: ')" = "References: /r/references/sandbox-and-git-config.md" ]
+}
+
 @test "A4 two rules: each line carries its own rule's advice" {
   _template
   _denied 'git reset --hard; git push -u origin feat'

@@ -874,6 +874,60 @@ EOF
     || { echo "found unresolved \${CLAUDE_PLUGIN_ROOT} in output: $output" >&2; return 1; }
 }
 
+# ----------------------------------------------------------------------
+# Rule-specific References line (spec 031, F4 — SDD AC-4.1 / AC-4.2)
+# ----------------------------------------------------------------------
+
+# The References line of the denial, read from the JSON (stderr notes mix in).
+_references_line() {
+  printf '%s\n' "$output" | grep -F '"hookSpecificOutput"' \
+    | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' \
+    | grep '^References: '
+}
+
+@test "F4 FORCE_PUSH cites only force-push-safety.md" {
+  export CLAUDE_PLUGIN_ROOT="/r"
+  run _run_hook_with_cmd "git push --force origin main"
+  _assert_deny_for_rule "FORCE_PUSH"
+  [ "$(_references_line)" = "References: /r/references/force-push-safety.md" ]
+}
+
+@test "F4 HOOKSPATH_OVERRIDE cites only sandbox-and-git-config.md" {
+  export CLAUDE_PLUGIN_ROOT="/r"
+  run _run_hook_with_cmd "git config core.hooksPath .githooks"
+  _assert_deny_for_rule "HOOKSPATH_OVERRIDE"
+  [ "$(_references_line)" = "References: /r/references/sandbox-and-git-config.md" ]
+}
+
+@test "F4 RESET_HARD + FORCE_PUSH list both references, each once, first-matched first" {
+  export CLAUDE_PLUGIN_ROOT="/r"
+  run _run_hook_with_cmd "git reset --hard && git push --force origin main"
+  _assert_deny_for_rule "RESET_HARD"
+  _has "$output" "[FORCE_PUSH]"
+  [ "$(_references_line)" = "References: /r/references/destructive-ops.md, /r/references/force-push-safety.md" ]
+}
+
+@test "F4 two rules sharing a reference cite it once" {
+  export CLAUDE_PLUGIN_ROOT="/r"
+  run _run_hook_with_cmd "git reset --hard && git clean -fd"
+  _assert_deny_for_rule "RESET_HARD"
+  _has "$output" "[CLEAN_FORCE]"
+  [ "$(_references_line)" = "References: /r/references/destructive-ops.md" ]
+}
+
+@test "F4 every file _reference_for maps to exists under references/" {
+  local body files f
+  body="$(awk '/^_reference_for\(\)/ { p=1 } p { print } p && /^\}/ { exit }' \
+    "$PLUGIN_ROOT/scripts/block-bad-git-ops.sh")"
+  [ -n "$body" ]
+  files="$(printf '%s\n' "$body" | grep -oE '[a-z-]+\.md' | sort -u)"
+  [ "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" = "5" ]
+  for f in $files; do
+    [ -f "$PLUGIN_ROOT/references/$f" ] \
+      || { echo "mapped reference missing: references/$f" >&2; return 1; }
+  done
+}
+
 @test "M3 squash-merge-trap reference resolves \$CLAUDE_PLUGIN_ROOT" {
   export CLAUDE_PLUGIN_ROOT="/sentinel/plugin/root"
   cd "$REPOS_ROOT/squash-merged"
