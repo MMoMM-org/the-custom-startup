@@ -141,7 +141,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 > **Tracking Principle**: Track logical units that produce verifiable outcomes. The TDD cycle is the method, not separate tracked items.
 
 - [x] [Phase 1: Rule-specific refusal messages](phase-1.md)
-- [ ] [Phase 2: Git skill and drift guard](phase-2.md)
+- [x] [Phase 2: Git skill and drift guard](phase-2.md)
 - [ ] [Phase 3: Release docs and end-to-end validation](phase-3.md)
 
 ---
