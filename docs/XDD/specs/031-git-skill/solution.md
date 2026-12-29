@@ -170,7 +170,7 @@ Not applicable — no external service. The only consumer of the refusal text is
 ### Implementation Boundaries
 
 - **Must Preserve**: every guard decision (CON-2); the JSON shape of the refusal; override semantics in `lib/override.sh`; the 15-line cap; the `[RULE] message` line format that existing tests and the transcript research parse.
-- **Can Modify**: refusal text in `block-bad-git-ops.sh` (`_record_deny`, `_emit_permission_decision_deny`, the SANDBOX_CHAINED_GIT message); `worktree-exit-guard.sh` refusal text (skill pointer only); `references/stale-branch-cleanup.md`; plugin README and CHANGELOG.
+- **Can Modify**: refusal text in `block-bad-git-ops.sh` (`_record_deny`, `_emit_permission_decision_deny`, the SANDBOX_CHAINED_GIT message, the MERGE_WITH_FINDINGS suffix); `worktree-exit-guard.sh`, `pre-edit-branch-check.sh` and `protect-git-internals.sh` refusal text (skill pointer only); `references/stale-branch-cleanup.md`; plugin README and CHANGELOG.
 - **Must Not Touch**: `templates/githooks/*` (CON-6); `lib/pattern_match.sh` and `lib/sandbox_chain.sh` logic; `ask-guard.sh` (user-configured rules, messages come from the repo's config); tcs-helper skills (#384).
 
 ### External Interfaces
@@ -261,7 +261,7 @@ graph LR
 | Component | Responsibility (exclusive) | PRD features |
 |---|---|---|
 | C1 git skill (`skills/git/SKILL.md`) | The guide content: action → rule → compliant form, override placement, fresh-shell forms, git-side refusals, links | F1 |
-| C2 refusal messages (`block-bad-git-ops.sh`, `worktree-exit-guard.sh`) | What a refusal says: skill pointer, rule-aware override advice, rule-aware near-miss hint, rule's own reference | F2, F4 |
+| C2 refusal messages (`block-bad-git-ops.sh`, `worktree-exit-guard.sh`, `pre-edit-branch-check.sh`, `protect-git-internals.sh`) | What a refusal says: skill pointer, rule-aware override advice, rule-aware near-miss hint, rule's own reference | F2, F4 |
 | C3 drift test (`tests/bats/rule_docs_drift.bats`) | Agreement between rule IDs emitted and rule IDs / override names documented | F3 |
 | C4 skill contract test (`tests/bats/skill_git.bats`) | Shape of the skill: frontmatter, triggers, required sections, size budget | F1 (form) |
 
@@ -277,7 +277,9 @@ plugins/tcs-git-helpers/
 │       └── SKILL.md                      # NEW: C1
 ├── scripts/
 │   ├── block-bad-git-ops.sh              # MODIFY: C2 (_record_deny, _emit_permission_decision_deny, SANDBOX_CHAINED_GIT text)
-│   └── worktree-exit-guard.sh            # MODIFY: C2 (skill pointer in refusal)
+│   ├── worktree-exit-guard.sh            # MODIFY: C2 (skill pointer in refusal)
+│   ├── pre-edit-branch-check.sh          # MODIFY: C2 (skill pointer in main-edit refusal)
+│   └── protect-git-internals.sh          # MODIFY: C2 (skill pointer in refusal)
 ├── references/
 │   └── stale-branch-cleanup.md           # MODIFY: wrong override name (F3 first run)
 ├── tests/bats/
@@ -345,14 +347,16 @@ Override advice per rule (`_record_deny` gains a lookup, default unchanged):
 
 | Rule | Advice suffix |
 |---|---|
-| SANDBOX_CHAINED_GIT | `(no prefix override: a prefix keeps it sandboxed. Run the bare command alone from a shell already in the repo; from another dir push without -u or create the branch with --no-track)` |
+| SANDBOX_CHAINED_GIT | `(a prefix keeps it sandboxed: use CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1 only if this session runs unsandboxed. Run the bare command alone from a shell already in the repo; from another dir push without -u, or put --no-track after -c <branch>)` |
 | every other rule | `(override: prefix the command with CLAUDE_ALLOW_<RULE>=1)` — unchanged |
 
-Near-miss hint: when SANDBOX_CHAINED_GIT is among the matched rules, the hint drops "a leading 'cd <path> &&' is fine" and says that for this command neither a prefix nor a `cd` works. Otherwise unchanged.
+Near-miss hint: when SANDBOX_CHAINED_GIT is among the matched rules, the hint drops "a leading 'cd <path> &&' is fine" and says that in a sandboxed session neither a prefix nor a `cd` works for this command. Otherwise unchanged.
 
-`worktree-exit-guard.sh`: its refusal gains the same pointer sentence on its first line.
+MERGE_WITH_FINDINGS builds its own suffix and appends to `DENY_REASONS` directly (`block-bad-git-ops.sh:675, 691`), bypassing `_record_deny`. Its suffix switches to `_override_advice` so that one function produces every override line.
 
-**C2 — rule-specific reference (F4, Could):** a `case` from rule ID to reference file in `_emit_permission_decision_deny`; the References line lists the distinct references of the matched rules, falling back to the three defaults when none is mapped. Mapping: SANDBOX_* → sandbox-and-git-config.md; FORCE_PUSH → force-push-safety.md; PUSH_TO_CLOSED_PR, RESUME_MERGED_BRANCH → squash-merge-trap.md; BRANCH_FROM_UNFINISHED → branch-lifecycle.md; RESET_HARD, CLEAN_FORCE, DESTRUCTIVE_*, STASH_DESTROY, REFLOG_EXPIRE, FORCE_BRANCH_DELETE, REMOTE_BRANCH_DELETE → destructive-ops.md; others unmapped.
+`worktree-exit-guard.sh`: its refusal (first line `Cannot exit worktree:`) gains the same pointer sentence on its first line. `pre-edit-branch-check.sh` (main-edit refusal) and `protect-git-internals.sh`: each single-line reason gains the sentence ` See /tcs-git-helpers:git.` at its end. The main-edit reason is otherwise kept verbatim with the user-global hook's text (comment at `pre-edit-branch-check.sh:114`); the pointer is the only addition.
+
+**C2 — rule-specific reference (F4, Could):** a `case` from rule ID to reference file in `_emit_permission_decision_deny`; the References line lists the distinct references of the mapped rules among those matched; unmapped rules add nothing. Only when none of the matched rules is mapped does it fall back to the three defaults (PRD F4 as amended). Example: RESET_HARD + MERGE_WITH_FINDINGS → `destructive-ops.md` only. Mapping: SANDBOX_*, HOOKSPATH_OVERRIDE → sandbox-and-git-config.md; FORCE_PUSH → force-push-safety.md; PUSH_TO_CLOSED_PR, RESUME_MERGED_BRANCH → squash-merge-trap.md; BRANCH_FROM_UNFINISHED → branch-lifecycle.md; RESET_HARD, CLEAN_FORCE, DESTRUCTIVE_*, STASH_DESTROY, REFLOG_EXPIRE, FORCE_BRANCH_DELETE, REMOTE_BRANCH_DELETE → destructive-ops.md; others unmapped.
 
 **C3 — drift test contract**
 ```
@@ -363,15 +367,15 @@ RULES_EMITTED  = IDs found in plugins/tcs-git-helpers/scripts/{*,lib/*}.sh by fo
                    _check_and_consume_override "<ID>"   (excluding ASK_$… dynamic names)
 OVERRIDES_VALID = { CLAUDE_ALLOW_<ID> : ID ∈ RULES_EMITTED }
                   ∪ { CLAUDE_ALLOW_GIT_BAD_OPS, CLAUDE_ALLOW_MAIN_EDITS }
-                  ∪ { CLAUDE_ALLOW_ASK_<NAME> pattern }
+                  ∪ { tokens matching ^CLAUDE_ALLOW_ASK_[A-Z_]*$  (bare prefix included: references/ask-guard.md writes CLAUDE_ALLOW_ASK_<NAME>) }
 
 T1: every ID in RULES_EMITTED occurs in skills/git/SKILL.md            → fail lists missing IDs
-T2: every [A-Z_]{4,} token in the SKILL.md action table's rule column ∈ RULES_EMITTED → fail lists unknown
+T2: every rule token in the SKILL.md action table's rule column, and every bracketed [RULE_ID] token in references/*.md, ∈ RULES_EMITTED; tokens starting ASK_ are exempt (user-configured family) → fail lists unknown with file
 T3: every CLAUDE_ALLOW_[A-Z_]+ in SKILL.md and references/*.md ∈ OVERRIDES_VALID → fail lists unknown names with file
 T4: RULES_EMITTED is non-empty and contains SANDBOX_CHAINED_GIT and BRANCH_FROM_UNFINISHED (guards the extractor itself)
 ```
 
-**C4 — skill contract test:** file exists in a directory; frontmatter `name: git`, `description`, `user-invocable`, `allowed-tools`; description contains `commit`, `push`, `merge`, `branch` and `DENIED`; body contains the eight section headings; body ≤ 150 lines.
+**C4 — skill contract test:** file exists in a directory; frontmatter `name: git`, `description`, `user-invocable`, `allowed-tools`; description contains `commit`, `push`, `merge`, `branch`, `pull request` or `gh pr`, `rebase`, `stash`, `reset`, `worktree` and `DENIED`; body contains the eight section headings in order; the git-side section names all five git-side refusals (protected-branch commit, commit message format, push to a closed pull request, mixed `.githooks/` commit, secret-shaped files); body ≤ 150 lines; every relative link into `../../references/` resolves.
 
 #### Application Data Models
 None — no runtime data. The only structured data is the rule-ID set derived at test time (C3).
@@ -404,7 +408,7 @@ None — no runtime data. The only structured data is the rule-ID set derived at
 _override_advice() {
   case "$1" in
     SANDBOX_CHAINED_GIT)
-      printf '%s' "(no prefix override: a prefix keeps it sandboxed. Run the bare command alone from a shell already in the repo; from another dir push without -u or create the branch with --no-track)" ;;
+      printf '%s' "(a prefix keeps it sandboxed: use CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1 only if this session runs unsandboxed. Run the bare command alone from a shell already in the repo; from another dir push without -u, or put --no-track after -c <branch>)" ;;
     *)
       printf '%s' "(override: prefix the command with CLAUDE_ALLOW_${1}=1)" ;;
   esac
@@ -419,7 +423,7 @@ _record_deny() {
 
 #### Example: drift test extraction (traced)
 
-**Why this example**: the extractor must catch all three call forms; a miss passes T1 silently.
+**Why this example**: the extractor must catch all four call forms; a miss passes T1 silently.
 
 ```bash
 _rules_emitted() {
@@ -451,20 +455,22 @@ Expected set (18): RESET_HARD, CLEAN_FORCE, DESTRUCTIVE_CHECKOUT, DESTRUCTIVE_RE
 #### Test Examples as Interface Documentation
 
 ```bash
-@test "SANDBOX_CHAINED_GIT refusal does not suggest a prefix override" {
-  # setup: sandboxed settings fixture, as in sandbox_chained_git.bats
-  run_guard 'cd "$REPO" && git push -u origin feat/x'
+# In sandbox_chained_git.bats, reusing its sandboxed-settings fixture and its _hook helper (line ~48).
+@test "SANDBOX_CHAINED_GIT advice limits the override to unsandboxed sessions" {
+  _hook 'cd "$REPO" && git push -u origin feat/x'
   _has "$output" '[SANDBOX_CHAINED_GIT]'
-  _lacks "$output" 'CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1)'
+  _lacks "$output" '(override: prefix the command with CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1)'
+  _has "$output" 'only if this session runs unsandboxed'
   _has "$output" 'shell already in the repo'
 }
 
+# In block-bad-git-ops.bats, using _run_hook_with_cmd from tests/bats/lib/helpers.bash.
 @test "every refusal's first line names the git skill" {
-  run_guard 'git reset --hard'
-  _has "$(head -n 1 <<< "$reason")" '/tcs-git-helpers:git'
+  _run_hook_with_cmd 'git reset --hard'
+  _has "$output" 'rule(s) matched — compliant forms: /tcs-git-helpers:git'
 }
 ```
-(`_has`/`_lacks` from `tests/bats/lib/` — bare `[[ ]]` assertions are rejected by `test_bats_blind_assertions.py`.)
+(`_has`/`_lacks` from `tests/bats/lib/helpers.bash:17,22`. Bare `[[ ]]` assertions are rejected by the repo-root `tests/test_bats_blind_assertions.py`. Exact helper names and fixture setup: read the target file first.)
 
 ## Runtime View
 
@@ -510,7 +516,7 @@ sequenceDiagram
 - **Override misplaced:** near-miss hint as today, rule-aware for SANDBOX_CHAINED_GIT.
 - **Guard script without `CLAUDE_PLUGIN_ROOT`:** references fall back to `tcs-git-helpers/references/…` as today; the skill pointer is a slash-command name, not a path, so it needs no root.
 - **Drift test extractor finds nothing (refactor broke the forms):** T4 fails with "no rule IDs extracted".
-- **Rule added in a new call form:** T4 still passes, T1 passes for it only if documented; the gap is the extractor — documented in Gotchas.
+- **Rule added in a new call form:** T4 still passes and the new rule is invisible to T1 — see Gotchas, "Extractor blind spot".
 
 ### Complex Logic (if applicable)
 
@@ -614,22 +620,23 @@ Not applicable — single plugin.
 - [ ] THE SYSTEM SHALL list the skill in the plugin README Skills table and the CHANGELOG. (AC-1.7)
 
 **Refusal messages [PRD F2]**
-- [ ] WHEN any Claude-side guard refuses, THE SYSTEM SHALL name `/tcs-git-helpers:git` on the refusal's first line. (AC-2.1)
-- [ ] WHEN SANDBOX_CHAINED_GIT refuses, THE SYSTEM SHALL omit the prefix-override advice and state the run-alone-from-the-repo requirement. (AC-2.2)
-- [ ] IF a refused command carries an override token, THEN THE SYSTEM SHALL state the honoured position, and for SANDBOX_CHAINED_GIT that no prefix or `cd` works. (AC-2.3)
+- [ ] WHEN any Claude-side guard refuses (git/gh command, worktree exit, edit on the default branch, edit to git internals), THE SYSTEM SHALL name `/tcs-git-helpers:git` on the refusal's first line, which stays ≤ 120 characters. This is also the recovery path when the skill was not loaded beforehand (PRD F1, criterion 7). (AC-2.1)
+- [ ] WHEN SANDBOX_CHAINED_GIT refuses, THE SYSTEM SHALL replace the generic override suffix with advice that a prefix keeps the command sandboxed and the override helps only in an unsandboxed session, and state the run-alone-from-the-repo requirement. (AC-2.2)
+- [ ] IF a refused command carries an override token, THEN THE SYSTEM SHALL state the honoured position, and for SANDBOX_CHAINED_GIT that in a sandboxed session no prefix or `cd` works. (AC-2.3)
 - [ ] WHEN several rules match, THE SYSTEM SHALL attach each rule's own advice and no advice contradicting another line. (AC-2.4)
 - [ ] THE SYSTEM SHALL keep every decision in the command corpus and existing tests unchanged. (AC-2.5)
 
 **Drift guard [PRD F3]**
 - [ ] IF a rule ID emitted by a guard is missing from the skill, THEN THE SYSTEM SHALL fail the bats suite naming the ID. (AC-3.1)
-- [ ] IF the skill or a reference names an unknown rule ID or override variable, THEN THE SYSTEM SHALL fail naming it and the file. (AC-3.2)
+- [ ] IF the skill's action table or a reference names an unknown rule ID (ASK_ family exempt), or the skill or a reference names an unknown override variable, THEN THE SYSTEM SHALL fail naming it and the file. (AC-3.2)
 - [ ] WHEN skill and guards agree, THE SYSTEM SHALL pass. (AC-3.3)
 - [ ] THE SYSTEM SHALL ship with `references/stale-branch-cleanup.md` corrected. (AC-3.4)
 
 **Rule-specific reference [PRD F4, Could]**
-- [ ] WHEN a mapped rule refuses, THE SYSTEM SHALL cite its reference; IF no matched rule is mapped, THEN THE SYSTEM SHALL cite the three defaults. (AC-4.1)
+- [ ] WHEN a mapped rule refuses, THE SYSTEM SHALL cite its reference, each distinct reference once; unmapped rules alongside it add nothing. (AC-4.1)
+- [ ] IF none of the matched rules is mapped, THEN THE SYSTEM SHALL cite the three default references. (AC-4.2)
 
-AC-4.1 matches PRD F4 as amended 2026-12-29 (fallback: three default references).
+AC-4.1 and AC-4.2 match PRD F4 as amended 2026-12-29 (defaults only when no matched rule is mapped).
 
 ## Risks and Technical Debt
 
@@ -643,10 +650,16 @@ AC-4.1 matches PRD F4 as amended 2026-12-29 (fallback: three default references)
 - Refusal text is duplicated in README lines 139-143 and references; only override names and rule IDs are drift-tested, not message wording.
 
 ### Implementation Gotchas
-- **Existing assertions on refusal text.** As of 2026-12-29, `block-bad-git-ops.bats` and `merge-with-findings.bats` assert `override: prefix` or `rule(s) matched`; `sandbox_chained_git.bats` asserts the SANDBOX_CHAINED_GIT message. Re-run `rg -l "override: prefix|rule\(s\) matched" tests/` before changing text; update deliberately, never loosen to pass.
+- **Existing assertions on refusal text.** As of 2026-12-29, `block-bad-git-ops.bats` and `merge-with-findings.bats` assert `override: prefix` or `rule(s) matched`; `sandbox_chained_git.bats` asserts the SANDBOX_CHAINED_GIT message. Re-run `rg -l "override: prefix|rule\(s\) matched|Run it alone|Override token present|References:" tests/` before changing text; update deliberately, never loosen to pass.
 - **The header line is parsed.** Transcript research matched `tcs-git-helpers DENIED: N rule(s) matched`; keep that prefix verbatim and append after it.
 - **Running the guard while writing this.** Commands whose text contains git verbs (bats fixtures in heredocs, commit messages) can be refused by the guard itself (#385). Write such files with the Write tool.
-- **`gh pr create --head` without upstream.** The fresh-shell form assumes `gh pr create --head <b>` works when the branch was pushed without `-u`. Verify once in a scratch repo before writing it into the skill; if it prompts, document `--head <owner>:<b>`.
+- **`gh pr create --head` without upstream.** The fresh-shell form assumes `gh pr create --head <b>` works when the branch was pushed without `-u`. Verify once in a scratch repo before writing it into the skill; if `gh` asks where to push, document `--head <owner>:<b>` instead.
+- **Edit-guard reason texts.** `pre-edit-branch-check.sh` and `protect-git-internals.sh` tests may assert their reason text; grep `tests/bats/pre-edit-branch-check.bats` and `protect-git-internals.bats` before appending the pointer.
+- **`--no-track` position.** `_sc_branch_create_tracks` skips tokens before `-b`/`-c`, so `git switch --no-track -c <b> origin/main` still counts as tracking. The skill writes `--no-track` after `-c <b>`.
+- **`--no-track` does not lift BRANCH_FROM_UNFINISHED.** That rule checks the current branch (dirty, or ahead without a PR) whatever the start point; the skill says the current branch must be clean and finished first.
+- **`push.autoSetupRemote`.** With `push.autoSetupRemote=true`, a plain `git push` writes `.git/config` too; the guard cannot see this setting. The skill carries a one-line caveat; verify in the T2.1 scratch repo.
+- **Extractor blind spot.** A rule emitted through a fifth call form is not extracted; T4 still passes. Whoever adds a call form adds its grep line to C3.
+- **`-C` and PUSH_TO_CLOSED_PR.** For `git -C <repo> push origin <b>`, PUSH_TO_CLOSED_PR checks the PR of the repo's checked-out branch, not of `<b>`; the skill's fresh-shell form pushes the checked-out branch.
 - **Skill-author audit** must run before the skill is committed (repo rule), and local testing needs the cache + marketplace copy (CLAUDE.md).
 - **bash 3.2:** the extractor uses `grep -E` and `sed -E` only; no `\s`.
 

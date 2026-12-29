@@ -59,7 +59,7 @@ version: "1.0"
 An agent working in a repository guarded by tcs-git-helpers writes git and `gh` commands that the guards accept on the first try, and when a guard does refuse, the refusal tells it exactly what to do instead.
 
 ### Problem Statement
-The tcs-git-helpers guards refuse risky git commands and explain why. Agents learn the rules only by being refused: 785 refusals in the recorded session history across all repos; the ten most frequent rules alone produced 406 since 2026-10-30. The top three account for 282 of those 406: SANDBOX_CHAINED_GIT 150, BRANCH_FROM_UNFINISHED 74, FORCE_BRANCH_DELETE 58. A refusal typically costs one or two extra attempts: for SANDBOX_CHAINED_GIT the agent first drops the pipe, then the leading `cd`, and only the third call succeeds.
+The tcs-git-helpers guards refuse risky git commands and explain why. Agents learn the rules only by being refused: 785 refusals in the recorded session history across all repos; the ten most frequent rules alone produced 406 since 2026-10-30. The top three account for 282 of those 406: SANDBOX_CHAINED_GIT 150, BRANCH_FROM_UNFINISHED 74, FORCE_BRANCH_DELETE 58. A refusal typically costs one or two extra attempts: for SANDBOX_CHAINED_GIT (157 refusals all time, 150 of them since 2026-10-30) the agent first drops the pipe, then the leading `cd`, and only the third call succeeds.
 
 Part of the cost is caused by the refusals themselves:
 - Every refusal suggests "prefix the command with `CLAUDE_ALLOW_<RULE>=1`". For SANDBOX_CHAINED_GIT that advice is wrong — a prefix is one of the things the rule forbids. 8 refusals already carried such a prefix and still failed.
@@ -130,13 +130,14 @@ The agent finds the right form of a command before running it, in one short plac
   - [ ] Given an action needs an override, When the agent reads its entry, Then the entry states where the override token must go and whether the action can be overridden at all in the same call
   - [ ] Given the agent works in a fresh shell (a subagent), When it reads the entry for a command that must run alone, Then the entry says how to reach the repository's directory without chaining
   - [ ] Given a topic is covered in depth by an existing reference document, When the skill covers it, Then it links to that document instead of repeating it
+  - [ ] Given the agent did not load the skill before a refused command, When it reads the refusal, Then the refusal leads it to the skill (see Feature 2)
   - [ ] Given the skill is added, When the plugin's README and changelog are read, Then both list it
 
 #### Feature 2: Rule-specific refusal messages
 - **User Story:** As an agent whose command was refused, I want the refusal to give advice that is correct for the rule that fired and to point me to the skill, so that my next attempt passes.
 - **Acceptance Criteria (Gherkin Format):**
-  - [ ] Given any Claude-side guard refuses a command, When the agent reads the refusal, Then it names the skill
-  - [ ] Given SANDBOX_CHAINED_GIT refuses a command, When the agent reads the refusal, Then it does not suggest an override prefix, and it says the command must run alone from a shell already in the repository
+  - [ ] Given any Claude-side guard refuses a tool call (a git or `gh` command, an edit on the default branch, an edit to git internals, leaving a worktree), When the agent reads the refusal, Then it names the skill
+  - [ ] Given SANDBOX_CHAINED_GIT refuses a command, When the agent reads the refusal, Then it says a prefix keeps the command sandboxed, limits the override to sessions that run unsandboxed, and says the command must run alone from a shell already in the repository
   - [ ] Given a refused command carries an override token in a position that is not honoured, When the agent reads the refusal, Then it states the position that is honoured
   - [ ] Given a refusal matches several rules, When the agent reads it, Then the advice for each rule is still correct for that rule (no generic advice contradicting a rule-specific one)
   - [ ] Given a refusal message is changed, When the existing guard tests run, Then the decision (refuse, ask, allow) for every command in the test corpus is unchanged
@@ -159,7 +160,7 @@ None this phase. The sibling-skill fix (finish-branch, git-worktree) moved to it
 - **User Story:** As an agent reading a refusal, I want it to cite the reference document for the rule that fired rather than a fixed set of three documents, so that I read the relevant one.
 - **Acceptance Criteria (Gherkin Format):**
   - [ ] Given a rule has a reference document, When that rule refuses a command, Then the refusal cites that document
-  - [ ] Given a rule has no reference document, When it refuses a command, Then the refusal cites the three default references (the skill is already named on its first line)
+  - [ ] Given none of the rules that refused a command has a reference document, When the refusal is shown, Then it cites the three default references (the skill is already named on its first line)
 
 ### Won't Have (This Phase)
 - Changing what the guards decide: no rule is added, removed, loosened or tightened.

@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-29 |
-| **Current Phase** | PLAN |
+| **Current Phase** | Ready |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
 | **Last Updated** | 2026-12-29 |
@@ -14,9 +14,9 @@
 
 | Document | Status | Notes |
 |----------|--------|-------|
-| requirements.md | completed | 4 features (3 Must, 1 Could), 18 acceptance criteria |
-| solution.md | completed | 4 components, 5 ADRs confirmed, 17 EARS criteria |
-| plan/ | in_progress | |
+| requirements.md | completed | 4 features (3 Must, 1 Could), 19 acceptance criteria |
+| solution.md | completed | 4 components, 5 ADRs confirmed, 18 EARS criteria |
+| plan/ | completed | 3 phases, 10 tasks; validated 2026-12-29 |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -40,6 +40,11 @@
 | 2026-12-29 | PRD F4 fallback amended: unmapped rules cite the three default references | User choice (recommended); the skill is already named on every refusal's first line |
 | 2026-12-29 | SDD approved | User review |
 | 2026-12-29 | Decomposition tier: Incremental | Classifier recommended Incremental (3 Must features; 3 new components: skill, drift test, contract test; C2 modifies existing scripts, not counted; 18 PRD criteria; no parallel markers). Accepted. |
+| 2026-12-29 | Plan written: 3 phases (messages, skill + drift test, release + live walkthrough) | Incremental tier; no parallel tasks, each phase builds on the previous one's text |
+| 2026-12-29 | Validation (docs + code alignment): Critical, 1 FAIL / 22 WARN, all addressed | Two validation agents; PRD 19 criteria, SDD 18 ACs, traceability 1:1 |
+| 2026-12-29 | Edit guards (pre-edit-branch-check, protect-git-internals) also name the skill | User choice (recommended): PRD F2 holds as written |
+| 2026-12-29 | F4 mixed matches: unmapped rules add nothing; defaults only when no matched rule is mapped; HOOKSPATH_OVERRIDE mapped to sandbox-and-git-config.md | User choice (recommended) |
+| 2026-12-29 | SANDBOX_CHAINED_GIT advice qualified: override only in an unsandboxed session; reference unchanged | User choice (recommended); matches references/sandbox-and-git-config.md:283-286 |
 | 2026-12-29 | Model tier: hard | Classifier recommended hard (adr_count=5 >= 3; high_risks=2; novel_pattern=false). Accepted. |
 
 ## Context

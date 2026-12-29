@@ -21,7 +21,7 @@ version: "1.0"
 - [x] Context priming section is complete
 - [x] All implementation phases are defined with linked phase files
 - [x] Dependencies between phases are clear (no circular dependencies)
-- [x] Parallel work is properly tagged with `[parallel: true]`
+- [x] Parallel work is properly tagged with `[parallel: true]` — N/A: no task runs in parallel (each phase builds on the previous one's text)
 - [x] Activity hints provided for specialist selection `[activity: type]`
 - [x] Every phase references relevant SDD sections
 - [x] Every test references PRD acceptance criteria
@@ -157,7 +157,7 @@ Before this plan is ready for implementation, verify:
 | All PRD acceptance criteria map to specific tasks | ✅ |
 | All SDD components have implementation tasks | ✅ |
 | Dependencies are explicit with no circular references | ✅ |
-| Parallel opportunities are marked with `[parallel: true]` | ✅ |
+| Parallel opportunities are marked with `[parallel: true]` | N/A — none |
 | Each task has specification references `[ref: ...]` | ✅ |
 | Project commands in Context Priming are accurate | ✅ |
 | All phase files exist and are linked from this manifest as `[Phase N: Title](phase-N.md)` | ✅ |
@@ -172,14 +172,16 @@ Before this plan is ready for implementation, verify:
 | F1 override position / not overridable | AC-1.4 | T2.1 |
 | F1 fresh-shell forms | AC-1.5 | T2.1 |
 | F1 links, not restatement | AC-1.6 | T2.1 |
+| F1 skill not loaded → refusal leads to it | AC-2.1 | T1.2 |
 | F1 README and changelog | AC-1.7 | T3.1 |
-| F2 refusal names the skill | AC-2.1 | T1.2 |
+| F2 every refusal (git, worktree, edit guards) names the skill | AC-2.1 | T1.2 |
 | F2 SANDBOX_CHAINED_GIT advice | AC-2.2 | T1.1 |
 | F2 misplaced override position | AC-2.3 | T1.1 |
 | F2 several rules, no contradiction | AC-2.4 | T1.1 |
 | F2 decisions unchanged | AC-2.5 | T1.4, T3.3 |
 | F3 missing rule fails | AC-3.1 | T2.2 |
-| F3 unknown rule / override fails | AC-3.2 | T2.2 |
+| F3 unknown rule (skill table, references) / override fails | AC-3.2 | T2.2 |
 | F3 agreement passes | AC-3.3 | T2.2 |
 | F3 reference drift corrected | AC-3.4 | T2.2 |
-| F4 rule's own reference / fallback | AC-4.1 | T1.3 |
+| F4 rule's own reference | AC-4.1 | T1.3 |
+| F4 fallback when none mapped | AC-4.2 | T1.3 |
