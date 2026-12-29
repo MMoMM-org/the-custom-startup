@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Git skill and drift guard"
-status: pending
+status: in_progress
 version: "1.0"
 phase: 2
 ---
@@ -36,11 +36,12 @@ Delivers the git skill and the tests that keep it in step with the guards.
 
 - [ ] **T2.1 Git skill with contract test** `[activity: documentation]` `[component: tcs-git-helpers]`
 
-  1. Prime: `[ref: SDD/C1 frontmatter and body sections; PRD/F1]`; `skill_git_audit.bats`; the content sources above. Verify once in a scratch repo (sandbox-free shell) whether `gh pr create --head <b>` works for a branch pushed without `-u`; record the outcome in the phase file and use the verified form (else `--head <owner>:<b>`) `[ref: SDD/Implementation Gotchas]`.
+  1. Prime: `[ref: SDD/C1 frontmatter and body sections; PRD/F1]`; `skill_git_audit.bats`; the content sources above. Check against `gh pr create --help` and the gh manual (not by opening a real pull request — outward-facing; deviation recorded 2026-12-29) whether `gh pr create --head <b>` skips the push prompt for a branch pushed without `-u`; record the outcome in the phase file and use the confirmed form (else `--head <owner>:<b>`) `[ref: SDD/Implementation Gotchas]`.
   2. Test: New `tests/bats/skill_git.bats` (C4): file exists in a directory; frontmatter `name: git`, `description`, `user-invocable`, `allowed-tools`; description contains `commit`, `push`, `merge`, `branch`, `pull request` or `gh pr`, `rebase`, `stash`, `reset`, `worktree`, `DENIED`; the eight section headings from the SDD in order; the git-side section names all five git-side refusals; body ≤ 150 lines; at least one relative link into `../../references/` and every such link resolves to an existing file.
   3. Implement: `plugins/tcs-git-helpers/skills/git/SKILL.md` per SDD C1: action table (`Action | Guard rule | Accepted form | Reference`) covering all 18 rule IDs and the `ASK_<NAME>` family; override section (first token, one-shot, SANDBOX_CHAINED_GIT not combinable, master override last); fresh-shell section (`git push origin <b>` without `-u` plus the `push.autoSetupRemote` caveat; `git switch -c <b> --no-track origin/main` with `--no-track` after `-c <b>` and a clean, finished current branch (BRANCH_FROM_UNFINISHED still applies); verified `gh pr create` form); git-side refusals; Edit-tool refusals; links. Write the file with the Write tool (#385).
   4. Validate: `skill_git.bats` passes; run `/tcs-helper:skill-author` audit on the skill and apply its findings (repo rule: audit before commit).
   5. Success: description names the actions `[ref: SDD/AC-1.1]`; every rule and git-side refusal described `[ref: SDD/AC-1.3]`; action → rule → accepted form `[ref: SDD/AC-1.2]`; override position and non-overridable case `[ref: SDD/AC-1.4]`; fresh-shell forms `[ref: SDD/AC-1.5]`; links within budget `[ref: SDD/AC-1.6]`
+  gh check: confirmed from `gh pr create --help` (2026-12-29, no PR opened) — "Use `--head` to explicitly skip any forking or pushing behavior"; the skill writes `gh pr create --head <b>` (`<user>:<b>` selects a fork, an organization as `<user>` is unsupported).
 
 - [ ] **T2.2 Drift test and reference correction** `[activity: testing]` `[component: tcs-git-helpers]`
 
