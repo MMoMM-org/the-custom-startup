@@ -159,7 +159,7 @@ None this phase. The sibling-skill fix (finish-branch, git-worktree) moved to it
 - **User Story:** As an agent reading a refusal, I want it to cite the reference document for the rule that fired rather than a fixed set of three documents, so that I read the relevant one.
 - **Acceptance Criteria (Gherkin Format):**
   - [ ] Given a rule has a reference document, When that rule refuses a command, Then the refusal cites that document
-  - [ ] Given a rule has no reference document, When it refuses a command, Then the refusal cites the skill only
+  - [ ] Given a rule has no reference document, When it refuses a command, Then the refusal cites the three default references (the skill is already named on its first line)
 
 ### Won't Have (This Phase)
 - Changing what the guards decide: no rule is added, removed, loosened or tightened.
