@@ -158,10 +158,22 @@ _ensure_branch_state() {
   return 0
 }
 
+# Override advice that is true for the rule that fired (spec 031, F2). In a
+# sandboxed session a prefix keeps SANDBOX_CHAINED_GIT's command sandboxed, so
+# its advice names when the override helps and what works instead.
+_override_advice() {
+  case "$1" in
+    SANDBOX_CHAINED_GIT)
+      printf '%s' "(a prefix keeps it sandboxed: use CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1 only if this session runs unsandboxed. Run the bare command alone from a shell already in the repo; from another dir push without -u, or put --no-track after -c <branch>)" ;;
+    *)
+      printf '%s' "(override: prefix the command with CLAUDE_ALLOW_${1}=1)" ;;
+  esac
+}
+
 # Append a denial reason to the cascading-denial accumulator. Always 0.
 _record_deny() {
   local rule="$1" msg="$2"
-  DENY_REASONS+=("[${rule}] ${msg} (override: prefix the command with CLAUDE_ALLOW_${rule}=1)")
+  DENY_REASONS+=("[${rule}] ${msg} $(_override_advice "$rule")")
   return 0
 }
 
@@ -217,8 +229,18 @@ _emit_permission_decision_deny() {
 
   # #42 near-miss hint: an override token is present in the command but was not
   # applied — almost always because it sits mid-command instead of first.
+  # A leading cd keeps SANDBOX_CHAINED_GIT's command chained, so its hint
+  # must not call that form fine (spec 031, F2).
   if [[ "${CMD:-}" =~ CLAUDE_ALLOW_[A-Z_]+=1 ]]; then
-    body="${body}"$'\n'"⚠ Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token (a leading 'cd <path> &&' is fine), not mid-command."
+    local sandbox_chained=0
+    for ((i = 0; i < n; i++)); do
+      case "${DENY_REASONS[$i]}" in "[SANDBOX_CHAINED_GIT]"*) sandbox_chained=1 ;; esac
+    done
+    if [ "$sandbox_chained" -eq 1 ]; then
+      body="${body}"$'\n'"⚠ Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token, not mid-command; for SANDBOX_CHAINED_GIT, in a sandboxed session neither a prefix nor a leading cd works for this command: run it alone."
+    else
+      body="${body}"$'\n'"⚠ Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token (a leading 'cd <path> &&' is fine), not mid-command."
+    fi
   fi
 
   # Cap at 15 lines per SDD §Quality Requirements / EC1.
@@ -675,7 +697,7 @@ _check_merge_with_findings() {
   case "$summary" in
     *"running check"*) msg="${msg}; wait for the checks with gh pr checks ${number} --watch" ;;
   esac
-  msg="${msg} (override: prefix the command with CLAUDE_ALLOW_${rule}=1)"
+  msg="${msg} $(_override_advice "$rule")"
   more=0
   while IFS= read -r line; do
     if [ "$n" -lt 5 ]; then

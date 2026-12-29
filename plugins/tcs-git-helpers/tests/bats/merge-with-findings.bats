@@ -65,6 +65,19 @@ _gh_calls() { cat "$GH_STUB_ARGV_LOG"; }
   _has "$reason" "gh pr checks 50 --watch"
 }
 
+@test "merge with findings: the override advice keeps its wording" {
+  run --separate-stderr _run_hook_with_cmd "gh pr merge 50 --squash"
+  _assert_deny_for_rule "MERGE_WITH_FINDINGS"
+  _has "$(_reason)" "gh pr checks 50 --watch (override: prefix the command with CLAUDE_ALLOW_MERGE_WITH_FINDINGS=1)"
+}
+
+@test "merge with findings: the override advice comes from _override_advice (spec 031)" {
+  # One function writes every override line: the literal appears once in
+  # the hook, inside _override_advice.
+  run grep -cF "(override: prefix the command with" "$HOOK"
+  [ "$output" = "1" ]
+}
+
 @test "merge with findings: names the findings, at most five, then a pointer" {
   run --separate-stderr _run_hook_with_cmd "gh pr merge 50 --squash"
   reason="$(_reason)"
