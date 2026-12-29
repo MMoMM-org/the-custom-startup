@@ -603,7 +603,7 @@ Not applicable — single plugin.
 ## Quality Requirements
 
 - **Size:** SKILL.md body ≤ 150 lines (C4 enforces).
-- **Refusal length:** ≤ 15 lines unchanged; the first line ≤ 120 characters.
+- **Refusal length:** ≤ 15 lines unchanged; the first line of a multi-line refusal ≤ 120 characters (single-line edit-guard reasons are exempt; amended 2026-12-29).
 - **Decision stability:** 100% of `destructive_corpus.txt` and all existing guard bats tests keep their decision.
 - **Portability:** new bats files pass on ubuntu (bash 5) and macOS (bash 3.2).
 - **Drift:** C3 runs in the existing `bats` CI job; zero failures on main.
@@ -620,7 +620,7 @@ Not applicable — single plugin.
 - [ ] THE SYSTEM SHALL list the skill in the plugin README Skills table and the CHANGELOG. (AC-1.7)
 
 **Refusal messages [PRD F2]**
-- [ ] WHEN any Claude-side guard refuses (git/gh command, worktree exit, edit on the default branch, edit to git internals), THE SYSTEM SHALL name `/tcs-git-helpers:git` on the refusal's first line, which stays ≤ 120 characters. This is also the recovery path when the skill was not loaded beforehand (PRD F1, criterion 7). (AC-2.1)
+- [ ] WHEN any Claude-side guard refuses (git/gh command, worktree exit, edit on the default branch, edit to git internals), THE SYSTEM SHALL name `/tcs-git-helpers:git`: on the first line of a multi-line refusal (git/gh, worktree exit), which stays ≤ 120 characters; at the end of a single-line refusal (the two edit guards), where no line cap applies. This is also the recovery path when the skill was not loaded beforehand (PRD F1, criterion 7). (AC-2.1)
 - [ ] WHEN SANDBOX_CHAINED_GIT refuses, THE SYSTEM SHALL replace the generic override suffix with advice that a prefix keeps the command sandboxed and the override helps only in an unsandboxed session, and state the run-alone-from-the-repo requirement. (AC-2.2)
 - [ ] IF a refused command carries an override token, THEN THE SYSTEM SHALL state the honoured position, and for SANDBOX_CHAINED_GIT that in a sandboxed session no prefix or `cd` works. (AC-2.3)
 - [ ] WHEN several rules match, THE SYSTEM SHALL attach each rule's own advice and no advice contradicting another line. (AC-2.4)

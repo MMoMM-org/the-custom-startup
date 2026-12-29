@@ -45,6 +45,8 @@
 | 2026-12-29 | Edit guards (pre-edit-branch-check, protect-git-internals) also name the skill | User choice (recommended): PRD F2 holds as written |
 | 2026-12-29 | F4 mixed matches: unmapped rules add nothing; defaults only when no matched rule is mapped; HOOKSPATH_OVERRIDE mapped to sandbox-and-git-config.md | User choice (recommended) |
 | 2026-12-29 | SANDBOX_CHAINED_GIT advice qualified: override only in an unsandboxed session; reference unchanged | User choice (recommended); matches references/sandbox-and-git-config.md:283-286 |
+| 2026-12-29 | Phase 1 complete (5d68ce89, d26baa56, 710cf228) | Suite gate: no new failures vs baseline 3161a18a (one perf-timing failure in an untouched file, passed on re-run); corpus unchanged |
+| 2026-12-29 | Drift: AC-2.1 amended — 120-char first-line limit applies to multi-line refusals; edit guards keep the pointer at the end of their single line | User choice (recommended): spec update, no code change |
 | 2026-12-29 | Model tier: hard | Classifier recommended hard (adr_count=5 >= 3; high_risks=2; novel_pattern=false). Accepted. |
 
 ## Context
