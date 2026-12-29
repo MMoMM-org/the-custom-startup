@@ -1,6 +1,6 @@
 #!/bin/bash
-# tcs-git-helpers: v2.7.1
-# tcs-git-helpers-bundle: h15
+# tcs-git-helpers: v2.7.10
+# tcs-git-helpers-bundle: h17
 # commit-msg — tcs-git-helpers repo-side Conventional Commits enforcement hook
 #
 # Validates commit message subject in two steps:
