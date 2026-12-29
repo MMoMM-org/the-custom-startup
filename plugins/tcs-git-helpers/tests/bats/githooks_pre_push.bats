@@ -214,28 +214,19 @@ EOF
 # ---------------------------------------------------------------------------
 
 @test "test_degraded_mode_when_gh_missing" {
-  # Build a PATH that excludes the gh_stubs dir (no gh binary available).
-  local safe_path
-  safe_path="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "gh_stubs" | tr '\n' ':' | sed 's/:$//')"
+  # A PATH holding only the tools the hook needs. Dropping just the gh_stubs
+  # dir is not enough: a gh installed on the machine stays reachable and asks
+  # GitHub about test/repo, which the hook rightly passes over silently (#184).
+  local no_gh_path
+  no_gh_path="$(_minimal_path bash git jq shasum awk basename cat date dirname \
+    grep head mkdir mktemp mv rm sleep)"
+  run env PATH="$no_gh_path" bash -c 'command -v gh'
+  [ "$status" -ne 0 ]
 
-  # Write a wrapper script that runs the hook with the gh-free PATH.
-  local wrapper_dir wrapper
-  wrapper_dir="$(mktemp -d "${TMPDIR:-/tmp}/tcs-gh-missing.XXXXXX")"
-  wrapper="$wrapper_dir/run.sh"
-  cat > "$wrapper" <<WRAPPER
-#!/bin/bash
-export PATH='$safe_path'
-cd '$REPO'
-exec bash '$HOOK' origin 'git@github.com:test/repo.git'
-WRAPPER
-  chmod +x "$wrapper"
-
-  run bash "$wrapper" <<< "$PUSH_STDIN"
-  rm -rf "$wrapper_dir"
-
+  run env PATH="$no_gh_path" bash -c "cd '$REPO' && bash '$HOOK' origin 'git@github.com:test/repo.git'" \
+    <<< "$PUSH_STDIN"
   [ "$status" -eq 0 ]
-  # Stderr must contain a warning.
-  echo "$output" | grep -qi "gh\|warn\|not found\|allow"
+  _has "$output" "pre-push skipped — gh CLI not installed"
 }
 
 # ---------------------------------------------------------------------------
