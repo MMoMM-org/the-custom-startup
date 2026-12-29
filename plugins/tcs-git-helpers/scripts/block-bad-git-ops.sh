@@ -219,7 +219,7 @@ _maybe_check_setup_sentinel() {
 # for safe escaping; falls back to manual escape otherwise.
 _emit_permission_decision_deny() {
   local n=${#DENY_REASONS[@]} i body
-  body="tcs-git-helpers DENIED: ${n} rule(s) matched"
+  body="tcs-git-helpers DENIED: ${n} rule(s) matched — compliant forms: /tcs-git-helpers:git"
   for ((i = 0; i < n; i++)); do
     body="${body}"$'\n'"  - ${DENY_REASONS[$i]}"
   done

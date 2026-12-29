@@ -173,6 +173,18 @@ _run_hook() {
   printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "foo.txt"
 }
 
+@test "main-edit deny names the git skill once, at the end (spec 031)" {
+  _make_repo minimal
+  cd "$MADE_REPO_PATH"
+  _run_hook "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$MADE_REPO_PATH/foo.txt\"}}"
+  [ "$status" -eq 0 ]
+  reason="$(printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  _has "$reason" "relaunching Claude with CLAUDE_ALLOW_MAIN_EDITS=1. See /tcs-git-helpers:git."
+  [ "${reason%See /tcs-git-helpers:git.}" != "$reason" ]
+  count="$(printf '%s' "$reason" | grep -oF 'See /tcs-git-helpers:git.' | wc -l | tr -d ' ')"
+  [ "$count" -eq 1 ]
+}
+
 @test "Edit on master → deny JSON" {
   _make_repo minimal
   git -C "$MADE_REPO_PATH" branch -m main master >/dev/null 2>&1

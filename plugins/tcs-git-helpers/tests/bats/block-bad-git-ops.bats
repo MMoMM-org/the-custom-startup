@@ -1470,3 +1470,56 @@ _run_hook_with_payload() {
   echo "median_ms=$output" >&3
   [ "$output" -le "$(_perf_budget 5)" ]
 }
+
+# ----------------------------------------------------------------------
+# Skill pointer on the refusal's first line (spec 031, F1 / ADR-5)
+# ----------------------------------------------------------------------
+
+SKILL_POINTER=" — compliant forms: /tcs-git-helpers:git"
+
+# $output mixes the hook's stderr notes with its JSON line; read the JSON only.
+_deny_reason() {
+  printf '%s\n' "$output" | grep -F '"hookSpecificOutput"' \
+    | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+}
+
+_assert_pointer_on_first_line() {
+  local reason="$1" first count
+  first="$(printf '%s\n' "$reason" | head -n 1)"
+  [ "${first#tcs-git-helpers DENIED: }" != "$first" ] \
+    || { echo "first line does not start with the header: $first" >&2; return 1; }
+  _has "$first" "rule(s) matched${SKILL_POINTER}"
+  [ "${#first}" -le 120 ] \
+    || { echo "first line is ${#first} chars: $first" >&2; return 1; }
+  count="$(printf '%s' "$reason" | grep -oF 'compliant forms: /tcs-git-helpers:git' | wc -l | tr -d ' ')"
+  [ "$count" -eq 1 ] \
+    || { echo "pointer appears $count times in: $reason" >&2; return 1; }
+}
+
+@test "pointer: single-rule refusal names the git skill on its first line" {
+  run _run_hook_with_cmd "git reset --hard"
+  _assert_deny_for_rule "RESET_HARD"
+  reason="$(_deny_reason)"
+  _assert_pointer_on_first_line "$reason"
+  _has "$reason" "tcs-git-helpers DENIED: 1 rule(s) matched"
+}
+
+@test "pointer: three-rule refusal names the git skill once, on its first line" {
+  run _run_hook_with_cmd "git reset --hard; git clean -fd; git stash clear"
+  _assert_deny_for_rule "STASH_DESTROY"
+  reason="$(_deny_reason)"
+  _assert_pointer_on_first_line "$reason"
+  _has "$reason" "tcs-git-helpers DENIED: 3 rule(s) matched"
+}
+
+@test "pointer: survives the 15-line cut of a long refusal with an override token" {
+  run _run_hook_with_cmd "git reset --hard; git clean -fd; git checkout .; git checkout -- x; git restore .; git restore --staged x; git stash clear; git reflog expire --all; git branch -D x; git push --force origin x; git push origin --delete x; git push origin :y; git commit --no-verify -m x && CLAUDE_ALLOW_RESET_HARD=1 echo done"
+  _assert_deny_for_rule "REMOTE_BRANCH_DELETE"
+  reason="$(_deny_reason)"
+  n="$(printf '%s\n' "$reason" | head -n 1 | sed -E 's/^tcs-git-helpers DENIED: ([0-9]+) .*/\1/')"
+  # header + n rule lines + References + Master override + near-miss hint
+  [ $((n + 4)) -gt 15 ] \
+    || { echo "body has only $((n + 4)) lines; the cut is not exercised" >&2; return 1; }
+  [ "$(printf '%s\n' "$reason" | wc -l | tr -d ' ')" -le 15 ]
+  _assert_pointer_on_first_line "$reason"
+}
