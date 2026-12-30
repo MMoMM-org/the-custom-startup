@@ -613,33 +613,35 @@ _strip_heredocs() {
 #   The one narrowing against the whole-line check that came before #385:
 #   commands before the last `;`, `&&` or `||` ahead of `<<` do not count, so
 #   a `sed -i … &&` earlier on the line no longer keeps a
-#   `cat >> file <<'EOF'` body in scope. A file extension in the receiving
-#   command is no interpreter either (`cat > notes.sh <<'EOF'`): there `.` is
-#   no word boundary for the name, `/` is (`/bin/bash <<EOF`).
+#   `cat >> file <<'EOF'` body in scope.
 #
-#   Everything else is checked as before #385, on the raw text:
-#   - the rest of the line after the delimiter, `.sh` names included
-#     (`| bash`, `> s.sh && ./s.sh`, `; . s.sh`);
-#   - an interpreter named inside quotes (`ssh host 'bash -s' <<EOF`): only
-#     the separators in quoted text are neutralised, never the names;
-#   - a single `&` is no cut (`bash fifo & cat > fifo <<EOF`).
+#   Everything else is checked as before #385, on the raw text: the receiving
+#   command, a `.sh` name in it included (`cat > s.sh <<EOF` may be run on a
+#   later line); the rest of the line after the delimiter (`| bash`,
+#   `&& ./s.sh`); and an interpreter named inside quotes
+#   (`ssh host 'bash -s' <<EOF`), because only the separators in quoted text
+#   are neutralised, never the names.
 #   A line that cannot be split safely falls back to the whole-line check: a
 #   quote left open (`x "$(bash <<EOF`), any `( ) { }`, backtick or backslash
 #   outside quotes before `<<` (`bash <(cat <<EOF`, `{ bash; } <<EOF`,
-#   `bash x\; <<EOF`), or a receiving `done`, `fi` or `esac`.
+#   `bash x\; <<EOF`), a background `&` before it (`bash f & sleep 1;
+#   cat > f <<EOF`), or a receiving `done`, `fi` or `esac`.
 #
 #   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
 #   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
-#   `source` and `.` count: `source /dev/stdin <<EOF` runs the body.
+#   `source` counts (`source /dev/stdin <<EOF` runs the body), and so does
+#   `.` in command position.
 #
 #   bash 3.2 compatible.
 _heredoc_feeds_interpreter() {
   local line="$1" pre rest word post s chunk run out="" q=""
   # The name ends at a space, an operator or a closing quote: `{ bash; }`,
   # `(sh)` and `'bash'` run it too.
-  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval|source|\.)([[:space:];|&)}"'"'"']|$)'
-  local re="(^|[^[:alnum:]_.])${names}"
-  local wide="(^|[^[:alnum:]_])${names}"
+  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval|source)([[:space:];|&)}"'"'"']|$)'
+  # `.` is the source builtin only in command position: `jq .` and
+  # `git add .` are arguments.
+  local wide="(^|[^[:alnum:]_])${names}|(^|[;&|({\`])[[:space:]]*\.([[:space:]]|$)"
+  local bg
   pre="${line%%<<*}"
   rest="${line#*<<}"
   rest="${rest#-}"
@@ -681,6 +683,19 @@ _heredoc_feeds_interpreter() {
       return
       ;;
   esac
+  # A background `&` can start a reader that the heredoc feeds later through
+  # a FIFO (`bash f & sleep 1; cat > f <<EOF`): no cut. A redirect's `&`
+  # (`2>&1`, `<&3`, `&>f`) starts nothing.
+  bg="${out//>&/}"
+  bg="${bg//<&/}"
+  bg="${bg//&>/}"
+  bg="${bg//&&/}"
+  case "$bg" in
+    *"&"*)
+      [[ "$line" =~ $wide ]]
+      return
+      ;;
+  esac
   out="${out//&&/;}"
   out="${out//||/;}"
   out="${out##*;}"
@@ -690,7 +705,7 @@ _heredoc_feeds_interpreter() {
       return
       ;;
   esac
-  [[ "$out" =~ $re ]]
+  [[ "$out" =~ $wide ]]
 }
 
 # _has_shell_executor <stripped-command>

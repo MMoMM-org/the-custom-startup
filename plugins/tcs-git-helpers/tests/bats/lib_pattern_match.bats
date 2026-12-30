@@ -617,16 +617,17 @@ _no_match_in_clauses() {
   _no_match_in_clauses "$cmd" "$PATTERN_RESET_HARD"
 }
 
-# --- #385: only the command that receives the heredoc decides ---
+# --- #385: commands before the last `;`, `&&` or `||` do not decide ---
 #
 # The interpreter check used to scan the whole opener line, so an earlier
-# `sed -i … &&` or a `.sh` file name kept a data body in scope, and git text
-# in it was refused like a command.
+# `sed -i … &&` kept a data body in scope, and git text in it was refused
+# like a command.
 
 @test "_heredoc_feeds_interpreter: data openers are data (#385)" {
   local l
   for l in \
-    "cat > notes.sh <<'EOF'" \
+    "jq . <<'EOF'" \
+    "git add . && cat >> notes.md <<'EOF'" \
     "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
     "bash setup.sh && cat > x.md <<EOF" \
     "bash setup.sh || cat > x.md <<EOF" \
@@ -689,7 +690,9 @@ _no_match_in_clauses() {
     "bash fifo & cat > fifo <<'EOF'" \
     "cat <<EOF \\\" | bash" \
     "source /dev/stdin <<'EOF'" \
-    ". /dev/stdin <<'EOF'"; do
+    ". /dev/stdin <<'EOF'" \
+    "cat > s.sh <<'EOF'" \
+    "bash f & sleep 1; cat > f <<'EOF'"; do
     _heredoc_feeds_interpreter "$l" \
       || { printf 'read as data: %s\n' "$l" >&2; return 1; }
   done
@@ -701,10 +704,11 @@ _no_match_in_clauses() {
   _no_match_in_clauses "$cmd" "$PATTERN_BRANCH_FORCE_DELETE"
 }
 
-@test "_clausify: a heredoc body written to a .sh file is data (#385)" {
+@test "_clausify: a heredoc body written to a .sh file stays code (#392 review)" {
+  # The script may be run on a later line of the same command.
   local cmd
-  cmd="$(printf "cat > notes.sh <<'EOF'\ngit reset --hard\nEOF")"
-  _no_match_in_clauses "$cmd" "$PATTERN_RESET_HARD"
+  cmd="$(printf "cat > notes.sh <<'EOF'\ngit reset --hard\nEOF\nbash notes.sh")"
+  _match_clauses "$(_clausify "$cmd")" "$PATTERN_RESET_HARD"
 }
 
 @test "_clausify: a heredoc piped into a shell is still code (#385)" {

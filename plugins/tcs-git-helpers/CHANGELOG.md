@@ -4,19 +4,18 @@
 
 ### Fixed
 
-- **Heredoc bodies written to a file are no longer read as commands (#385).** The check that keeps
-  a heredoc body in scope because an interpreter reads it scanned the whole opener line. A `sed`
-  earlier on the line (`sed -i … && cat >> notes.md <<'EOF'`) or a file extension
-  (`cat > notes.sh <<'EOF'`) kept a data body in scope, and git text in it was refused like a
-  command. `_heredoc_feeds_interpreter` now drops only the commands before the last `;`, `&&` or
-  `||` ahead of `<<`, and the `.sh` of a file name in the receiving command. Everything else is
-  checked on the raw text as before: the rest of the line after the delimiter (`| bash`,
-  `> s.sh && ./s.sh`), interpreter names inside quotes (`ssh host 'bash -s' <<EOF`), and commands
-  before a single `&`. A line it cannot split safely falls back to the whole-line check: an open
-  quote, or `( ) { }`, a backtick or a backslash before `<<` (`bash <(cat <<EOF`,
-  `{ …; } <<EOF`), or a receiving `done`/`fi`/`esac`.
+- **A heredoc body after an earlier command on the line is no longer read as code (#385).** The
+  check that keeps a heredoc body in scope because an interpreter reads it scanned the whole opener
+  line, so a `sed` earlier on it (`sed -i … && cat >> notes.md <<'EOF'`) kept a data body in
+  scope, and git text in it was refused like a command. `_heredoc_feeds_interpreter` now drops the
+  commands before the last `;`, `&&` or `||` ahead of `<<`, and nothing else: the receiving
+  command, the rest of the line after the delimiter (`| bash`, `&& ./s.sh`) and interpreter names
+  inside quotes (`ssh host 'bash -s' <<EOF`) are checked on the raw text as before. A line with an
+  open quote, `( ) { }`, a backtick, a backslash or a background `&` before `<<`, or a receiving
+  `done`/`fi`/`esac`, gets the whole-line check.
 - **`source` and `.` count as interpreters (#385).** `source /dev/stdin <<EOF` and
-  `source <(cat <<EOF` run the body; before, it was read as data.
+  `source <(cat <<EOF` run the body; before, it was read as data. `.` counts in command position
+  only, so `jq . <<EOF` stays data.
 - **A heredoc into a group or subshell is code (#385).** `{ bash; } <<EOF` and `(bash; cat) <<EOF`
   were read as data, because a name followed by `;` or `)` was not taken as an interpreter.
 

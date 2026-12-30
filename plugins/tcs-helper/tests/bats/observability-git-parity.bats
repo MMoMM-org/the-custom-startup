@@ -79,6 +79,8 @@ DRIVER_EOF
   CASES+=("ssh host 'bash -s' <<'EOF'${NL}git reset --hard${NL}EOF")
   CASES+=("bash fifo & cat > fifo <<'EOF'${NL}git reset --hard${NL}EOF")
   CASES+=("source /dev/stdin <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("jq . <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("bash f & sleep 1; cat > f <<'EOF'${NL}git reset --hard${NL}EOF")
   # Delimiter parsing: operator glued to the delimiter, double-quoted delimiter
   # (a command AFTER the terminator shows whether the terminator was matched).
   CASES+=("cat <<EOF|grep x${NL}git reset --hard${NL}EOF${NL}git push")

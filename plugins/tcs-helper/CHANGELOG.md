@@ -6,7 +6,8 @@
 
 - **Observability's git-op extraction follows the guard's heredoc fix (#385).**
   `observability/git_ops.sh` carries the new copy `_git_ops_heredoc_feeds_interpreter`, so a
-  `git reset` named in a heredoc written to a file is not recorded as a git operation, and a
+  `git reset` named in a heredoc after an earlier `sed … &&` is not recorded as a git operation,
+  and a
   heredoc piped into a shell or fed to `{ …; }` still is. The parity corpus covers the new cases.
 
 ## [4.10.0] - 2026-12-28
