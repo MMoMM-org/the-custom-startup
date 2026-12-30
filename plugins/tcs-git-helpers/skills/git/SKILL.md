@@ -13,7 +13,7 @@ allowed-tools: Read
 
 1. A command that writes `.git/config` (`push -u`, a tracking `switch -c`/`checkout -b`, `branch -u`, `remote add`) is the whole Bash call: no `cd … &&`, `;`, `|`, `git -C`, redirect or `VAR=1` prefix. Check its result in the next call.
 2. An override is the command's first token: `CLAUDE_ALLOW_<RULE>=1 git …`. Never mid-command.
-3. A heredoc body is data (`cat > notes.md <<'EOF'`, `git commit -F - <<'EOF'`) unless the command that receives it, or the rest of the line after it, names an interpreter or a `.sh` file (`bash <<EOF`, `python3 -`, `ssh host 'bash -s' <<EOF`, `cat <<EOF | sh`, `cat > s.sh <<EOF && ./s.sh`): then git text in the body is matched as a command. Only a command before `;`, `&&` or `||` does not count, on a line without `( ) { }`, backticks or a background `&`. Such text goes into a file through the Write tool; for a commit message, `git commit -F <file>`.
+3. A heredoc body is data (`cat > notes.md <<'EOF'`, `git commit -F - <<'EOF'`) unless the command that receives it, or the rest of the line after it, names an interpreter or a `.sh` file (`bash <<EOF`, `python3 -`, `ssh host 'bash -s' <<EOF`, `cat <<EOF | sh`, `cat > s.sh <<EOF && ./s.sh`): then git text in the body is matched as a command. Only a command before `;`, `&&` or `||` does not count, on a line without `( ) { }`, backticks or a background `&`, and when the receiving command holds no `$`. Such text goes into a file through the Write tool; for a commit message, `git commit -F <file>`.
 
 ## Action table
 

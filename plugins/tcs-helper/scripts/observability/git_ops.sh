@@ -285,7 +285,8 @@ _git_ops_strip_heredocs() {
 #   A line that cannot be split safely falls back to the whole-line check: a
 #   quote left open (`x "$(bash <<EOF`), any `( ) { }`, backtick or backslash
 #   outside quotes before `<<` (`bash <(cat <<EOF`, `{ bash; } <<EOF`,
-#   `bash x\; <<EOF`), a background `&` before it (`bash f & sleep 1;
+#   `bash x\; <<EOF`), a `$` in the receiving command (`s=bash; $s <<EOF`),
+#   a background `&` before it (`bash f & sleep 1;
 #   cat > f <<EOF`), or a receiving `done`, `fi` or `esac`.
 #
 #   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
@@ -360,8 +361,9 @@ _git_ops_heredoc_feeds_interpreter() {
   out="${out//&&/;}"
   out="${out//||/;}"
   out="${out##*;}"
+  # A `$` may name the receiving command (`s=bash; $s <<EOF`).
   case "${out#"${out%%[![:space:]]*}"}" in
-    done* | fi* | esac*)
+    done* | fi* | esac* | *"$"*)
       [[ "$line" =~ $wide ]]
       return
       ;;

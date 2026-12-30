@@ -627,6 +627,7 @@ _no_match_in_clauses() {
   local l
   for l in \
     "jq . <<'EOF'" \
+    "sed -i 's/a\$/b/' f.md && cat >> notes.md <<'EOF'" \
     "git add . && cat >> notes.md <<'EOF'" \
     "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
     "bash setup.sh && cat > x.md <<EOF" \
@@ -692,7 +693,9 @@ _no_match_in_clauses() {
     "source /dev/stdin <<'EOF'" \
     ". /dev/stdin <<'EOF'" \
     "cat > s.sh <<'EOF'" \
-    "bash f & sleep 1; cat > f <<'EOF'"; do
+    "bash f & sleep 1; cat > f <<'EOF'" \
+    "s=bash; \$s <<'EOF'" \
+    "set -- bash; \"\$1\" <<'EOF'"; do
     _heredoc_feeds_interpreter "$l" \
       || { printf 'read as data: %s\n' "$l" >&2; return 1; }
   done

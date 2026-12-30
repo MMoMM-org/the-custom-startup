@@ -12,7 +12,8 @@
   command, the rest of the line after the delimiter (`| bash`, `&& ./s.sh`) and interpreter names
   inside quotes (`ssh host 'bash -s' <<EOF`) are checked on the raw text as before. A line with an
   open quote, `( ) { }`, a backtick, a backslash or a background `&` before `<<`, or a receiving
-  `done`/`fi`/`esac`, gets the whole-line check.
+  command that starts with `done`/`fi`/`esac` or holds a `$` (`s=bash; $s <<EOF`), gets the
+  whole-line check.
 - **`source` and `.` count as interpreters (#385).** `source /dev/stdin <<EOF` and
   `source <(cat <<EOF` run the body; before, it was read as data. `.` counts in command position
   only, so `jq . <<EOF` stays data.
