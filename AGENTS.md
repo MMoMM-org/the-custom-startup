@@ -93,7 +93,7 @@ the-custom-startup/
 │   │
 │   ├── tcs-git-helpers/          # Git hooks: branch protection, commit checks, audit (optional)
 │   │   ├── hooks/hooks.json
-│   │   └── skills/               # git-setup (installer), git-audit (branch and override audit)
+│   │   └── skills/               # git (guard-compliant forms), git-setup (installer), git-audit (branch and override audit)
 │   │
 │   └── tcs-issues/               # GitHub issue lifecycle on a Projects (v2) board (optional)
 │       ├── hooks/hooks.json      # Deny issue reads that skip comments; note after issue lists
