@@ -60,6 +60,15 @@ DRIVER_EOF
   done
   # `git stash` ends in "sh" but is no interpreter: its heredoc body is data.
   CASES+=("git stash <<'EOF'${NL}git reset --hard${NL}EOF")
+  # Only the command receiving the heredoc decides (#385): data, then code.
+  CASES+=("sed -i 's/| a |/| b |/' f.md && cat >> f.md <<'EOF'${NL}git branch -D x${NL}EOF")
+  CASES+=("cat > notes.sh <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("bash setup.sh && cat > x.md <<EOF${NL}git reset --hard${NL}EOF")
+  CASES+=("cat <<'EOF' | bash${NL}git reset --hard${NL}EOF")
+  CASES+=("cat <<EOF 2>&1 | sh -s${NL}git reset --hard${NL}EOF")
+  CASES+=("{ bash; } <<EOF${NL}git reset --hard${NL}EOF")
+  CASES+=("(bash; cat) <<EOF${NL}git reset --hard${NL}EOF")
+  CASES+=("x \"\$(bash <<EOF${NL}git reset --hard${NL}EOF${NL})\"")
   # Delimiter parsing: operator glued to the delimiter, double-quoted delimiter
   # (a command AFTER the terminator shows whether the terminator was matched).
   CASES+=("cat <<EOF|grep x${NL}git reset --hard${NL}EOF${NL}git push")

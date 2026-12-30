@@ -330,6 +330,23 @@ load 'lib/helpers'
   _assert_allow
 }
 
+@test "#385: a heredoc body after an earlier sed clause is allowed (user report)" {
+  # Real refusal, 2026-12-29: the `sed` of the first clause kept the body of
+  # the `cat >>` heredoc in scope, and a table row naming the force-delete
+  # form was refused as FORCE_BRANCH_DELETE.
+  local cmd
+  cmd="$(printf "sed -i 's/| a |/| b |/' notes.md && cat >> notes.md <<'EOF'\n| Delete | git branch -D old |\nEOF")"
+  run _run_hook_with_cmd "$cmd"
+  _assert_allow
+}
+
+@test "#385: a heredoc piped into bash is still refused" {
+  local cmd
+  cmd="$(printf "cat <<'EOF' | bash\ngit branch -D old\nEOF")"
+  run _run_hook_with_cmd "$cmd"
+  _assert_deny_for_rule "FORCE_BRANCH_DELETE"
+}
+
 @test "NO_VERIFY: negative — heredoc body mentioning -n is allowed (user report)" {
   # Real user report: `git commit -m "$(cat <<'EOF' …body with -n,… EOF)"`
   # tripped NO_VERIFY because the body text reached the regex. With the

@@ -13,7 +13,7 @@ allowed-tools: Read
 
 1. A command that writes `.git/config` (`push -u`, a tracking `switch -c`/`checkout -b`, `branch -u`, `remote add`) is the whole Bash call: no `cd … &&`, `;`, `|`, `git -C`, redirect or `VAR=1` prefix. Check its result in the next call.
 2. An override is the command's first token: `CLAUDE_ALLOW_<RULE>=1 git …`. Never mid-command.
-3. Text that contains git commands (commit messages, test fixtures, scripts) goes into a file through the Write tool, not a heredoc: the guard can read heredoc text as a command (#385). Then `git commit -F <file>`.
+3. A heredoc body is data (`cat > notes.md <<'EOF'`, `git commit -F - <<'EOF'`) unless the command that receives it is an interpreter (`bash`, `python3 -`, `cat <<EOF | sh`, `{ …; } <<EOF`): then git text in the body is matched as a command. Such text goes into a file through the Write tool; for a commit message, `git commit -F <file>`.
 
 ## Action table
 

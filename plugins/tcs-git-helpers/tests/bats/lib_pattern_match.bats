@@ -617,6 +617,66 @@ _no_match_in_clauses() {
   _no_match_in_clauses "$cmd" "$PATTERN_RESET_HARD"
 }
 
+# --- #385: only the command that receives the heredoc decides ---
+#
+# The interpreter check used to scan the whole opener line, so an earlier
+# `sed -i … &&` or a `.sh` file name kept a data body in scope, and git text
+# in it was refused like a command.
+
+@test "_heredoc_feeds_interpreter: data openers are data (#385)" {
+  local l
+  for l in \
+    "cat > notes.sh <<'EOF'" \
+    "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
+    "bash setup.sh && cat > x.md <<EOF" \
+    "cat <<EOF || bash fallback.sh" \
+    "git commit -m \"\$(cat <<'EOF'" \
+    "git stash <<'EOF'" \
+    "cat <<EOF&&git status"; do
+    if _heredoc_feeds_interpreter "$l"; then
+      printf 'read as code: %s\n' "$l" >&2
+      return 1
+    fi
+  done
+}
+
+@test "_heredoc_feeds_interpreter: interpreter openers are code (#385)" {
+  local l
+  for l in \
+    "bash <<'EOF'" \
+    "/bin/bash <<EOF" \
+    "sudo bash <<EOF" \
+    "env X=1 python3 - <<'EOF'" \
+    "cat <<'EOF' | bash" \
+    "cat <<EOF|sh" \
+    "cat <<EOF 2>&1 | sh -s" \
+    "{ bash; } <<EOF" \
+    "(bash; cat) <<EOF" \
+    "while read l; do sh -c \"\$l\"; done <<EOF" \
+    "x \"\$(bash <<EOF"; do
+    _heredoc_feeds_interpreter "$l" \
+      || { printf 'read as data: %s\n' "$l" >&2; return 1; }
+  done
+}
+
+@test "_clausify: a heredoc body after an earlier sed clause is data (#385)" {
+  local cmd
+  cmd="$(printf "sed -i 's/a/b/' f.md && cat >> notes.md <<'EOF'\n| Delete | git branch -D old |\nEOF")"
+  _no_match_in_clauses "$cmd" "$PATTERN_BRANCH_FORCE_DELETE"
+}
+
+@test "_clausify: a heredoc body written to a .sh file is data (#385)" {
+  local cmd
+  cmd="$(printf "cat > notes.sh <<'EOF'\ngit reset --hard\nEOF")"
+  _no_match_in_clauses "$cmd" "$PATTERN_RESET_HARD"
+}
+
+@test "_clausify: a heredoc piped into a shell is still code (#385)" {
+  local cmd
+  cmd="$(printf "cat <<'EOF' | bash\ngit reset --hard\nEOF")"
+  _match_clauses "$(_clausify "$cmd")" "$PATTERN_RESET_HARD"
+}
+
 # --- #213: an executor that is only mentioned must not disable stripping ---
 #
 # The executor guard used to look at the raw command, so a `bash -c` inside a

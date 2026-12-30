@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.8.2] - 2026-12-30
+
+### Fixed
+
+- **Heredoc bodies written to a file are no longer read as commands (#385).** The check that keeps
+  a heredoc body in scope because an interpreter reads it scanned the whole opener line. A `sed`
+  earlier on the line (`sed -i … && cat >> notes.md <<'EOF'`) or a file extension
+  (`cat > notes.sh <<'EOF'`) kept a data body in scope, and git text in it was refused like a
+  command. `_heredoc_feeds_interpreter` now looks only at the command that receives the heredoc and
+  its pipeline (`cat <<EOF | bash` stays code). An open quote or a compound command
+  (`{ …; } <<EOF`, `done <<EOF`) falls back to the whole-line check.
+- **A heredoc into a group or subshell is code (#385).** `{ bash; } <<EOF` and `(bash; cat) <<EOF`
+  were read as data, because a name followed by `;` or `)` was not taken as an interpreter.
+
 ## [2.8.1] - 2026-12-30
 
 ### Fixed

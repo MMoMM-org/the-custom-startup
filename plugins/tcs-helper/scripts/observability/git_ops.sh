@@ -66,9 +66,10 @@
 # it); `overrides` to the clause.
 #
 # COPIED, NOT SOURCED (SDD/ADR-2, CON-12):
-#   _git_ops_strip_heredocs, _git_ops_strip_quoted and
-#   _git_ops_has_shell_executor are copies of _strip_heredocs, _strip_quoted
-#   and _has_shell_executor in
+#   _git_ops_strip_heredocs, _git_ops_heredoc_feeds_interpreter,
+#   _git_ops_strip_quoted and _git_ops_has_shell_executor are copies of
+#   _strip_heredocs, _heredoc_feeds_interpreter, _strip_quoted and
+#   _has_shell_executor in
 #   plugins/tcs-git-helpers/scripts/lib/pattern_match.sh. They are NOT
 #   sourced from there: this bundle runs from $HOME/.claude/observability/
 #   without CLAUDE_PLUGIN_ROOT and installs independently of tcs-git-helpers
@@ -252,9 +253,7 @@ _git_ops_strip_heredocs() {
           "<"*) continue ;;
         esac
         # A heredoc feeding an interpreter carries code; leave it in scope.
-        # Named explicitly, not as [a-z]*sh — that also matches the "sh" in
-        # `git stash`, which would leave a stash command's heredoc in scope.
-        if [[ "$line" =~ (^|[^[:alnum:]_])(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:]]|$) ]]; then
+        if _git_ops_heredoc_feeds_interpreter "$line"; then
           continue
         fi
         rest="${rest#-}"
@@ -266,6 +265,75 @@ _git_ops_strip_heredocs() {
         ;;
     esac
   done <<< "$1"
+}
+
+# _git_ops_heredoc_feeds_interpreter <opener-line>
+#   True (0) iff the first heredoc opened on <opener-line> feeds an
+#   interpreter, so its body is code (#385).
+#
+#   Only the command that receives the heredoc counts: the text after the last
+#   separator before `<<`, plus its pipeline after the delimiter (`cat <<EOF |
+#   bash` runs the body too). A `sed -i … &&` earlier on the line no longer
+#   keeps a `cat >> file <<'EOF'` body in scope, and neither does a file
+#   extension (`cat > notes.sh <<'EOF'`): `.` is no word boundary for an
+#   interpreter name, `/` is (`/bin/bash <<EOF`).
+#
+#   Ambiguous lines fall back to the whole-line check that came before #385:
+#   a quote left open (`x "$(bash <<EOF`), or a compound command receiving the
+#   heredoc (`{ bash; } <<EOF`, `(bash; cat) <<EOF`, `done <<EOF`), whose
+#   inner commands read it.
+#
+#   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
+#   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
+#
+#   bash 3.2 compatible.
+_git_ops_heredoc_feeds_interpreter() {
+  local line="$1" pre rest word post s chunk out="" q="" NL=$'\n'
+  # The name ends at a space or an operator: `{ bash; }` and `(sh)` run it too.
+  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:];|&)}]|$)'
+  local re="(^|[^[:alnum:]_.])${names}"
+  local wide="(^|[^[:alnum:]_])${names}"
+  pre="${line%%<<*}"
+  rest="${line#*<<}"
+  rest="${rest#-}"
+  rest="${rest#"${rest%%[![:space:]]*}"}"
+  word="${rest%%[[:space:]<>|;&\)]*}"
+  post="${rest#"$word"}"
+  # Blank quoted text, so a separator or a name inside quotes counts for nothing.
+  # Consumes whole runs, never one character per step: `${s:i:1}` rescans from
+  # the start and made the old _git_ops_strip_quoted quadratic (spec 021 T1.5).
+  s="${pre}${NL}${post}"
+  while :; do
+    chunk="${s%%[\"\']*}"
+    out="${out}${chunk}"
+    [ "$chunk" = "$s" ] && break
+    s="${s#"$chunk"}"
+    q="${s:0:1}"
+    s="${s:1}"
+    case "$s" in
+      *"$q"*) s="${s#*"$q"}"; out="${out} "; q="" ;;
+      *) break ;;
+    esac
+  done
+  if [ -n "$q" ]; then
+    [[ "$line" =~ $wide ]]
+    return
+  fi
+  out="${out//>&/  }"
+  out="${out//<&/  }"
+  out="${out//&>/  }"
+  pre="${out%%"$NL"*}"
+  post="${out#*"$NL"}"
+  pre="${pre##*[;|&(\`]}"
+  case "${pre#"${pre%%[![:space:]]*}"}" in
+    *"}"* | *")"* | done* | fi* | esac*)
+      [[ "$line" =~ $wide ]]
+      return
+      ;;
+  esac
+  post="${post%%"||"*}"
+  post="${post%%[;&]*}"
+  [[ "$pre $post" =~ $re ]]
 }
 
 # _git_ops_has_shell_executor <stripped-command>

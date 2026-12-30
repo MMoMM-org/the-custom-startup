@@ -39,7 +39,8 @@ setup() {
 
 # ---------------------------------------------------------------------------
 # The oracle: the pre-T1.5 functions, verbatim (renamed). Do not "fix" these;
-# they define the behaviour the rewrite must keep.
+# they define the behaviour the rewrite must keep. One exception, marked in
+# _ref_strip_heredocs: its interpreter decision calls the library (#385).
 # ---------------------------------------------------------------------------
 
 _ref_strip_quoted() {
@@ -125,9 +126,11 @@ _ref_strip_heredocs() {
           "<"*) continue ;;
         esac
         # A heredoc feeding an interpreter carries code; leave it in scope.
-        # Named explicitly, not as [a-z]*sh — that also matches the "sh" in
-        # `git stash`, which would leave a stash command's heredoc in scope.
-        if [[ "$line" =~ (^|[^[:alnum:]_])(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:]]|$) ]]; then
+        # The one deliberate departure from verbatim (#385): the decision is
+        # the code under test's _heredoc_feeds_interpreter, which #385
+        # changed on purpose. This test pins the linear loop, not that
+        # decision; lib_pattern_match.bats pins the decision.
+        if _heredoc_feeds_interpreter "$line"; then
           continue
         fi
         rest="${rest#-}"
