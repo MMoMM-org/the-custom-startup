@@ -1,5 +1,38 @@
 # Changelog
 
+## [2.8.0] - 2026-12-30
+
+### Added
+
+- **`/tcs-git-helpers:git` skill (#351).** One file with the compliant form for every git command
+  the guards refuse (push, commit, merge, reset, branch delete and the rest), the single-shot
+  overrides, and the refusals that come from the repo's `.githooks/` and from the Edit tools. A
+  refusal now points to it, so Claude finds the allowed form instead of retrying the refused one.
+- **A drift test fails when the guards and the docs disagree (#351).** `rule_docs_drift.bats` reads
+  the rule IDs and override names from the guard scripts and fails when the skill or a reference
+  names one that does not exist, or leaves one out.
+
+### Changed
+
+- **Refusals name the skill on their first line (#351).** `block-bad-git-ops.sh` ends the first
+  line with ` — compliant forms: /tcs-git-helpers:git`; `worktree-exit-guard.sh`,
+  `pre-edit-branch-check.sh` and `protect-git-internals.sh` append ` See /tcs-git-helpers:git.`.
+- **`SANDBOX_CHAINED_GIT` gets advice of its own (#351, #386).** A prefix such as `cd <repo> &&`
+  keeps the command sandboxed, so the override does not help there; it applies only in a session
+  that does not run in the sandbox. The near-miss hint is now rule-aware.
+- **The References line cites the fired rule's own reference (#351).** The three defaults are
+  used only when no reference is mapped to the rule; a command that fires two rules lists only
+  the mapped ones.
+- **Reference fix (#351).** `references/stale-branch-cleanup.md` named the wrong override for a
+  forced branch delete; it is `CLAUDE_ALLOW_FORCE_BRANCH_DELETE`.
+
+### Known issues
+
+- Heredoc text that contains a git command is refused as if it were run (#385).
+- The override prefix against `SANDBOX_CHAINED_GIT` is tracked in #386.
+- Two references and the `pre-commit` template advise `git restore --staged`, which
+  `DESTRUCTIVE_RESTORE` refuses (#387).
+
 ## [2.7.10] - 2026-12-27
 
 ### Fixed

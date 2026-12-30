@@ -121,3 +121,17 @@ _section() {
   done
   [ -z "$missing" ] || { echo "unresolved links:$missing" >&2; return 1; }
 }
+
+@test "README Skills table lists /tcs-git-helpers:git" {
+  local row
+  row="$(grep -F '| `/tcs-git-helpers:git` |' "${PLUGIN_ROOT}/README.md" || true)"
+  _has "$row" '/tcs-git-helpers:git'
+}
+
+@test "git-side section names the default protected branches and their variable" {
+  local section
+  section="$(_section "Git-side refusals")"
+  _has "$section" 'production'
+  _has "$section" 'release'
+  _has "$section" 'TCS_PROTECTED_BRANCHES'
+}
