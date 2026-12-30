@@ -629,7 +629,7 @@ _no_match_in_clauses() {
     "cat > notes.sh <<'EOF'" \
     "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
     "bash setup.sh && cat > x.md <<EOF" \
-    "cat <<EOF || bash fallback.sh" \
+    "bash setup.sh || cat > x.md <<EOF" \
     "git commit -m \"\$(cat <<'EOF'" \
     "git stash <<'EOF'" \
     "cat <<EOF&&git status"; do
@@ -653,7 +653,33 @@ _no_match_in_clauses() {
     "{ bash; } <<EOF" \
     "(bash; cat) <<EOF" \
     "while read l; do sh -c \"\$l\"; done <<EOF" \
-    "x \"\$(bash <<EOF"; do
+    "x \"\$(bash <<EOF" \
+    "cat <<EOF || bash fallback.sh"; do
+    _heredoc_feeds_interpreter "$l" \
+      || { printf 'read as data: %s\n' "$l" >&2; return 1; }
+  done
+}
+
+# Review of PR #392: forms the first narrowing read as data although a shell
+# runs the body. The rest of the line after the delimiter always counts, and
+# anything before `<<` that cannot be split safely falls back to the
+# whole-line check.
+@test "_heredoc_feeds_interpreter: bodies a shell runs stay code (#392 review)" {
+  local l
+  for l in \
+    "cat <<'EOF' |& bash" \
+    "cat <<EOF | while read l; do bash -c \"\$l\"; done" \
+    "cat <<EOF | (cd /tmp && bash)" \
+    "cat <<EOF | { cd /tmp; bash; }" \
+    "bash <(cat <<'EOF'" \
+    "eval \$(cat <<'EOF'" \
+    "bash <(echo; cat <<'EOF'" \
+    "bash \`echo -s\` <<'EOF'" \
+    "bash >| out.log <<'EOF'" \
+    "bash x\\; <<'EOF'" \
+    "cat > s.sh <<'EOF' && bash s.sh" \
+    "cat > s.sh <<'EOF'; bash s.sh" \
+    "{ x; } ; cat <<EOF | bash"; do
     _heredoc_feeds_interpreter "$l" \
       || { printf 'read as data: %s\n' "$l" >&2; return 1; }
   done

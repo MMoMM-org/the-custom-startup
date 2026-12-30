@@ -347,6 +347,20 @@ load 'lib/helpers'
   _assert_deny_for_rule "FORCE_BRANCH_DELETE"
 }
 
+@test "#392 review: a heredoc into bash through process substitution is refused" {
+  local cmd
+  cmd="$(printf "bash <(cat <<'EOF'\ngit branch -D old\nEOF\n)")"
+  run _run_hook_with_cmd "$cmd"
+  _assert_deny_for_rule "FORCE_BRANCH_DELETE"
+}
+
+@test "#392 review: a script written by a heredoc and run on the same line is refused" {
+  local cmd
+  cmd="$(printf "cat > s.sh <<'EOF' && bash s.sh\ngit branch -D old\nEOF")"
+  run _run_hook_with_cmd "$cmd"
+  _assert_deny_for_rule "FORCE_BRANCH_DELETE"
+}
+
 @test "NO_VERIFY: negative — heredoc body mentioning -n is allowed (user report)" {
   # Real user report: `git commit -m "$(cat <<'EOF' …body with -n,… EOF)"`
   # tripped NO_VERIFY because the body text reached the regex. With the

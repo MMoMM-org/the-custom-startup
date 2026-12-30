@@ -271,17 +271,20 @@ _git_ops_strip_heredocs() {
 #   True (0) iff the first heredoc opened on <opener-line> feeds an
 #   interpreter, so its body is code (#385).
 #
-#   Only the command that receives the heredoc counts: the text after the last
-#   separator before `<<`, plus its pipeline after the delimiter (`cat <<EOF |
-#   bash` runs the body too). A `sed -i … &&` earlier on the line no longer
-#   keeps a `cat >> file <<'EOF'` body in scope, and neither does a file
-#   extension (`cat > notes.sh <<'EOF'`): `.` is no word boundary for an
-#   interpreter name, `/` is (`/bin/bash <<EOF`).
+#   The one narrowing against the whole-line check that came before #385:
+#   commands before the last `;`, `&`, `&&` or `||` ahead of `<<` do not
+#   count, so a `sed -i … &&` earlier on the line no longer keeps a
+#   `cat >> file <<'EOF'` body in scope. Everything after the delimiter still
+#   counts, to the end of the line (`| bash`, `|& bash`, `| (cd x && bash)`,
+#   `> s.sh && bash s.sh`). A file extension is no interpreter
+#   (`cat > notes.sh <<'EOF'`): `.` is no word boundary for the name, `/` is
+#   (`/bin/bash <<EOF`).
 #
-#   Ambiguous lines fall back to the whole-line check that came before #385:
-#   a quote left open (`x "$(bash <<EOF`), or a compound command receiving the
-#   heredoc (`{ bash; } <<EOF`, `(bash; cat) <<EOF`, `done <<EOF`), whose
-#   inner commands read it.
+#   The narrowing fails closed: any line it cannot split safely falls back to
+#   the whole-line check. That is a quote left open (`x "$(bash <<EOF`), any
+#   `( ) { }`, backtick or backslash before `<<` (`bash <(cat <<EOF`,
+#   `{ bash; } <<EOF`, `bash x\; <<EOF`), or a receiving command that starts
+#   with `done`, `fi` or `esac`, whose inner commands read the body.
 #
 #   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
 #   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
@@ -319,20 +322,26 @@ _git_ops_heredoc_feeds_interpreter() {
     [[ "$line" =~ $wide ]]
     return
   fi
-  out="${out//>&/  }"
-  out="${out//<&/  }"
-  out="${out//&>/  }"
   pre="${out%%"$NL"*}"
   post="${out#*"$NL"}"
-  pre="${pre##*[;|&(\`]}"
-  case "${pre#"${pre%%[![:space:]]*}"}" in
-    *"}"* | *")"* | done* | fi* | esac*)
+  case "$pre" in
+    *[\(\)\{\}\`\\]*)
       [[ "$line" =~ $wide ]]
       return
       ;;
   esac
-  post="${post%%"||"*}"
-  post="${post%%[;&]*}"
+  # A redirect's `&` (`2>&1`, `<&3`, `&>f`) separates nothing.
+  pre="${pre//>&/  }"
+  pre="${pre//<&/  }"
+  pre="${pre//&>/  }"
+  pre="${pre//||/;}"
+  pre="${pre##*[;&]}"
+  case "${pre#"${pre%%[![:space:]]*}"}" in
+    done* | fi* | esac*)
+      [[ "$line" =~ $wide ]]
+      return
+      ;;
+  esac
   [[ "$pre $post" =~ $re ]]
 }
 

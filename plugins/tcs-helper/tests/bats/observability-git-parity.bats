@@ -69,6 +69,12 @@ DRIVER_EOF
   CASES+=("{ bash; } <<EOF${NL}git reset --hard${NL}EOF")
   CASES+=("(bash; cat) <<EOF${NL}git reset --hard${NL}EOF")
   CASES+=("x \"\$(bash <<EOF${NL}git reset --hard${NL}EOF${NL})\"")
+  # Review of PR #392: a shell runs these bodies, so they stay code.
+  CASES+=("cat <<'EOF' |& bash${NL}git reset --hard${NL}EOF")
+  CASES+=("cat <<EOF | (cd /tmp && bash)${NL}git reset --hard${NL}EOF")
+  CASES+=("bash <(cat <<'EOF'${NL}git reset --hard${NL}EOF${NL})")
+  CASES+=("bash \`echo -s\` <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("cat > s.sh <<'EOF' && bash s.sh${NL}git reset --hard${NL}EOF")
   # Delimiter parsing: operator glued to the delimiter, double-quoted delimiter
   # (a command AFTER the terminator shows whether the terminator was matched).
   CASES+=("cat <<EOF|grep x${NL}git reset --hard${NL}EOF${NL}git push")
