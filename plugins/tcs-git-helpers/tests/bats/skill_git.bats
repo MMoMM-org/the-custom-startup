@@ -131,6 +131,8 @@ _section() {
 @test "git-side section names the default protected branches and their variable" {
   local section
   section="$(_section "Git-side refusals")"
+  _has "$section" 'main'
+  _has "$section" 'master'
   _has "$section" 'production'
   _has "$section" 'release'
   _has "$section" 'TCS_PROTECTED_BRANCHES'

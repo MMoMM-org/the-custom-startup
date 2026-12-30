@@ -9,17 +9,20 @@
   overrides, and the refusals that come from the repo's `.githooks/` and from the Edit tools. A
   refusal now points to it, so Claude finds the allowed form instead of retrying the refused one.
 - **A drift test fails when the guards and the docs disagree (#351).** `rule_docs_drift.bats` reads
-  the rule IDs and override names from the guard scripts and fails when the skill or a reference
-  names one that does not exist, or leaves one out.
+  the rule IDs from the guard scripts and fails when the skill or a reference names a rule or
+  override that does not exist, or when the skill leaves a rule out.
 
 ### Changed
 
-- **Refusals name the skill on their first line (#351).** `block-bad-git-ops.sh` ends the first
-  line with ` — compliant forms: /tcs-git-helpers:git`; `worktree-exit-guard.sh`,
-  `pre-edit-branch-check.sh` and `protect-git-internals.sh` append ` See /tcs-git-helpers:git.`.
-- **`SANDBOX_CHAINED_GIT` gets advice of its own (#351, #386).** A prefix such as `cd <repo> &&`
-  keeps the command sandboxed, so the override does not help there; it applies only in a session
-  that does not run in the sandbox. The near-miss hint is now rule-aware.
+- **Refusals point to the skill (#351).** `block-bad-git-ops.sh` and `worktree-exit-guard.sh` end
+  the first line with ` — compliant forms: /tcs-git-helpers:git`; `pre-edit-branch-check.sh` and
+  `protect-git-internals.sh` append ` See /tcs-git-helpers:git.` to their single-line reason.
+- **`SANDBOX_CHAINED_GIT` gets advice of its own (#351, #386).** In a sandboxed session the
+  override prefix is itself a chain, so the command stays sandboxed and the override does not
+  help; it applies only in a session that does not run in the sandbox. The refusal names what
+  works instead: the bare command alone, a push without `-u`, or `--no-track` after `-c <branch>`.
+  The "override token present but not applied" hint is rule-aware too: for this rule it no longer
+  calls a leading `cd <path> &&` fine.
 - **The References line cites the fired rule's own reference (#351).** The three defaults are
   used only when no reference is mapped to the rule; a command that fires two rules lists only
   the mapped ones.
