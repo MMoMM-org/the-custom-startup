@@ -7,10 +7,11 @@
 - **`/tcs-git-helpers:git` skill (#351).** One file with the compliant form for every git command
   the guards refuse (push, commit, merge, reset, branch delete and the rest), the single-shot
   overrides, and the refusals that come from the repo's `.githooks/` and from the Edit tools. A
-  refusal now points to it, so Claude finds the allowed form instead of retrying the refused one.
+  guard refusal now points to it, so Claude finds the allowed form instead of retrying the refused one.
 - **A drift test fails when the guards and the docs disagree (#351).** `rule_docs_drift.bats` reads
-  the rule IDs from the guard scripts and fails when the skill or a reference names a rule or
-  override that does not exist, or when the skill leaves a rule out.
+  the rule IDs from the guard scripts and fails when the skill leaves a rule out, when the skill's
+  action table or a bracketed `[RULE_ID]` in a reference names a rule the guards do not emit, or
+  when the skill or a reference names a `CLAUDE_ALLOW_*` override that does not exist.
 
 ### Changed
 
@@ -23,8 +24,8 @@
   works instead: the bare command alone, a push without `-u`, or `--no-track` after `-c <branch>`.
   The "override token present but not applied" hint is rule-aware too: for this rule it no longer
   calls a leading `cd <path> &&` fine.
-- **The References line cites the fired rule's own reference (#351).** The three defaults are
-  used only when no reference is mapped to the rule; a command that fires two rules lists only
+- **The References line cites the fired rules' own references (#351).** The three defaults are
+  used only when no fired rule has a mapped reference; a command that fires two rules lists only
   the mapped ones.
 - **Reference fix (#351).** `references/stale-branch-cleanup.md` named the wrong override for a
   forced branch delete; it is `CLAUDE_ALLOW_FORCE_BRANCH_DELETE`.
@@ -32,9 +33,11 @@
 ### Known issues
 
 - Heredoc text that contains a git command is refused as if it were run (#385).
-- The override prefix against `SANDBOX_CHAINED_GIT` is tracked in #386.
-- Two references and the `pre-commit` template advise `git restore --staged`, which
-  `DESTRUCTIVE_RESTORE` refuses (#387).
+- An override prefix cannot combine with a command that writes `.git/config`
+  (`SANDBOX_CHAINED_GIT`, #386).
+- Three places advise a `git restore` form that `DESTRUCTIVE_RESTORE` refuses (#387):
+  `references/working-tree-hygiene.md` and the `pre-commit` template advise `git restore --staged`,
+  and `references/destructive-ops.md` advises `git restore --source=<ref> --worktree <path>`.
 
 ## [2.7.10] - 2026-12-27
 
