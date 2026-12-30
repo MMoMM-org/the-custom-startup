@@ -125,15 +125,18 @@ _section() {
 @test "README Skills table lists /tcs-git-helpers:git" {
   local row
   row="$(grep -F '| `/tcs-git-helpers:git` |' "${PLUGIN_ROOT}/README.md" || true)"
-  _has "$row" '/tcs-git-helpers:git'
+  [ -n "$row" ]
 }
 
-@test "git-side section names the default protected branches and their variable" {
-  local section
-  section="$(_section "Git-side refusals")"
-  _has "$section" 'main'
-  _has "$section" 'master'
-  _has "$section" 'production'
-  _has "$section" 'release'
-  _has "$section" 'TCS_PROTECTED_BRANCHES'
+@test "protected-branch bullet names the default protected branches and their variable" {
+  local bullet
+  # Only the bullet: the section also holds `origin/main`, which would
+  # satisfy a bare 'main' probe.
+  bullet="$(_section "Git-side refusals" \
+              | grep -F -- '- Commit on a protected branch' || true)"
+  _has "$bullet" '`main`'
+  _has "$bullet" '`master`'
+  _has "$bullet" '`production`'
+  _has "$bullet" '`release`'
+  _has "$bullet" '`TCS_PROTECTED_BRANCHES`'
 }
