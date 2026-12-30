@@ -8,11 +8,15 @@
   a heredoc body in scope because an interpreter reads it scanned the whole opener line. A `sed`
   earlier on the line (`sed -i … && cat >> notes.md <<'EOF'`) or a file extension
   (`cat > notes.sh <<'EOF'`) kept a data body in scope, and git text in it was refused like a
-  command. `_heredoc_feeds_interpreter` now drops only the commands before the last `;`, `&`, `&&`
-  or `||` ahead of `<<`. The rest of the line after the delimiter still counts (`| bash`,
-  `|& bash`, `> s.sh && bash s.sh`), and a line it cannot split safely falls back to the
-  whole-line check: an open quote, or `( ) { }`, a backtick or a backslash before `<<`
-  (`bash <(cat <<EOF`, `{ …; } <<EOF`), or a receiving `done`/`fi`/`esac`.
+  command. `_heredoc_feeds_interpreter` now drops only the commands before the last `;`, `&&` or
+  `||` ahead of `<<`, and the `.sh` of a file name in the receiving command. Everything else is
+  checked on the raw text as before: the rest of the line after the delimiter (`| bash`,
+  `> s.sh && ./s.sh`), interpreter names inside quotes (`ssh host 'bash -s' <<EOF`), and commands
+  before a single `&`. A line it cannot split safely falls back to the whole-line check: an open
+  quote, or `( ) { }`, a backtick or a backslash before `<<` (`bash <(cat <<EOF`,
+  `{ …; } <<EOF`), or a receiving `done`/`fi`/`esac`.
+- **`source` and `.` count as interpreters (#385).** `source /dev/stdin <<EOF` and
+  `source <(cat <<EOF` run the body; before, it was read as data.
 - **A heredoc into a group or subshell is code (#385).** `{ bash; } <<EOF` and `(bash; cat) <<EOF`
   were read as data, because a name followed by `;` or `)` was not taken as an interpreter.
 

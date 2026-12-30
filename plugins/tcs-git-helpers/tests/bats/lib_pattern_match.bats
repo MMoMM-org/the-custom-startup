@@ -679,7 +679,17 @@ _no_match_in_clauses() {
     "bash x\\; <<'EOF'" \
     "cat > s.sh <<'EOF' && bash s.sh" \
     "cat > s.sh <<'EOF'; bash s.sh" \
-    "{ x; } ; cat <<EOF | bash"; do
+    "{ x; } ; cat <<EOF | bash" \
+    "cat > s.sh <<'EOF' && ./s.sh" \
+    "cat > s.sh <<'EOF' && source s.sh" \
+    "cat > s.sh <<'EOF'; . s.sh" \
+    "ssh host 'bash -s' <<'EOF'" \
+    "ssh host \"cd /x; bash\" <<'EOF'" \
+    "ssh host 'bash' <<'EOF'" \
+    "bash fifo & cat > fifo <<'EOF'" \
+    "cat <<EOF \\\" | bash" \
+    "source /dev/stdin <<'EOF'" \
+    ". /dev/stdin <<'EOF'"; do
     _heredoc_feeds_interpreter "$l" \
       || { printf 'read as data: %s\n' "$l" >&2; return 1; }
   done

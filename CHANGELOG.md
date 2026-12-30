@@ -34,10 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails when a refusal and the skill name different references for the same rule.
 - **Git text in a heredoc written to a file is no longer refused (#385).** `cat >> notes.md
   <<'EOF'` after a `sed` on the same line, or `cat > notes.sh <<'EOF'`, kept the body in scope and
-  a git command named in it was refused. Now commands before the last `;` or `&&` ahead of the
-  heredoc no longer decide whether its body is code; a heredoc fed to a shell, piped into one or
-  written to a script that the same line runs is still checked, and so,
-  newly, is one fed to `{ …; }` or `( … )`. Observability's copy of the check follows.
+  a git command named in it was refused. Now commands before the last `;`, `&&` or `||` ahead of
+  the heredoc, and a `.sh` file name it is written to, no longer decide whether its body is code;
+  an interpreter that receives it or is named later on the line is still checked
+  (`| bash`, `ssh host 'bash -s'`, `> s.sh && ./s.sh`), and so, newly, is one fed to `{ …; }`,
+  `( … )` or `source`. Observability's copy of the check follows.
 
 ## [Unreleased] — background check-in observability
 

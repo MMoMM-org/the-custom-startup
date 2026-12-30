@@ -268,32 +268,37 @@ _git_ops_strip_heredocs() {
 }
 
 # _git_ops_heredoc_feeds_interpreter <opener-line>
-#   True (0) iff the first heredoc opened on <opener-line> feeds an
+#   True (0) iff the first heredoc opened on <opener-line> may feed an
 #   interpreter, so its body is code (#385).
 #
 #   The one narrowing against the whole-line check that came before #385:
-#   commands before the last `;`, `&`, `&&` or `||` ahead of `<<` do not
-#   count, so a `sed -i … &&` earlier on the line no longer keeps a
-#   `cat >> file <<'EOF'` body in scope. Everything after the delimiter still
-#   counts, to the end of the line (`| bash`, `|& bash`, `| (cd x && bash)`,
-#   `> s.sh && bash s.sh`). A file extension is no interpreter
-#   (`cat > notes.sh <<'EOF'`): `.` is no word boundary for the name, `/` is
-#   (`/bin/bash <<EOF`).
+#   commands before the last `;`, `&&` or `||` ahead of `<<` do not count, so
+#   a `sed -i … &&` earlier on the line no longer keeps a
+#   `cat >> file <<'EOF'` body in scope. A file extension in the receiving
+#   command is no interpreter either (`cat > notes.sh <<'EOF'`): there `.` is
+#   no word boundary for the name, `/` is (`/bin/bash <<EOF`).
 #
-#   The narrowing fails closed: any line it cannot split safely falls back to
-#   the whole-line check. That is a quote left open (`x "$(bash <<EOF`), any
-#   `( ) { }`, backtick or backslash before `<<` (`bash <(cat <<EOF`,
-#   `{ bash; } <<EOF`, `bash x\; <<EOF`), or a receiving command that starts
-#   with `done`, `fi` or `esac`, whose inner commands read the body.
+#   Everything else is checked as before #385, on the raw text:
+#   - the rest of the line after the delimiter, `.sh` names included
+#     (`| bash`, `> s.sh && ./s.sh`, `; . s.sh`);
+#   - an interpreter named inside quotes (`ssh host 'bash -s' <<EOF`): only
+#     the separators in quoted text are neutralised, never the names;
+#   - a single `&` is no cut (`bash fifo & cat > fifo <<EOF`).
+#   A line that cannot be split safely falls back to the whole-line check: a
+#   quote left open (`x "$(bash <<EOF`), any `( ) { }`, backtick or backslash
+#   outside quotes before `<<` (`bash <(cat <<EOF`, `{ bash; } <<EOF`,
+#   `bash x\; <<EOF`), or a receiving `done`, `fi` or `esac`.
 #
 #   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
 #   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
+#   `source` and `.` count: `source /dev/stdin <<EOF` runs the body.
 #
 #   bash 3.2 compatible.
 _git_ops_heredoc_feeds_interpreter() {
-  local line="$1" pre rest word post s chunk out="" q="" NL=$'\n'
-  # The name ends at a space or an operator: `{ bash; }` and `(sh)` run it too.
-  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:];|&)}]|$)'
+  local line="$1" pre rest word post s chunk run out="" q=""
+  # The name ends at a space, an operator or a closing quote: `{ bash; }`,
+  # `(sh)` and `'bash'` run it too.
+  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval|source|\.)([[:space:];|&)}"'"'"']|$)'
   local re="(^|[^[:alnum:]_.])${names}"
   local wide="(^|[^[:alnum:]_])${names}"
   pre="${line%%<<*}"
@@ -302,10 +307,14 @@ _git_ops_heredoc_feeds_interpreter() {
   rest="${rest#"${rest%%[![:space:]]*}"}"
   word="${rest%%[[:space:]<>|;&\)]*}"
   post="${rest#"$word"}"
-  # Blank quoted text, so a separator or a name inside quotes counts for nothing.
-  # Consumes whole runs, never one character per step: `${s:i:1}` rescans from
-  # the start and made the old _git_ops_strip_quoted quadratic (spec 021 T1.5).
-  s="${pre}${NL}${post}"
+  if [[ "$post" =~ $wide ]]; then
+    return 0
+  fi
+  # Neutralise the separators inside quoted text, keeping its words, so a
+  # quoted `;` is no cut and a quoted `bash` still counts. Consumes whole
+  # runs, never one character per step: `${s:i:1}` rescans from the start and
+  # made the old _git_ops_strip_quoted quadratic (spec 021 T1.5).
+  s="$pre"
   while :; do
     chunk="${s%%[\"\']*}"
     out="${out}${chunk}"
@@ -314,7 +323,12 @@ _git_ops_heredoc_feeds_interpreter() {
     q="${s:0:1}"
     s="${s:1}"
     case "$s" in
-      *"$q"*) s="${s#*"$q"}"; out="${out} "; q="" ;;
+      *"$q"*)
+        run="${s%%"$q"*}"
+        s="${s#*"$q"}"
+        out="${out}${q}${run//[;&|(){\}\`\\]/ }${q}"
+        q=""
+        ;;
       *) break ;;
     esac
   done
@@ -322,27 +336,22 @@ _git_ops_heredoc_feeds_interpreter() {
     [[ "$line" =~ $wide ]]
     return
   fi
-  pre="${out%%"$NL"*}"
-  post="${out#*"$NL"}"
-  case "$pre" in
+  case "$out" in
     *[\(\)\{\}\`\\]*)
       [[ "$line" =~ $wide ]]
       return
       ;;
   esac
-  # A redirect's `&` (`2>&1`, `<&3`, `&>f`) separates nothing.
-  pre="${pre//>&/  }"
-  pre="${pre//<&/  }"
-  pre="${pre//&>/  }"
-  pre="${pre//||/;}"
-  pre="${pre##*[;&]}"
-  case "${pre#"${pre%%[![:space:]]*}"}" in
+  out="${out//&&/;}"
+  out="${out//||/;}"
+  out="${out##*;}"
+  case "${out#"${out%%[![:space:]]*}"}" in
     done* | fi* | esac*)
       [[ "$line" =~ $wide ]]
       return
       ;;
   esac
-  [[ "$pre $post" =~ $re ]]
+  [[ "$out" =~ $re ]]
 }
 
 # _git_ops_has_shell_executor <stripped-command>
