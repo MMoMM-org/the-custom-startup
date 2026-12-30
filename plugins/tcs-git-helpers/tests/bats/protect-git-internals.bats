@@ -113,6 +113,16 @@ _invoke_hook() {
     | grep -qF "$REPO/.git/config"
 }
 
+@test "denial reason names the git skill once, at the end (spec 031)" {
+  run _invoke_hook Edit "$REPO/.git/config"
+  [ "$status" -eq 0 ]
+  reason="$(printf '%s' "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  _has "$reason" "(per ADR-11). See /tcs-git-helpers:git."
+  [ "${reason%See /tcs-git-helpers:git.}" != "$reason" ]
+  count="$(printf '%s' "$reason" | grep -oF 'See /tcs-git-helpers:git.' | wc -l | tr -d ' ')"
+  [ "$count" -eq 1 ]
+}
+
 # ----------------------------------------------------------------------
 # Sentinel set — sensitive paths allowed (ADR-11 setup-skill case)
 # ----------------------------------------------------------------------

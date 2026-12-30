@@ -117,7 +117,7 @@ fi
 case "$BRANCH" in
     main|master)
         REL_PATH="${FILE_PATH#"$REPO_DIR"/}"
-        REASON="Refusing to ${TOOL} '${REL_PATH}' on '${BRANCH}'. Create a feature branch first (git checkout -b feat/<name>). Gitignored paths are exempt. Override for the whole session by relaunching Claude with CLAUDE_ALLOW_MAIN_EDITS=1."
+        REASON="Refusing to ${TOOL} '${REL_PATH}' on '${BRANCH}'. Create a feature branch first (git checkout -b feat/<name>). Gitignored paths are exempt. Override for the whole session by relaunching Claude with CLAUDE_ALLOW_MAIN_EDITS=1. See /tcs-git-helpers:git."
         # `|| true` keeps fail-open under `set -e` if jq fails to emit. The
         # deny is dropped silently — Claude Code sees an exit-0 with no JSON
         # and allows the edit. The user-global block-main-edits.sh runs

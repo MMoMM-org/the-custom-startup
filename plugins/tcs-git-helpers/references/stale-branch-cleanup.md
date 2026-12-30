@@ -120,7 +120,7 @@ git branch -d <branch> 2>/dev/null \
 ```
 
 If `-d` still refuses and the PR is genuinely squash-merged, the override
-(`CLAUDE_ALLOW_BRANCH_FORCE_DELETE=1`) for `-D` is single-shot. Use it
+(`CLAUDE_ALLOW_FORCE_BRANCH_DELETE=1`) for `-D` is single-shot. Use it
 only after confirming the PR is merged.
 
 **Remote cleanup:**

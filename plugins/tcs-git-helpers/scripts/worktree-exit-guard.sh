@@ -208,7 +208,7 @@ fi
 # Reason fits in ≤15 lines per EC1: 1 header + ≤4 bullets + 1 options line.
 # --------------------------------------------------------------------------
 
-REASON="Cannot exit worktree:"
+REASON="Cannot exit worktree: — compliant forms: /tcs-git-helpers:git"
 
 if [ "$MODIFIED_COUNT" -gt 0 ]; then
   noun="files"; [ "$MODIFIED_COUNT" -eq 1 ] && noun="file"

@@ -158,10 +158,40 @@ _ensure_branch_state() {
   return 0
 }
 
+# Override advice that is true for the rule that fired (spec 031, F2). In a
+# sandboxed session a prefix keeps SANDBOX_CHAINED_GIT's command sandboxed, so
+# its advice names when the override helps and what works instead.
+_override_advice() {
+  case "$1" in
+    SANDBOX_CHAINED_GIT)
+      printf '%s' "(a prefix keeps it sandboxed: use CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1 only if this session runs unsandboxed. Run the bare command alone from a shell already in the repo; from another dir push without -u, or put --no-track after -c <branch>)" ;;
+    *)
+      printf '%s' "(override: prefix the command with CLAUDE_ALLOW_${1}=1)" ;;
+  esac
+}
+
+# The reference file under references/ that explains a rule (spec 031, F4).
+# Prints nothing for a rule without its own reference.
+_reference_for() {
+  case "$1" in
+    SANDBOX_*|HOOKSPATH_OVERRIDE)
+      printf '%s' "sandbox-and-git-config.md" ;;
+    FORCE_PUSH)
+      printf '%s' "force-push-safety.md" ;;
+    PUSH_TO_CLOSED_PR|RESUME_MERGED_BRANCH)
+      printf '%s' "squash-merge-trap.md" ;;
+    BRANCH_FROM_UNFINISHED)
+      printf '%s' "branch-lifecycle.md" ;;
+    RESET_HARD|CLEAN_FORCE|DESTRUCTIVE_*|STASH_DESTROY|REFLOG_EXPIRE|FORCE_BRANCH_DELETE|REMOTE_BRANCH_DELETE)
+      printf '%s' "destructive-ops.md" ;;
+  esac
+}
+
 # Append a denial reason to the cascading-denial accumulator. Always 0.
 _record_deny() {
-  local rule="$1" msg="$2"
-  DENY_REASONS+=("[${rule}] ${msg} (override: prefix the command with CLAUDE_ALLOW_${rule}=1)")
+  local rule="$1" msg="$2" advice
+  advice="$(_override_advice "$rule")"
+  DENY_REASONS+=("[${rule}] ${msg} ${advice}")
   return 0
 }
 
@@ -207,18 +237,43 @@ _maybe_check_setup_sentinel() {
 # for safe escaping; falls back to manual escape otherwise.
 _emit_permission_decision_deny() {
   local n=${#DENY_REASONS[@]} i body
-  body="tcs-git-helpers DENIED: ${n} rule(s) matched"
+  body="tcs-git-helpers DENIED: ${n} rule(s) matched — compliant forms: /tcs-git-helpers:git"
   for ((i = 0; i < n; i++)); do
     body="${body}"$'\n'"  - ${DENY_REASONS[$i]}"
   done
   local plugin_root="${CLAUDE_PLUGIN_ROOT:-tcs-git-helpers}"
-  body="${body}"$'\n'"References: ${plugin_root}/references/destructive-ops.md, ${plugin_root}/references/force-push-safety.md, ${plugin_root}/references/sandbox-and-git-config.md"
+  # The matched rules' own references, each once, first-matched first; the
+  # three defaults only when none of them has one (spec 031, F4).
+  local rule ref refs="" seen=" "
+  for ((i = 0; i < n; i++)); do
+    rule="${DENY_REASONS[$i]#\[}"
+    rule="${rule%%\]*}"
+    ref="$(_reference_for "$rule")"
+    [ -n "$ref" ] || continue
+    case "$seen" in *" $ref "*) continue ;; esac
+    seen="${seen}${ref} "
+    refs="${refs:+${refs}, }${plugin_root}/references/${ref}"
+  done
+  if [ -z "$refs" ]; then
+    refs="${plugin_root}/references/destructive-ops.md, ${plugin_root}/references/force-push-safety.md, ${plugin_root}/references/sandbox-and-git-config.md"
+  fi
+  body="${body}"$'\n'"References: ${refs}"
   body="${body}"$'\n'"Master override: CLAUDE_ALLOW_GIT_BAD_OPS=1 (loud warn; granular preferred)"
 
   # #42 near-miss hint: an override token is present in the command but was not
   # applied — almost always because it sits mid-command instead of first.
+  # A leading cd keeps SANDBOX_CHAINED_GIT's command chained, so its hint
+  # must not call that form fine (spec 031, F2).
   if [[ "${CMD:-}" =~ CLAUDE_ALLOW_[A-Z_]+=1 ]]; then
-    body="${body}"$'\n'"⚠ Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token (a leading 'cd <path> &&' is fine), not mid-command."
+    local sandbox_chained=0
+    for ((i = 0; i < n; i++)); do
+      case "${DENY_REASONS[$i]}" in "[SANDBOX_CHAINED_GIT]"*) sandbox_chained=1 ;; esac
+    done
+    if [ "$sandbox_chained" -eq 1 ]; then
+      body="${body}"$'\n'"⚠ Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token, not mid-command; for SANDBOX_CHAINED_GIT, in a sandboxed session neither a prefix nor a leading cd works for this command: run it alone."
+    else
+      body="${body}"$'\n'"⚠ Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token (a leading 'cd <path> &&' is fine), not mid-command."
+    fi
   fi
 
   # Cap at 15 lines per SDD §Quality Requirements / EC1.
@@ -675,7 +730,7 @@ _check_merge_with_findings() {
   case "$summary" in
     *"running check"*) msg="${msg}; wait for the checks with gh pr checks ${number} --watch" ;;
   esac
-  msg="${msg} (override: prefix the command with CLAUDE_ALLOW_${rule}=1)"
+  msg="${msg} $(_override_advice "$rule")"
   more=0
   while IFS= read -r line; do
     if [ "$n" -lt 5 ]; then

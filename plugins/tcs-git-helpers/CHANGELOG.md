@@ -1,5 +1,44 @@
 # Changelog
 
+## [2.8.0] - 2026-12-30
+
+### Added
+
+- **`/tcs-git-helpers:git` skill (#351).** One file with the compliant form for every git command
+  the guards refuse (push, commit, merge, reset, branch delete and the rest), the single-shot
+  overrides, and the refusals that come from the repo's `.githooks/` and from the Edit tools. A
+  guard refusal now points to it, so Claude finds the allowed form instead of retrying the refused one.
+- **A drift test fails when the guards and the docs disagree (#351).** `rule_docs_drift.bats` reads
+  the rule IDs from the guard scripts and fails when the skill leaves a rule out, when the skill's
+  action table or a bracketed `[RULE_ID]` in a reference names a rule the guards do not emit, or
+  when the skill or a reference names a `CLAUDE_ALLOW_*` override that does not exist.
+
+### Changed
+
+- **Refusals point to the skill (#351).** `block-bad-git-ops.sh` and `worktree-exit-guard.sh` end
+  the first line with ` — compliant forms: /tcs-git-helpers:git`; `pre-edit-branch-check.sh` and
+  `protect-git-internals.sh` append ` See /tcs-git-helpers:git.` to their single-line reason.
+- **`SANDBOX_CHAINED_GIT` gets advice of its own (#351, #386).** In a sandboxed session the
+  override prefix is itself a chain, so the command stays sandboxed and the override does not
+  help; it applies only in a session that does not run in the sandbox. The refusal names what
+  works instead: the bare command alone, a push without `-u`, or `--no-track` after `-c <branch>`.
+  The "override token present but not applied" hint is rule-aware too: for this rule it no longer
+  calls a leading `cd <path> &&` fine.
+- **The References line cites the fired rules' own references (#351).** The three defaults are
+  used only when no fired rule has a mapped reference; a command that fires two rules lists only
+  the mapped ones.
+- **Reference fix (#351).** `references/stale-branch-cleanup.md` named the wrong override for a
+  forced branch delete; it is `CLAUDE_ALLOW_FORCE_BRANCH_DELETE`.
+
+### Known issues
+
+- Heredoc text that contains a git command is refused as if it were run (#385).
+- An override prefix cannot combine with a command that writes `.git/config`
+  (`SANDBOX_CHAINED_GIT`, #386).
+- Three places advise a `git restore` form that `DESTRUCTIVE_RESTORE` refuses (#387):
+  `references/working-tree-hygiene.md` and the `pre-commit` template advise `git restore --staged`,
+  and `references/destructive-ops.md` advises `git restore --source=<ref> --worktree <path>`.
+
 ## [2.7.10] - 2026-12-27
 
 ### Fixed

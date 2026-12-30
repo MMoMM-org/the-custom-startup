@@ -183,6 +183,63 @@ git push -u origin feat'
   _allowed 'CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1 git push -u origin feat; echo "rc=$?"'
 }
 
+# --- refusal advice (spec 031, F2) ---------------------------------------------
+
+# $output mixes the hook's stderr notes with its JSON line; read the JSON only.
+_reason() {
+  printf '%s\n' "$output" | grep -F '"hookSpecificOutput"' \
+    | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+}
+
+@test "A1 the advice says when the override helps and what works instead" {
+  _template
+  _denied 'git push -u origin feat; echo "rc=$?"'
+  reason="$(_reason)"
+  _lacks "$reason" "(override: prefix the command with CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1)"
+  _has "$reason" "only if this session runs unsandboxed"
+  _has "$reason" "shell already in the repo"
+  _has "$reason" "without -u"
+  _has "$reason" "--no-track after -c"
+  _has "$reason" "Run it alone"
+}
+
+@test "A2 a misplaced override on this rule gets no 'cd is fine' hint" {
+  _template
+  _denied 'git push -u origin feat && CLAUDE_ALLOW_SANDBOX_CHAINED_GIT=1 echo done'
+  reason="$(_reason)"
+  _has "$reason" "Override token present but not applied"
+  _lacks "$reason" "a leading 'cd <path> &&' is fine"
+  _has "$reason" "in a sandboxed session neither a prefix nor a leading cd works"
+}
+
+@test "A3 a misplaced override on a non-sandbox rule keeps today's hint" {
+  _template
+  _hook 'git reset --hard && CLAUDE_ALLOW_RESET_HARD=1 echo done'
+  reason="$(_reason)"
+  _has "$reason" "[RESET_HARD]"
+  _lacks "$reason" "[$RULE]"
+  _has "$reason" "Override token present but not applied — put CLAUDE_ALLOW_<RULE>=1 as the command's first token (a leading 'cd <path> &&' is fine), not mid-command."
+}
+
+@test "A5 the refusal cites only sandbox-and-git-config.md (spec 031, F4)" {
+  _template
+  export CLAUDE_PLUGIN_ROOT="/r"
+  _denied 'git push -u origin feat; echo "rc=$?"'
+  [ "$(_reason | grep '^References: ')" = "References: /r/references/sandbox-and-git-config.md" ]
+}
+
+@test "A4 two rules: each line carries its own rule's advice" {
+  _template
+  _denied 'git reset --hard; git push -u origin feat'
+  reason="$(_reason)"
+  reset_line="$(printf '%s\n' "$reason" | grep -F '[RESET_HARD]')"
+  chain_line="$(printf '%s\n' "$reason" | grep -F "[$RULE]")"
+  _has "$reset_line" "(override: prefix the command with CLAUDE_ALLOW_RESET_HARD=1)"
+  _lacks "$reset_line" "only if this session runs unsandboxed"
+  _has "$chain_line" "only if this session runs unsandboxed"
+  _lacks "$chain_line" "(override: prefix the command with"
+}
+
 # --- lib ---------------------------------------------------------------------
 
 @test "L1 lib is shellcheck-clean" {

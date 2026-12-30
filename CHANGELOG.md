@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — git skill and rule-specific refusals
+
+### Added
+
+- **`/tcs-git-helpers:git`, the form each guard accepts (#351).** A short skill an agent reads
+  before committing, pushing, branching, merging or deleting a branch, and after a refusal: each
+  action, the guard rule that refuses it, and a command form that passes. It covers override
+  placement, the forms that work from a fresh shell (subagents), and the refusals from the git
+  hooks and the Edit tool.
+- **A drift test keeps the skill in step with the guards (#351).** It fails when the skill leaves
+  a rule out, or when the skill or a reference names a rule or a `CLAUDE_ALLOW_*` override that
+  does not exist.
+
+### Changed
+
+- **Refusals point to the skill and give advice that fits the rule (#351).** Every tcs-git-helpers
+  refusal names `/tcs-git-helpers:git`. `SANDBOX_CHAINED_GIT` no longer suggests a prefix override
+  as if it always worked, and a refusal cites the reference for the rule that fired.
+
 ## [Unreleased] — background check-in observability
 
 ### Added

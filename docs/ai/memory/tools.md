@@ -73,7 +73,7 @@
 - **A plugin updated mid-session runs its old version until `/reload-plugins`** — the skill preamble's base directory names the version that actually loaded. → Reload, then check that path before running an installer skill.
 - **In project rules `paths:` is the conditional key; `globs:` loads the rule always** (Claude Code 2.1.296). A path rule rides the Read result and agents mostly ignore it; `Explore` gets no always-loaded rules. → Use `paths:`.
 - **A CLI flag named `--force` cannot be run by Claude here** — the security pre-check hook blocks any `--force*` token, not only `git push --force`. → Name flags by what they do (`--discard-edits`).
-- **Test tooling is not on PATH in the dev container** — `bats: command not found`. → `./scripts/dev/test.sh` provisions pytest and bats into `.venv/` and runs both; call `.venv/bin/bats` directly for one file.
+- **Test tooling is not on PATH in the dev container** — `bats: command not found`. → `./scripts/dev/test.sh` puts pytest and bats in `.venv/` and runs both: the suite gate. A bats-only gate misses pytest regressions. One file: `.venv/bin/bats`.
 - **`timeout` does not exist on macOS or `macos-latest` runners** — `run timeout 5 …` exits 127 there, so the hang guard never runs. → Copy `_timeout` from `observability-timed-wrapper.bats` (perl fallback that forks).
 - **A `!` in a commit subject reaches git as `\!` under the Bash tool's zsh**, and the commit-msg hook rejects `feat\!:`. → Mark a breaking change with a `BREAKING CHANGE:` footer, not the `!` subject form.
 - **`json.dump` escapes non-ASCII by default** — a script that changes one field rewrites every line holding `ä` or `→` as `\uXXXX`. → Pass `ensure_ascii=False` and write a trailing newline.

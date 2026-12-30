@@ -235,6 +235,18 @@ _invoke_hook() {
   printf '%s' "$output" | grep -q 'CLAUDE_ALLOW_WORKTREE_EXIT_WITH_CHANGES'
 }
 
+@test "denial names the git skill once, on its first line (spec 031, ADR-5)" {
+  _make_repo all-four
+  run _invoke_hook "$MADE_REPO_PATH"
+  [ "$status" -eq 0 ]
+  reason="$(printf '%s\n' "$output" | grep -F '"hookSpecificOutput"' \
+    | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+  first="$(printf '%s\n' "$reason" | head -n 1)"
+  [ "$first" = "Cannot exit worktree: — compliant forms: /tcs-git-helpers:git" ]
+  count="$(printf '%s' "$reason" | grep -oF 'compliant forms: /tcs-git-helpers:git' | wc -l | tr -d ' ')"
+  [ "$count" -eq 1 ]
+}
+
 @test "denial response cites references/worktree-discipline.md (T5.6)" {
   # T5.6 spec compliance: every denial body must cite the relevant reference
   # doc so the user has a self-contained pointer to the rationale.
