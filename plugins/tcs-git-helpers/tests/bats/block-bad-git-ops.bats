@@ -915,13 +915,20 @@ _references_line() {
   [ "$(_references_line)" = "References: /r/references/destructive-ops.md" ]
 }
 
+@test "F4 NO_VERIFY cites only destructive-ops.md, not the three defaults (#390)" {
+  export CLAUDE_PLUGIN_ROOT="/r"
+  run _run_hook_with_cmd "git commit --no-verify -m wip"
+  _assert_deny_for_rule "NO_VERIFY"
+  [ "$(_references_line)" = "References: /r/references/destructive-ops.md" ]
+}
+
 @test "F4 every file _reference_for maps to exists under references/" {
   local body files f
   body="$(awk '/^_reference_for\(\)/ { p=1 } p { print } p && /^\}/ { exit }' \
     "$PLUGIN_ROOT/scripts/block-bad-git-ops.sh")"
   [ -n "$body" ]
-  files="$(printf '%s\n' "$body" | grep -oE '[a-z-]+\.md' | sort -u)"
-  [ "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" = "5" ]
+  files="$(printf '%s\n' "$body" | grep -oE '[A-Za-z-]+\.md' | sort -u)"
+  [ "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" = "6" ]
   for f in $files; do
     [ -f "$PLUGIN_ROOT/references/$f" ] \
       || { echo "mapped reference missing: references/$f" >&2; return 1; }

@@ -8,6 +8,8 @@
 #   T3  every CLAUDE_ALLOW_* name in SKILL.md and references/*.md is a valid
 #       override
 #   T4  the extractor itself finds the rules (non-empty, known members)
+#   T5  every rule of block-bad-git-ops.sh has a refusal reference, and it is
+#       one the skill's action table names for that rule (#390)
 #
 # The checks are functions that take paths, so the negative tests run them
 # against temp copies and assert that they fail and name the offender.
@@ -33,15 +35,19 @@ PLACEHOLDER_TOKENS=" RULE RULE_ID NAME "
 # Extractor and checks
 # ---------------------------------------------------------------------------
 
+# Args: script files. Prints the rule IDs they emit, one per line, sorted.
+_rules_in_files() {
+  {
+    grep -hoE '_maybe_deny [A-Z][A-Z_]+' "$@" | awk '{print $2}'
+    grep -hoE '_maybe_check_setup_sentinel [A-Z][A-Z_]+' "$@" | awk '{print $2}'
+    grep -hoE 'rule="[A-Z][A-Z_]+"' "$@" | sed -E 's/rule="([A-Z_]+)"/\1/'
+    grep -hoE '_check_and_consume_override "[A-Z][A-Z_]+"' "$@" | sed -E 's/.*"([A-Z_]+)"/\1/'
+  } | sort -u
+}
+
 # Args: scripts dir. Prints the emitted rule IDs, one per line, sorted.
 _rules_emitted() {
-  local d="$1"
-  {
-    grep -hoE '_maybe_deny [A-Z][A-Z_]+' "$d"/*.sh "$d"/lib/*.sh | awk '{print $2}'
-    grep -hoE '_maybe_check_setup_sentinel [A-Z][A-Z_]+' "$d"/*.sh "$d"/lib/*.sh | awk '{print $2}'
-    grep -hoE 'rule="[A-Z][A-Z_]+"' "$d"/*.sh "$d"/lib/*.sh | sed -E 's/rule="([A-Z_]+)"/\1/'
-    grep -hoE '_check_and_consume_override "[A-Z][A-Z_]+"' "$d"/*.sh "$d"/lib/*.sh | sed -E 's/.*"([A-Z_]+)"/\1/'
-  } | sort -u
+  _rules_in_files "$1"/*.sh "$1"/lib/*.sh
 }
 
 # Args: emitted-IDs list, token. True when the token is an emitted ID.
@@ -134,6 +140,46 @@ _check_overrides_valid() {
       printf '%s: unknown override %s\n' "$f" "$name"
       bad=1
     done
+  done
+  return "$bad"
+}
+
+# Args: SKILL.md, rule ID. Prints the reference file name (no path, no
+# anchor) of every action-table row whose Guard rule column names the rule.
+_action_table_refs_for() {
+  awk -F'|' -v rule="$2" '
+    /^\| *Action *\| *Guard rule *\|/ { in_table = 1; next }
+    in_table && !/^\|/ { in_table = 0 }
+    in_table && /^\|[-| ]+\|$/ { next }
+    in_table {
+      n = split($3, ids, ",")
+      for (i = 1; i <= n; i++) {
+        gsub(/^ +| +$/, "", ids[i])
+        if (ids[i] == rule && match($5, /references\/[^)#]+/))
+          print substr($5, RSTART + 11, RLENGTH - 11)
+      }
+    }
+  ' "$1"
+}
+
+# Args: guard script, SKILL.md. Prints "<rule>: ..." per rule the script
+# emits whose refusal reference is missing or differs from every action-table
+# row of that rule; fails when any is found (#390).
+_check_refusal_references_match_skill() {
+  local id ref table bad=0
+  eval "$(awk '/^_reference_for\(\)/ { p = 1 } p { print } p && /^\}/ { exit }' "$1")"
+  for id in $(_rules_in_files "$1"); do
+    ref=$(_reference_for "$id")
+    table=$(_action_table_refs_for "$2" "$id")
+    if [ -z "$ref" ]; then
+      printf '%s: no reference mapped (skill: %s)\n' "$id" "$(printf '%s' "$table" | tr '\n' ' ')"
+      bad=1
+    elif printf '%s\n' "$table" | grep -qxF -- "$ref"; then
+      continue
+    else
+      printf '%s: refusal cites %s, skill: %s\n' "$id" "$ref" "$(printf '%s' "$table" | tr '\n' ' ')"
+      bad=1
+    fi
   done
   return "$bad"
 }
@@ -257,4 +303,30 @@ _copy_docs() {
   [ "$status" -eq 0 ]
   run _is_valid_override "" "CLAUDE_ALLOW_FOO_<"
   [ "$status" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# T5 — the refusal's References line agrees with the skill's action table
+# ---------------------------------------------------------------------------
+
+@test "T5: every block-bad-git-ops rule cites the reference its action-table row names" {
+  run _check_refusal_references_match_skill "$SCRIPTS_DIR/block-bad-git-ops.sh" "$SKILL_MD"
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" >&2; return 1; }
+  [ -z "$output" ]
+}
+
+@test "T5: the action-table reference parser reads the Reference column" {
+  run _action_table_refs_for "$SKILL_MD" "SANDBOX_CHAINED_GIT"
+  [ "$status" -eq 0 ]
+  _has "$output" "sandbox-and-git-config.md"
+  _has "$output" "branch-lifecycle.md"
+  _lacks "$output" "#"
+}
+
+@test "T5 bites: a skill row pointing FORCE_PUSH elsewhere fails naming the rule" {
+  _copy_docs
+  sed -i.bak -E '/^\| [^|]+\| FORCE_PUSH \|/ s/force-push-safety\.md/destructive-ops.md/' "$TMP_SKILL"
+  run _check_refusal_references_match_skill "$SCRIPTS_DIR/block-bad-git-ops.sh" "$TMP_SKILL"
+  [ "$status" -ne 0 ]
+  _has "$output" "FORCE_PUSH: refusal cites force-push-safety.md, skill: destructive-ops.md"
 }

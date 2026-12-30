@@ -182,8 +182,10 @@ _reference_for() {
       printf '%s' "squash-merge-trap.md" ;;
     BRANCH_FROM_UNFINISHED)
       printf '%s' "branch-lifecycle.md" ;;
-    RESET_HARD|CLEAN_FORCE|DESTRUCTIVE_*|STASH_DESTROY|REFLOG_EXPIRE|FORCE_BRANCH_DELETE|REMOTE_BRANCH_DELETE)
+    RESET_HARD|CLEAN_FORCE|DESTRUCTIVE_*|STASH_DESTROY|REFLOG_EXPIRE|FORCE_BRANCH_DELETE|REMOTE_BRANCH_DELETE|NO_VERIFY)
       printf '%s' "destructive-ops.md" ;;
+    MERGE_WITH_FINDINGS)
+      printf '%s' "INDEX.md" ;;
   esac
 }
 
