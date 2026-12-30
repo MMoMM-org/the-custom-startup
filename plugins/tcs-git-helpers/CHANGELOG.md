@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.1] - 2026-12-30
+
+### Fixed
+
+- **`MERGE_WITH_FINDINGS` and `NO_VERIFY` refusals cite their own reference (#390).** Neither rule
+  had a mapping, so a refusal naming only them listed the three defaults (destructive-ops,
+  force-push-safety, sandbox-and-git-config). `MERGE_WITH_FINDINGS` now cites `INDEX.md` and
+  `NO_VERIFY` cites `destructive-ops.md`, the references the skill's action table names.
+- **A drift test keeps the refusal references in step with the skill (#390).** `rule_docs_drift.bats`
+  T5 fails when a rule of `block-bad-git-ops.sh` has no reference, or one that differs from every
+  action-table row for that rule.
+
 ## [2.8.0] - 2026-12-30
 
 ### Added

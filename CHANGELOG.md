@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refusal names `/tcs-git-helpers:git`. `SANDBOX_CHAINED_GIT` no longer suggests a prefix override
   as if it always worked, and a refusal cites the reference for the rule that fired.
 
+### Fixed
+
+- **Merge and `--no-verify` refusals cite the right reference (#390).** A refused `gh pr merge`
+  now points to the reference index, and a refused `--no-verify` to the destructive-operations
+  reference, as the skill does. Before, both listed three references that did not fit. A test now
+  fails when a refusal and the skill name different references for the same rule.
+
 ## [Unreleased] — background check-in observability
 
 ### Added
