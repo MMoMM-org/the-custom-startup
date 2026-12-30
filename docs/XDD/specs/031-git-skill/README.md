@@ -5,10 +5,10 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-29 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
-| **Last Updated** | 2026-12-29 |
+| **Last Updated** | 2026-12-30 |
 
 ## Documents
 
@@ -49,6 +49,11 @@
 | 2026-12-29 | Drift: AC-2.1 amended — 120-char first-line limit applies to multi-line refusals; edit guards keep the pointer at the end of their single line | User choice (recommended): spec update, no code change |
 | 2026-12-29 | Phase 2 complete (a415f7a3 skill, 0fbe6230 drift test + reference fix) | Suite gate: no new functional failures vs baseline; two perf-timing tests (nudge-hook p99, pre-push cache hit) fail on code unchanged since baseline — perf tests never gate (standards) |
 | 2026-12-29 | gh check by help text instead of a real PR | `gh pr create --help`: `--head` skips forking and pushing; opening a real PR would be outward-facing |
+| 2026-12-30 | Escalation T3.1: sonnet → opus | Two consecutive spec-compliance FAILs at sonnet (CHANGELOG bullets inaccurate against the code) |
+| 2026-12-30 | Phase 3 complete (d2300e44, c20b23e8, d247f120, a5acf80a; live walkthrough recorded in phase-3.md) | T3.1 needed three spec rounds (CHANGELOG bullets made accurate) and one quality round (test pinned to the protected-branch bullet) |
+| 2026-12-30 | Regressions found by pytest, fixed: denial-classifier source test (033e63cf), AGENTS.md skill name (80b5af4e) | The suite gate had used bats only; pytest is part of the full suite (`scripts/dev/test.sh`) |
+| 2026-12-30 | Final gate at 80b5af4e: bats 2231, no new failures vs baseline 3161a18a; pytest 5692 passed, 0 failed (baseline 0 failed) | Suite gate |
+| 2026-12-30 | Implementation complete | Branch feature/351-git-skill; tcs-git-helpers 2.8.0 requested via CHANGELOG heading; follow-ups #384, #385, #386, #387; PR pending |
 | 2026-12-29 | Model tier: hard | Classifier recommended hard (adr_count=5 >= 3; high_risks=2; novel_pattern=false). Accepted. |
 
 ## Context
