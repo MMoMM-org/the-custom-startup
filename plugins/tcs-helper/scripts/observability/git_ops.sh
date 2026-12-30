@@ -291,18 +291,18 @@ _git_ops_strip_heredocs() {
 #
 #   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
 #   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
-#   `source` counts (`source /dev/stdin <<EOF` runs the body), and so does
-#   `.` in command position.
+#   `source` and `.` count in command position (`source /dev/stdin <<EOF`
+#   runs the body).
 #
 #   bash 3.2 compatible.
 _git_ops_heredoc_feeds_interpreter() {
   local line="$1" pre rest word post s chunk run out="" q=""
-  # The name ends at a space, an operator or a closing quote: `{ bash; }`,
-  # `(sh)` and `'bash'` run it too.
-  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval|source)([[:space:];|&)}"'"'"']|$)'
-  # `.` is the source builtin only in command position: `jq .` and
-  # `git add .` are arguments.
-  local wide="(^|[^[:alnum:]_])${names}|(^|[;&|({\`])[[:space:]]*\.([[:space:]]|$)"
+  # The name ends at a space or an operator: `{ bash; }` and `(sh)` run it
+  # too. Not at a quote: `--title "run under bash"` names no interpreter.
+  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:];|&)}]|$)'
+  # `source` and `.` count only in command position: `jq .`, `git add .`
+  # and `--title "open source"` are arguments.
+  local wide="(^|[^[:alnum:]_])${names}|(^|[;&|({\`])[[:space:]]*(source|\.)([[:space:]]|$)"
   local bg
   pre="${line%%<<*}"
   rest="${line#*<<}"

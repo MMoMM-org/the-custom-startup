@@ -15,8 +15,8 @@
   command that starts with `done`/`fi`/`esac` or holds a `$` (`s=bash; $s <<EOF`), gets the
   whole-line check.
 - **`source` and `.` count as interpreters (#385).** `source /dev/stdin <<EOF` and
-  `source <(cat <<EOF` run the body; before, it was read as data. `.` counts in command position
-  only, so `jq . <<EOF` stays data.
+  `source <(cat <<EOF` run the body; before, it was read as data. Both count in command position
+  only, so `jq . <<EOF` and `--title "open source"` stay data.
 - **A heredoc into a group or subshell is code (#385).** `{ bash; } <<EOF` and `(bash; cat) <<EOF`
   were read as data, because a name followed by `;` or `)` was not taken as an interpreter.
 

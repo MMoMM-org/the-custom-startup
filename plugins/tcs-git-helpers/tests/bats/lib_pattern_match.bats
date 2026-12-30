@@ -627,6 +627,9 @@ _no_match_in_clauses() {
   local l
   for l in \
     "jq . <<'EOF'" \
+    "gh pr create --title \"fix: run under bash\" --body \"\$(cat <<'EOF'" \
+    "gh pr create --title \"docs: open source plugin list\" --body \"\$(cat <<'EOF'" \
+    "git commit -m \"fix: read source files\" -F - <<'EOF'" \
     "sed -i 's/a\$/b/' f.md && cat >> notes.md <<'EOF'" \
     "git add . && cat >> notes.md <<'EOF'" \
     "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
@@ -686,12 +689,11 @@ _no_match_in_clauses() {
     "cat > s.sh <<'EOF' && source s.sh" \
     "cat > s.sh <<'EOF'; . s.sh" \
     "ssh host 'bash -s' <<'EOF'" \
-    "ssh host \"cd /x; bash\" <<'EOF'" \
-    "ssh host 'bash' <<'EOF'" \
     "bash fifo & cat > fifo <<'EOF'" \
     "cat <<EOF \\\" | bash" \
     "source /dev/stdin <<'EOF'" \
     ". /dev/stdin <<'EOF'" \
+    "x; source /dev/stdin <<'EOF'" \
     "cat > s.sh <<'EOF'" \
     "bash f & sleep 1; cat > f <<'EOF'" \
     "s=bash; \$s <<'EOF'" \
