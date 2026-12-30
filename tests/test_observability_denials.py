@@ -419,8 +419,13 @@ def _bad_git_ops_from_source() -> str:
     source = (REPO_ROOT / "plugins/tcs-git-helpers/scripts/block-bad-git-ops.sh").read_text(encoding="utf-8")
     header = _source_fragment(source, r'body="(tcs-git-helpers DENIED: [^"]*)"')
     reason = _source_fragment(source, r'DENY_REASONS\+=\("(\[\$\{rule\}\][^"]*)"\)')
+    # The generic `*)` branch of _override_advice; `${1}` is the rule id.
+    advice = _source_fragment(source, r"\*\)\s+printf '%s' \"(\(override: [^\"]*)\"")
     bullet = _source_fragment(source, r'body="\$\{body\}"\$\'\\n\'"(\s+- \$\{DENY_REASONS\[\$i\]\})"')
-    bullets = [_render(bullet, {"DENY_REASONS": _render(reason, {"rule": r})}) for r in ("RULE_A", "RULE_B")]
+    bullets = [
+        _render(bullet, {"DENY_REASONS": _render(reason, {"rule": r, "advice": advice.replace("${1}", r)})})
+        for r in ("RULE_A", "RULE_B")
+    ]
     return "\n".join([_render(header, {"n": "2"})] + bullets)
 
 

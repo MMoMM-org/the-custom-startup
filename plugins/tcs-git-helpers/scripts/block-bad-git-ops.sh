@@ -189,8 +189,9 @@ _reference_for() {
 
 # Append a denial reason to the cascading-denial accumulator. Always 0.
 _record_deny() {
-  local rule="$1" msg="$2"
-  DENY_REASONS+=("[${rule}] ${msg} $(_override_advice "$rule")")
+  local rule="$1" msg="$2" advice
+  advice="$(_override_advice "$rule")"
+  DENY_REASONS+=("[${rule}] ${msg} ${advice}")
   return 0
 }
 
