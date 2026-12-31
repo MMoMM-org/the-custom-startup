@@ -1,21 +1,29 @@
 """pr_wait.py — wait on a pull request until something needs the session (spec 032, #395).
 
-This module holds the pure core: one GraphQL answer becomes a Snapshot, and one Snapshot
-becomes a Result. No I/O happens here.
+The pure core: one GraphQL answer becomes a Snapshot, and one Snapshot becomes a Result.
 
   parse_snapshot(answer) -> Snapshot   raises ParseError on a missing or wrongly typed field
   classify(snapshot)     -> Result     first match wins: merged, closed, changes requested
                                        on the head, required check failed, conflict,
                                        auto-merge off, otherwise keep waiting
 
+Reading, through gh and read-only (`gh pr view --json number` and `gh api graphql`, nothing
+else). Neither function raises or retries; what cannot be read is a Failure with a reason.
+
+  resolve_number()       -> int | Failure        the pull request of the current branch
+  fetch_snapshot(number) -> Snapshot | Failure   one query, one Snapshot
+
 Text from the pull request (logins, check names) is kept only as a comparison key. It never
-reaches a Result or a ParseError message.
+reaches a Result or a ParseError message. What gh writes to stderr chooses a Failure's
+reason and is then dropped.
 """
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any, List, NamedTuple, Optional, Union
 
 _PR_STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
 _MERGEABLE_STATES = frozenset({"MERGEABLE", "CONFLICTING", "UNKNOWN"})
@@ -32,6 +40,31 @@ _STATUS_CONTEXT_PENDING = frozenset({"EXPECTED", "PENDING"})
 _FAILING = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"})
 
 _SHA40 = re.compile(r"[0-9a-f]{40}")
+_PR_NUMBER = re.compile(r"[1-9][0-9]{0,6}")
+_NOT_FOUND_MARK = "Could not resolve to a PullRequest"
+
+GH_TIMEOUT_S = 20                 # per gh call; read at call time
+
+QUERY = """\
+query($owner: String!, $name: String!, $n: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $n) {
+      state isDraft
+      reviewDecision mergeable mergeStateStatus
+      headRefOid
+      autoMergeRequest { enabledAt }
+      latestReviews(first: 20) { nodes { author { login } state commit { oid } } }
+      commits(last: 1) { nodes { commit { oid
+        statusCheckRollup {
+          contexts(first: 100) { nodes {
+            __typename
+            ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $n) }
+            ... on StatusContext { context state isRequired(pullRequestNumber: $n) }
+          } } } } } }
+    }
+  }
+}
+"""
 
 # Ranks for "worst result wins" among copies of one check.
 _RANK_PASSED, _RANK_PENDING, _RANK_FAILED = 0, 1, 2
@@ -85,6 +118,13 @@ class Snapshot:
     review_decision: Optional[str]
     latest_reviews: List[Review]
     checks: List[Check]           # head commit only; one per (kind, name, required), worst kept
+
+
+@dataclass(frozen=True)
+class Failure:
+    """The pull request could not be read. Never an outcome."""
+    # no_gh | auth | rate_limited | network | not_found | no_pr | parse | usage
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -247,3 +287,111 @@ def _dedupe(checks: List[Check]) -> List[Check]:
         if other is None or _rank(check) > _rank(other):
             kept[key] = check
     return list(kept.values())
+
+
+# ---------------------------------------------------------------------------
+# reading through gh
+# ---------------------------------------------------------------------------
+
+class _GhRun(NamedTuple):
+    rc: int
+    stdout: str
+    stderr: str                   # inspected by _failure_reason only; never stored or returned
+    timed_out: bool = False
+    missing: bool = False
+
+
+def _run_gh(args: List[str]) -> _GhRun:
+    """Run gh with args. Never raises."""
+    try:
+        done = subprocess.run(
+            ["gh"] + args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=GH_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _GhRun(1, "", "", timed_out=True)
+    except (OSError, ValueError):
+        # Not installed, not executable, or an argument the OS refuses: no usable gh.
+        return _GhRun(1, "", "", missing=True)
+    return _GhRun(done.returncode, done.stdout, done.stderr)
+
+
+def _failure_reason(run: _GhRun) -> str:
+    """Why a gh call failed. Order matters: a rate limit is also an HTTP 403."""
+    if run.missing:
+        return "no_gh"
+    if run.timed_out:
+        return "network"
+    stderr = run.stderr
+    if "MiYo GitHub:" in stderr:
+        return "auth"
+    if "HTTP 401" in stderr:
+        return "auth"
+    if "rate limit" in stderr.lower():
+        return "rate_limited"
+    if "HTTP 403" in stderr:
+        return "auth"
+    if _NOT_FOUND_MARK in stderr:
+        return "not_found"
+    if "no pull requests found" in stderr:
+        return "no_pr"
+    return "network"
+
+
+def resolve_number() -> Union[int, Failure]:
+    """The number of the current branch's pull request."""
+    run = _run_gh(["pr", "view", "--json", "number", "-q", ".number"])
+    if run.rc != 0 or run.timed_out or run.missing:
+        return Failure(_failure_reason(run))
+    text = run.stdout.strip()
+    if not _PR_NUMBER.fullmatch(text):
+        return Failure("parse")
+    return int(text)
+
+
+def fetch_snapshot(number: int) -> Union[Snapshot, Failure]:
+    """One read of pull request `number` in the current repository."""
+    if type(number) is not int or not _PR_NUMBER.fullmatch(str(number)):
+        return Failure("usage")       # also keeps gh's `-F n=@file` form out of reach
+    run = _run_gh([
+        "api", "graphql",
+        "-F", "owner={owner}",        # gh fills {owner} and {repo} from the current repository
+        "-F", "name={repo}",
+        "-F", "n=" + str(number),
+        "-f", "query=" + QUERY,
+    ])
+    answer = _json(run.stdout)
+    if _names_missing_pull_request(answer):
+        return Failure("not_found")
+    if run.rc != 0 or run.timed_out or run.missing:
+        return Failure(_failure_reason(run))
+    if isinstance(answer, dict) and answer.get("errors"):
+        return Failure("parse")
+    try:
+        return parse_snapshot(answer)
+    except ParseError:
+        return Failure("parse")
+
+
+def _json(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _names_missing_pull_request(answer: Any) -> bool:
+    """gh prints the GraphQL answer on stdout even when its `errors` make it exit non-zero."""
+    errors = answer.get("errors") if isinstance(answer, dict) else None
+    if not isinstance(errors, list):
+        return False
+    for error in errors:
+        message = error.get("message") if isinstance(error, dict) else None
+        if isinstance(message, str) and _NOT_FOUND_MARK in message:
+            return True
+    return False

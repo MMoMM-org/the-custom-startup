@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import importlib.util
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -852,3 +854,320 @@ def test_module_is_python_39_syntax_and_stdlib_only():
             imported.add((node.module or "").split(".")[0])
     assert imported <= {"__future__", "argparse", "dataclasses", "json", "os", "re",
                         "shutil", "subprocess", "sys", "time", "typing"}
+
+
+# ---------------------------------------------------------------------------
+# T1.2 — reading the pull request through gh, and mapping what cannot be read
+#
+#   resolve_number()       -> int | Failure        `gh pr view --json number -q .number`
+#   fetch_snapshot(number) -> Snapshot | Failure   `gh api graphql ...`, one call
+#
+# gh is a sequenced fake: an executable in tmp_path, first on PATH, that answers each call
+# from a queue of {rc, stdout, stderr, sleep} and appends its argv to a log.
+# ---------------------------------------------------------------------------
+
+REASONS = {"no_gh", "auth", "rate_limited", "network", "not_found", "no_pr", "parse", "usage"}
+
+# Stands in for whatever gh prints on stderr: a token, a path, a hostile line.
+STDERR_MARK = "ghs_STDERRMARK0000 /home/someone/.config $(rm -rf ~)"
+
+RESOLVE_ARGV = ["pr", "view", "--json", "number", "-q", ".number"]
+
+_FAKE_GH = """\
+#!{python}
+import json, sys, time
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+with (here / "calls.jsonl").open("a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+queue = json.loads((here / "queue.json").read_text())
+position = here / "position"
+index = int(position.read_text()) if position.exists() else 0
+position.write_text(str(index + 1))
+if index >= len(queue):
+    sys.stderr.write("fake gh: queue is empty\\n")
+    sys.exit(97)
+entry = queue[index]
+time.sleep(entry.get("sleep", 0))
+sys.stdout.write(entry.get("stdout", ""))
+sys.stderr.write(entry.get("stderr", ""))
+sys.exit(entry.get("rc", 0))
+"""
+
+
+class FakeGh:
+    def __init__(self, directory):
+        self._dir = directory
+        self._queue = []
+        script = directory / "gh"
+        script.write_text(_FAKE_GH.format(python=sys.executable))
+        script.chmod(0o755)
+        self._write()
+
+    def _write(self):
+        (self._dir / "queue.json").write_text(json.dumps(self._queue))
+
+    def answer(self, stdout="", rc=0, stderr="", sleep=0):
+        if not isinstance(stdout, str):
+            stdout = json.dumps(stdout)
+        self._queue.append({"rc": rc, "stdout": stdout, "stderr": stderr, "sleep": sleep})
+        self._write()
+
+    def fail(self, stderr, rc=1, stdout=""):
+        self.answer(stdout=stdout, rc=rc, stderr=stderr + "\n" + STDERR_MARK + "\n")
+
+    @property
+    def calls(self):
+        log = self._dir / "calls.jsonl"
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+@pytest.fixture
+def fake_gh(tmp_path, monkeypatch):
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    monkeypatch.setenv("PATH", str(directory))      # nothing else: the real gh is unreachable
+    return FakeGh(directory)
+
+
+@pytest.fixture
+def no_gh(tmp_path, monkeypatch):
+    directory = tmp_path / "empty-bin"
+    directory.mkdir()
+    monkeypatch.setenv("PATH", str(directory))
+
+
+def assert_failure(pr_wait, result, reason):
+    assert isinstance(result, pr_wait.Failure)
+    assert result.reason == reason
+    assert result.reason in REASONS
+    assert "STDERRMARK" not in repr(result)
+    assert [f.name for f in dataclasses.fields(result)] == ["reason"]
+
+
+def flag_values(argv, flag):
+    return [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == flag]
+
+
+# --- the query ---------------------------------------------------------------
+
+def test_query_reads_one_pull_request_and_changes_nothing(pr_wait):
+    query = pr_wait.QUERY
+    assert query.lstrip().startswith("query(")
+    assert "mutation" not in query
+    assert query.count("{") == query.count("}")
+    for dropped in ("rateLimit", "reviewRequests", "enabledBy"):
+        assert dropped not in query
+
+
+def test_query_asks_every_field_parse_snapshot_reads(pr_wait):
+    query = pr_wait.QUERY
+    for word in ("state", "isDraft", "mergeable", "mergeStateStatus", "headRefOid",
+                 "autoMergeRequest", "reviewDecision", "latestReviews", "author", "login",
+                 "commit", "oid", "commits(last: 1)", "statusCheckRollup", "contexts",
+                 "__typename", "name", "status", "conclusion", "context"):
+        assert word in query, word
+
+
+def test_query_asks_required_for_check_runs_and_for_statuses(pr_wait):
+    flat = " ".join(pr_wait.QUERY.split())
+    check_run = flat[flat.index("... on CheckRun"):flat.index("... on StatusContext")]
+    status = flat[flat.index("... on StatusContext"):]
+    assert "isRequired(pullRequestNumber: $n)" in check_run
+    assert "isRequired(pullRequestNumber: $n)" in status
+
+
+# --- fetch_snapshot: the happy path -----------------------------------------
+
+def test_fetch_returns_the_parsed_snapshot(pr_wait, fake_gh):
+    fake_gh.answer(fixture("changes_requested_on_head"))
+    result = pr_wait.fetch_snapshot(394)
+    assert result == pr_wait.parse_snapshot(fixture("changes_requested_on_head"))
+    assert pr_wait.classify(result).outcome == "changes_requested"
+
+
+def test_fetch_makes_one_graphql_call_with_typed_number(pr_wait, fake_gh):
+    fake_gh.answer(fixture("merged"))
+    pr_wait.fetch_snapshot(394)
+    (argv,) = fake_gh.calls
+    assert argv[:2] == ["api", "graphql"]
+    assert sorted(flag_values(argv, "-F")) == ["n=394", "name={repo}", "owner={owner}"]
+    assert flag_values(argv, "-f") == ["query=" + pr_wait.QUERY]
+    assert len(argv) == 2 + 2 * 4
+
+
+def test_fetch_ignores_what_gh_writes_to_stderr_on_success(pr_wait, fake_gh):
+    fake_gh.answer(fixture("merged"), stderr=STDERR_MARK)
+    result = pr_wait.fetch_snapshot(394)
+    assert isinstance(result, pr_wait.Snapshot)
+    assert "STDERRMARK" not in repr(result)
+
+
+# --- fetch_snapshot: what cannot be read ------------------------------------
+
+FETCH_FAILURES = [
+    ("MiYo GitHub: the broker is locked, ask the owner to unlock it", "auth"),
+    ("MiYo GitHub: session expired (HTTP 403)", "auth"),
+    ("gh: Bad credentials (HTTP 401)", "auth"),
+    ("gh: Resource not accessible by integration (HTTP 403)", "auth"),
+    ("gh: API rate limit exceeded for installation ID 1. (HTTP 403)", "rate_limited"),
+    ("gh: You have exceeded a secondary rate limit. (HTTP 403)", "rate_limited"),
+    ("GraphQL: API Rate Limit exceeded", "rate_limited"),
+    ("gh: Could not resolve to a PullRequest with the number of 99999.", "not_found"),
+    ("error connecting to api.github.com", "network"),
+    ("gh: Bad Gateway (HTTP 502)", "network"),
+    ("Post \"https://api.github.com/graphql\": Forbidden by the egress proxy", "network"),
+    ("", "network"),
+]
+
+
+@pytest.mark.parametrize("stderr,reason", FETCH_FAILURES)
+def test_fetch_maps_a_failed_call_to_a_reason(pr_wait, fake_gh, stderr, reason):
+    fake_gh.fail(stderr)
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(394), reason)
+    assert len(fake_gh.calls) == 1          # no retry here; the wait loop decides
+
+
+def test_fetch_failure_wins_over_a_readable_body(pr_wait, fake_gh):
+    # rc says the call failed; whatever stdout holds is not an answer.
+    fake_gh.fail("error connecting to api.github.com", stdout=json.dumps(fixture("merged")))
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(394), "network")
+
+
+NOT_FOUND_BODY = {
+    "data": {"repository": {"pullRequest": None}},
+    "errors": [{
+        "type": "NOT_FOUND",
+        "path": ["repository", "pullRequest"],
+        "message": "Could not resolve to a PullRequest with the number of 99999.",
+    }],
+}
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_fetch_reads_not_found_from_graphql_errors(pr_wait, fake_gh, rc):
+    fake_gh.answer(NOT_FOUND_BODY, rc=rc, stderr=STDERR_MARK)
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(99999), "not_found")
+
+
+def test_fetch_other_graphql_errors_are_parse(pr_wait, fake_gh):
+    body = fixture("merged")
+    body["errors"] = [{"type": "FORBIDDEN", "message": HOSTILE}]
+    fake_gh.answer(body)
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(394), "parse")
+
+
+@pytest.mark.parametrize("stdout", [
+    "",
+    "not json",
+    "{\"data\": ",
+    "[]",
+    "null",
+    "{\"data\": {\"repository\": {\"pullRequest\": null}}}",
+    "{\"data\": {\"repository\": null}}",
+    "{\"data\": {\"repository\": {\"pullRequest\": {\"state\": \"OPEN\"}}}}",
+])
+def test_fetch_malformed_answer_is_parse(pr_wait, fake_gh, stdout):
+    fake_gh.answer(stdout)
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(394), "parse")
+
+
+def test_fetch_call_that_outlasts_the_timeout_is_network(pr_wait, fake_gh, monkeypatch):
+    monkeypatch.setattr(pr_wait, "GH_TIMEOUT_S", 0.5)
+    fake_gh.answer(fixture("merged"), sleep=5, stderr=STDERR_MARK)
+    started = time.monotonic()
+    result = pr_wait.fetch_snapshot(394)
+    assert time.monotonic() - started < 4
+    assert_failure(pr_wait, result, "network")
+
+
+def test_default_per_call_timeout_is_twenty_seconds(pr_wait):
+    assert pr_wait.GH_TIMEOUT_S == 20
+
+
+def test_fetch_without_gh_is_no_gh(pr_wait, no_gh):
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(394), "no_gh")
+
+
+@pytest.mark.parametrize("number", [0, -1, 10_000_000, "394", "@/etc/passwd", None, True, 3.0])
+def test_fetch_refuses_anything_but_a_pull_request_number(pr_wait, fake_gh, number):
+    assert_failure(pr_wait, pr_wait.fetch_snapshot(number), "usage")
+    assert fake_gh.calls == []
+
+
+# --- resolve_number ----------------------------------------------------------
+
+@pytest.mark.parametrize("stdout", ["396\n", "396"])
+def test_resolve_number_asks_gh_for_the_branch_pull_request(pr_wait, fake_gh, stdout):
+    fake_gh.answer(stdout)
+    number = pr_wait.resolve_number()
+    assert number == 396 and type(number) is int
+    assert fake_gh.calls == [RESOLVE_ARGV]
+
+
+RESOLVE_FAILURES = [
+    ("no pull requests found for branch \"feature/x\"", "no_pr"),
+    ("MiYo GitHub: the broker is locked", "auth"),
+    ("HTTP 401: Bad credentials (https://api.github.com/graphql)", "auth"),
+    ("HTTP 403: Resource not accessible by integration", "auth"),
+    ("HTTP 403: API rate limit exceeded", "rate_limited"),
+    ("could not determine current branch", "network"),
+    ("", "network"),
+]
+
+
+@pytest.mark.parametrize("stderr,reason", RESOLVE_FAILURES)
+def test_resolve_number_maps_a_failed_call_to_a_reason(pr_wait, fake_gh, stderr, reason):
+    fake_gh.fail(stderr)
+    assert_failure(pr_wait, pr_wait.resolve_number(), reason)
+
+
+@pytest.mark.parametrize("stdout", ["", "\n", "abc", "0", "-3", "12345678", "3 4", "1.5",
+                                    "{\"number\": 396}", "[396]",
+                                    HOSTILE])
+def test_resolve_number_unreadable_answer_is_parse(pr_wait, fake_gh, stdout):
+    fake_gh.answer(stdout)
+    assert_failure(pr_wait, pr_wait.resolve_number(), "parse")
+
+
+def test_resolve_number_without_gh_is_no_gh(pr_wait, no_gh):
+    assert_failure(pr_wait, pr_wait.resolve_number(), "no_gh")
+
+
+def test_resolve_number_call_that_outlasts_the_timeout_is_network(pr_wait, fake_gh, monkeypatch):
+    monkeypatch.setattr(pr_wait, "GH_TIMEOUT_S", 0.5)
+    fake_gh.answer("396\n", sleep=5)
+    assert_failure(pr_wait, pr_wait.resolve_number(), "network")
+
+
+# --- read-only ---------------------------------------------------------------
+
+def test_no_number_resolves_then_reads_with_two_read_only_calls(pr_wait, fake_gh):
+    fake_gh.answer("396\n")
+    fake_gh.answer(fixture("merged"))
+    number = pr_wait.resolve_number()
+    result = pr_wait.fetch_snapshot(number)
+    assert pr_wait.classify(result).outcome == "merged"
+    first, second = fake_gh.calls
+    assert first == RESOLVE_ARGV
+    assert second[:2] == ["api", "graphql"] and "n=396" in second
+    assert not any("mutation" in word for argv in fake_gh.calls for word in argv)
+
+
+def test_gh_is_run_without_a_shell_and_without_stdin(pr_wait, fake_gh, monkeypatch):
+    seen = {}
+    real_run = pr_wait.subprocess.run
+
+    def spy(argv, **kwargs):
+        seen["argv"], seen["kwargs"] = argv, kwargs
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(pr_wait.subprocess, "run", spy)
+    fake_gh.answer(fixture("merged"))
+    pr_wait.fetch_snapshot(394)
+    assert seen["argv"][0] == "gh"
+    assert not seen["kwargs"].get("shell")
+    assert seen["kwargs"].get("stdin") == pr_wait.subprocess.DEVNULL
