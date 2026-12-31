@@ -3,7 +3,10 @@
 #
 # Fires advisory nudges after key git/gh operations succeed, as a PostToolUse
 # additionalContext envelope on stdout (the channel the model reads; #395).
-# Never blocks (always exit 0). Pure bash — ZERO git or gh invocations.
+# Never blocks (always exit 0), prints nothing on stderr. No gh call. No rule
+# starts git except cleanup-after-merge, with one `git rev-parse
+# --show-toplevel` (#341); the wait advice (#395) starts none. Outside the
+# harness, where CLAUDE_PLUGIN_DATA is unset, _cache_dir adds one more.
 #
 # Spec refs:
 #   - PRD §Feature M9 (AC1-AC7) — trigger map + suppression rules
@@ -17,7 +20,8 @@
 #     trailing word boundary. NEVER \s/\b (PCRE) and NEVER the BSD-only
 #     [[:<:]]/[[:>:]] — glibc rejects those, [[ =~ ]] returns 2, and the
 #     nudge silently never fires. See scripts/lib/pattern_match.sh.
-#   - NO git, NO gh subprocess invocations
+#   - NO gh subprocess, and no git subprocess apart from the two named
+#     above; a new rule must not add one
 #   - JSON stdin parsed with bash regex (NOT jq) for hot-path performance.
 #     jq was replaced to meet the ≤50ms p99 budget (deviation D1 resolved).
 #

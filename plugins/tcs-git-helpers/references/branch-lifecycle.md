@@ -1,6 +1,6 @@
 # Branch Lifecycle
 
-The full life of a feature branch: **Create → Work → Push → PR → Merge → Cleanup**.
+The full life of a feature branch: **Create → Work → Push → PR → Wait → Merge → Cleanup**.
 Most Claude-side mistakes (M2, M9) come from skipping or short-circuiting one of
 these steps — typically branching off the default while a previous branch is
 clean-but-unmerged, which silently orphans the prior work.
@@ -118,8 +118,18 @@ trade-offs.
 4. **PR** as soon as the shape is clear (draft is fine); the PR title is the
    contract for the squash-merge commit message — see
    [conventional-commits.md](conventional-commits.md)
-5. **Merge** via squash on GitHub (default for single-coder workflow)
-6. **Cleanup** locally and on remote — see [stale-branch-cleanup.md](stale-branch-cleanup.md)
+5. **Wait** after arming auto-merge (`gh pr merge <n> --auto --squash`): run
+   `python3 <plugin>/scripts/pr_wait.py <n>`, where `<plugin>` is the directory
+   above this file's `references/`. Auto-merge fires only after an approval on
+   the current head and green required checks, and a change request stops it
+   without notice; `gh pr checks --watch` never shows a review. The script
+   prints one `OUTCOME=` line: on `changes_requested`, `check_failed` or
+   `conflict` fix, push and wait again; on `closed`, `auto_merge_off`,
+   `timeout` or `unknown` tell the user. The outcome loop is in
+   `/tcs-git-helpers:git`, section "After arming"
+6. **Merge** via squash on GitHub (default for single-coder workflow); with
+   auto-merge armed, GitHub does it. Never merge without `--auto` to end a wait
+7. **Cleanup** locally and on remote — see [stale-branch-cleanup.md](stale-branch-cleanup.md)
 
 **Tooling:** running `/tcs-git-helpers:git-setup` installs the hooks that block
 branch-from-unfinished-work (M2) and surface stale branches after each pull

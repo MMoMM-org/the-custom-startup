@@ -19,12 +19,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A drift test keeps the skill in step with the guards (#351).** It fails when the skill leaves
   a rule out, or when the skill or a reference names a rule or a `CLAUDE_ALLOW_*` override that
   does not exist.
+- **A wait for the pull request after auto-merge is armed (#395).** tcs-git-helpers 2.9.0 ships
+  `scripts/pr_wait.py`: it polls a pull request and ends with one `OUTCOME=` line when it is
+  merged or closed, a change request or a failed required check lands, a conflict appears or
+  auto-merge is switched off. `gh pr checks --watch` never shows a review, so a change request
+  used to stop the merge unnoticed. The nudge hook names the command after `gh pr merge --auto`
+  and `gh pr checks --watch`, and `/tcs-git-helpers:git` has the outcome loop in "After arming".
 
 ### Changed
 
 - **Refusals point to the skill and give advice that fits the rule (#351).** Every tcs-git-helpers
   refusal names `/tcs-git-helpers:git`. `SANDBOX_CHAINED_GIT` no longer suggests a prefix override
   as if it always worked, and a refusal cites the reference for the rule that fired.
+- **tcs-git-helpers nudges reach the model (#395).** The nudge hook wrote to stderr, which Claude
+  Code does not show for a hook that exits 0; the nudges are now `additionalContext` on stdout.
+  The hook also decodes the command's JSON escapes before matching: a trigger in a heredoc body no
+  longer fires, and, as a side effect, a trigger on a line of its own in a multi-line command now
+  does.
 
 ### Fixed
 
