@@ -43,6 +43,7 @@
 | 2026-12-31 | Deviation accepted: query isRequired on StatusContext too; query reduced to read fields | T1.2 spec review flagged it as not in the SDD; the schema has the field, and only required checks may end the wait (ADR-6). SDD Integration Points and research.md amended. |
 | 2026-12-31 | T1.3 choices accepted | 3 consecutive read failures end the wait (backoff 5 s, 10 s; SDD wording corrected); usage errors print pr=0 head=none polls=0; polls counts failed reads; a deadline hit while reads fail reports unknown, not timeout; a killed run (SIGTERM, Ctrl-C) prints no line (known limit). |
 | 2026-12-31 | Phase 1 drift resolved | Spec updated: draft ends as auto_merge_off once required checks are done (PRD Rule 3, SDD classify); the time limit is the grace period for checks that never start; Error Handling lists the repository and detached-HEAD markers, other-commit rollups and the catch-all. Code fix: unknown keeps failed_other of the last good read. Suite gate on ecbd3508: all suites passed. |
+| 2026-12-31 | Phase 2 drift resolved | Accepted: nudge-hook decodes the command's JSON escapes before matching, so a trigger in a heredoc body no longer fires and a trigger on its own line of a multi-line command now does (a deviation from "triggers unchanged", needed for heredoc suppression); the number extraction skips value-taking options and falls back to <n>. SDD CON-1 and the F2 criterion now allow the existing cleanup rule's git rev-parse; the hook header comments are fixed in T3.1. |
 
 ## Context
 

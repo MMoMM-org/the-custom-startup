@@ -75,8 +75,8 @@ version: "1.0"
 
 CON-1 **Runtimes.** The wait script runs on python3 ≥ 3.9 with the standard library only (macOS
 system python and the container), like `scripts/git_status_audit.py`. The hook stays bash 3.2
-compatible, POSIX ERE only (`[[:space:]]`, `([^[:alnum:]_]|$)`), no jq, no git or gh call, ≤ 50 ms
-p99 as before.
+compatible, POSIX ERE only (`[[:space:]]`, `([^[:alnum:]_]|$)`), no jq, no new git or gh call (the
+existing cleanup rule's `cleanup_hint` keeps its one `git rev-parse`, #341), ≤ 50 ms p99 as before.
 
 CON-2 **Container credentials.** gh gets a short-lived token per command from the host broker. A
 refusal (`MiYo GitHub:`, 401, 403) is reported, never retried in a loop or worked around; no
@@ -637,7 +637,7 @@ The existing nudges keep their wording; only the channel changes.
 - [ ] THE SYSTEM SHALL keep the advice text fixed apart from a digits-only number.
 - [ ] WHEN the command failed or the words sit only in a heredoc body or a quoted argument, THE SYSTEM SHALL emit nothing.
 - [ ] WHEN the same advice fired in the last 60 s, THE SYSTEM SHALL emit nothing.
-- [ ] THE SYSTEM SHALL exit 0 and make no git or gh call on every input, empty and non-JSON included.
+- [ ] THE SYSTEM SHALL exit 0 on every input, empty and non-JSON included; the wait-advice rule makes no git or gh call (only the existing cleanup rule runs one `git rev-parse`).
 
 **F3 — visible nudges**
 - [ ] WHEN an existing rule fires, THE SYSTEM SHALL emit its text as additionalContext JSON on stdout.
