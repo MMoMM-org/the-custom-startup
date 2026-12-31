@@ -41,6 +41,7 @@
 | 2026-12-31 | Model tier: frontier | Classifier recommended frontier (novel_pattern=true: closed-vocabulary CLI output; high_risks=2). Accepted; the session had suggested hard. |
 | 2026-12-31 | PLAN written: 3 phases, 9 tasks | Phase 1 wait script (T1.1-T1.3), Phase 2 visible nudges + wait advice (T2.1-T2.2), Phase 3 guidance + end-to-end (T3.1-T3.3); phases 1 and 2 independent. SDD adjusted: the wait goes into the existing merge row because rule_docs_drift.bats rejects a rule column without a guard rule ID. |
 | 2026-12-31 | Deviation accepted: query isRequired on StatusContext too; query reduced to read fields | T1.2 spec review flagged it as not in the SDD; the schema has the field, and only required checks may end the wait (ADR-6). SDD Integration Points and research.md amended. |
+| 2026-12-31 | T1.3 choices accepted | 3 consecutive read failures end the wait (backoff 5 s, 10 s; SDD wording corrected); usage errors print pr=0 head=none polls=0; polls counts failed reads; a deadline hit while reads fail reports unknown, not timeout; a killed run (SIGTERM, Ctrl-C) prints no line (known limit). |
 
 ## Context
 

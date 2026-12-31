@@ -426,7 +426,7 @@ def _reason(rc, stderr, timed_out):
     return "network"
 # stderr is inspected, never printed.
 STOP_AT_ONCE = {"no_gh", "auth", "not_found", "no_pr"}
-RETRY = {"network", "rate_limited", "parse"}   # up to 3 consecutive, backoff 5 s, 10 s, 20 s
+RETRY = {"network", "rate_limited", "parse"}   # 3 consecutive failures end the wait; backoff 5 s, then 10 s
 ```
 
 #### Test Examples as Interface Documentation
