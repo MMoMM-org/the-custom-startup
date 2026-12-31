@@ -11,9 +11,11 @@
   commands before the last `;`, `&&` or `||` ahead of `<<`, and nothing else: the receiving
   command, the rest of the line after the delimiter (`| bash`, `&& ./s.sh`) and interpreter names
   inside quotes (`ssh host 'bash -s' <<EOF`) are checked on the raw text as before. A line with an
-  open quote, `( ) { }`, a backtick, a backslash or a background `&` before `<<`, or a receiving
-  command that starts with `done`/`fi`/`esac` or holds a `$` (`s=bash; $s <<EOF`), gets the
-  whole-line check.
+  open quote, `( ) { }`, a backtick, a backslash or an `&` before `<<` (quoted ones too), a
+  launcher (`setsid`, `coproc`, `screen`, `tmux`, `nohup`, …), an interpreter other than
+  `sed`/`awk`/`source` in a dropped command, or a receiving command that starts with
+  `done`/`fi`/`esac` or holds a `$`, gets the whole-line check: each of these can leave a reader
+  running that takes the body later (`setsid -f bash f; cat > f <<EOF`).
 - **`source` and `.` count as interpreters (#385).** `source /dev/stdin <<EOF` and
   `source <(cat <<EOF` run the body; before, it was read as data. Both count in command position
   only, so `jq . <<EOF` and `--title "open source"` stay data.

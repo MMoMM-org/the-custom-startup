@@ -274,7 +274,12 @@ _git_ops_strip_heredocs() {
 #   The one narrowing against the whole-line check that came before #385:
 #   commands before the last `;`, `&&` or `||` ahead of `<<` do not count, so
 #   a `sed -i … &&` earlier on the line no longer keeps a
-#   `cat >> file <<'EOF'` body in scope.
+#   `cat >> file <<'EOF'` body in scope. Only when none of them can leave a
+#   reader running that takes the body later through a file or FIFO
+#   (`setsid -f bash f; cat > f <<EOF`): an `&` anywhere before `<<`, quoted
+#   or not, a launcher (`setsid`, `coproc`, `screen`, `tmux`, `nohup`, …), or
+#   an interpreter other than sed, awk, source or `.` in a dropped command
+#   keeps the whole-line check.
 #
 #   Everything else is checked as before #385, on the raw text: the receiving
 #   command, a `.sh` name in it included (`cat > s.sh <<EOF` may be run on a
@@ -286,8 +291,7 @@ _git_ops_strip_heredocs() {
 #   quote left open (`x "$(bash <<EOF`), any `( ) { }`, backtick or backslash
 #   outside quotes before `<<` (`bash <(cat <<EOF`, `{ bash; } <<EOF`,
 #   `bash x\; <<EOF`), a `$` in the receiving command (`s=bash; $s <<EOF`),
-#   a background `&` before it (`bash f & sleep 1;
-#   cat > f <<EOF`), or a receiving `done`, `fi` or `esac`.
+#   or a receiving `done`, `fi` or `esac`.
 #
 #   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
 #   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
@@ -304,6 +308,10 @@ _git_ops_heredoc_feeds_interpreter() {
   # and `--title "open source"` are arguments.
   local wide="(^|[^[:alnum:]_])${names}|(^|[;&|({\`])[[:space:]]*(source|\.)([[:space:]]|$)"
   local bg
+  # The interpreters without sed, awk, source and `.`: those do not start a
+  # background process in practice (`source .venv/bin/activate; …`).
+  local runner='(^|[^[:alnum:]_])(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|eval)([[:space:];|&)}]|$)'
+  local launch='(^|[^[:alnum:]_-])(coproc|setsid|screen|tmux|nohup|disown|at|batch|systemd-run|daemonize|start-stop-daemon)([[:space:];|&)}]|$)'
   pre="${line%%<<*}"
   rest="${line#*<<}"
   rest="${rest#-}"
@@ -345,10 +353,12 @@ _git_ops_heredoc_feeds_interpreter() {
       return
       ;;
   esac
-  # A background `&` can start a reader that the heredoc feeds later through
-  # a FIFO (`bash f & sleep 1; cat > f <<EOF`): no cut. A redirect's `&`
-  # (`2>&1`, `<&3`, `&>f`) starts nothing.
-  bg="${out//>&/}"
+  # An earlier clause may start a reader that keeps running and reads the
+  # body later through a file or FIFO (`setsid -f bash f; cat > f <<EOF`):
+  # then no cut. Checked on the raw text, quotes included, because
+  # `bash -c 'bash f &'` hides its `&` there. A redirect's `&` (`2>&1`,
+  # `<&3`, `&>f`) starts nothing.
+  bg="${pre//>&/}"
   bg="${bg//<&/}"
   bg="${bg//&>/}"
   bg="${bg//&&/}"
@@ -358,8 +368,22 @@ _git_ops_heredoc_feeds_interpreter() {
       return
       ;;
   esac
+  if [[ "$pre" =~ $launch ]]; then
+    [[ "$line" =~ $wide ]]
+    return
+  fi
   out="${out//&&/;}"
   out="${out//||/;}"
+  # A dropped clause that runs an interpreter other than sed or awk can start
+  # such a reader without `&` (`python3 -c '…Popen…'`).
+  case "$out" in
+    *";"*)
+      if [[ "${out%;*}" =~ $runner ]]; then
+        [[ "$line" =~ $wide ]]
+        return
+      fi
+      ;;
+  esac
   out="${out##*;}"
   # A `$` may name the receiving command (`s=bash; $s <<EOF`).
   case "${out#"${out%%[![:space:]]*}"}" in

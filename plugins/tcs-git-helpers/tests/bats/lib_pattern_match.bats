@@ -633,8 +633,7 @@ _no_match_in_clauses() {
     "sed -i 's/a\$/b/' f.md && cat >> notes.md <<'EOF'" \
     "git add . && cat >> notes.md <<'EOF'" \
     "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
-    "bash setup.sh && cat > x.md <<EOF" \
-    "bash setup.sh || cat > x.md <<EOF" \
+    "source .venv/bin/activate; pytest -q && git commit -q -F - <<'EOF'" \
     "git commit -m \"\$(cat <<'EOF'" \
     "git stash <<'EOF'" \
     "cat <<EOF&&git status"; do
@@ -697,7 +696,16 @@ _no_match_in_clauses() {
     "cat > s.sh <<'EOF'" \
     "bash f & sleep 1; cat > f <<'EOF'" \
     "s=bash; \$s <<'EOF'" \
-    "set -- bash; \"\$1\" <<'EOF'"; do
+    "set -- bash; \"\$1\" <<'EOF'" \
+    "bash setup.sh && cat > x.md <<EOF" \
+    "coproc bash ; cat >&62 <<'EOF'" \
+    "setsid -f bash f; cat > f <<'EOF'" \
+    "bash -c 'bash f &'; cat > f <<'EOF'" \
+    "eval 'bash f &'; cat > f <<'EOF'" \
+    "sed -n '1e bash f &' x; cat > f <<'EOF'" \
+    "screen -dm bash f; cat > f <<'EOF'" \
+    "tmux new -d bash f; cat > f <<'EOF'" \
+    "python3 -c 'import subprocess; subprocess.Popen([\"bash\", \"f\"])'; cat > f <<'EOF'"; do
     _heredoc_feeds_interpreter "$l" \
       || { printf 'read as data: %s\n' "$l" >&2; return 1; }
   done
