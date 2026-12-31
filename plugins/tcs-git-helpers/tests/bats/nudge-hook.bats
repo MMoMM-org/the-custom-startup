@@ -70,16 +70,27 @@ _run_hook() {
   printf '%s' "$input" | bash "$HOOK"
 }
 
-# Assert that stderr contains the given substring.
-_assert_stderr_contains() {
-  local needle="$1"
-  [[ "$stderr" == *"$needle"* ]] \
-    || { printf 'expected stderr to contain: %s\ngot: %s\n' "$needle" "$stderr" >&2; return 1; }
+# The hook's one visible channel is stdout JSON (additionalContext); stderr of
+# an exit-0 PostToolUse hook never reaches the model (#395).
+
+# Assert that the hook printed one valid PostToolUse additionalContext envelope
+# whose text contains the given substring, and nothing on stderr.
+_assert_nudge_contains() {
+  local needle="$1" ctx
+  _jq_ok "$output" '.hookSpecificOutput.hookEventName == "PostToolUse"' || return 1
+  _jq_ok "$output" '.hookSpecificOutput.additionalContext | type == "string"' || return 1
+  ctx=$(printf '%s' "$output" | jq -r '.hookSpecificOutput.additionalContext')
+  _has "$ctx" "tcs-git-helpers: " || return 1
+  _has "$ctx" "$needle" || return 1
+  [ -z "$stderr" ] \
+    || { printf 'expected empty stderr, got: %s\n' "$stderr" >&2; return 1; }
   return 0
 }
 
-# Assert that stderr does NOT contain the given substring.
-_assert_stderr_empty() {
+# Assert that the hook said nothing: no stdout (no envelope) and no stderr.
+_assert_no_nudge() {
+  [ -z "$output" ] \
+    || { printf 'expected empty stdout, got: %s\n' "$output" >&2; return 1; }
   [ -z "$stderr" ] \
     || { printf 'expected empty stderr, got: %s\n' "$stderr" >&2; return 1; }
   return 0
@@ -101,15 +112,15 @@ _assert_stderr_empty() {
 @test "test_trigger_git_checkout_dash_b_emits_verify_base_nudge" {
   run --separate-stderr _run_hook "git checkout -b feat/my-feature"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
-  _assert_stderr_contains "branch-lifecycle.md"
+  _assert_nudge_contains "verify the base is up-to-date"
+  _assert_nudge_contains "branch-lifecycle.md"
 }
 
 @test "test_trigger_git_switch_dash_c_emits_verify_base_nudge" {
   run --separate-stderr _run_hook "git switch -c feat/my-feature"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
-  _assert_stderr_contains "branch-lifecycle.md"
+  _assert_nudge_contains "verify the base is up-to-date"
+  _assert_nudge_contains "branch-lifecycle.md"
 }
 
 # ----------------------------------------------------------------------
@@ -119,15 +130,15 @@ _assert_stderr_empty() {
 @test "test_trigger_gh_pr_create_emits_pr_title_nudge" {
   run --separate-stderr _run_hook "gh pr create --title 'my pr'"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "Conventional Commits"
-  _assert_stderr_contains "pr-vs-commit-messages.md"
+  _assert_nudge_contains "Conventional Commits"
+  _assert_nudge_contains "pr-vs-commit-messages.md"
 }
 
 @test "test_trigger_git_push_dash_u_emits_pr_title_nudge" {
   run --separate-stderr _run_hook "git push -u origin feat/my-feature"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "Conventional Commits"
-  _assert_stderr_contains "pr-vs-commit-messages.md"
+  _assert_nudge_contains "Conventional Commits"
+  _assert_nudge_contains "pr-vs-commit-messages.md"
 }
 
 # ----------------------------------------------------------------------
@@ -139,8 +150,8 @@ _assert_stderr_empty() {
   # T5.5 spec compliance: nudge now cites stale-branch-cleanup.md reference doc.
   run --separate-stderr _run_hook "gh pr merge --squash"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "/tcs-git-helpers:git-audit --cleanup"
-  _assert_stderr_contains "stale-branch-cleanup.md"
+  _assert_nudge_contains "/tcs-git-helpers:git-audit --cleanup"
+  _assert_nudge_contains "stale-branch-cleanup.md"
 }
 
 @test "gh pr merge with older hooks names the hook update before the cleanup (#341)" {
@@ -152,7 +163,7 @@ _assert_stderr_empty() {
   input=$(jq -n '{tool_name:"Bash", tool_input:{command:"gh pr merge --squash"}}')
   run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | bash "$3"' _ "$repo" "$input" "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "update the hooks first (/tcs-git-helpers:git-setup --update), then run /tcs-git-helpers:git-audit --cleanup"
+  _assert_nudge_contains "update the hooks first (/tcs-git-helpers:git-setup --update), then run /tcs-git-helpers:git-audit --cleanup"
 }
 
 # ----------------------------------------------------------------------
@@ -162,8 +173,8 @@ _assert_stderr_empty() {
 @test "test_trigger_git_rebase_emits_history_nudge" {
   run --separate-stderr _run_hook "git rebase main"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "git log --oneline -10"
-  _assert_stderr_contains "rebase-vs-merge.md"
+  _assert_nudge_contains "git log --oneline -10"
+  _assert_nudge_contains "rebase-vs-merge.md"
 }
 
 # ----------------------------------------------------------------------
@@ -173,8 +184,8 @@ _assert_stderr_empty() {
 @test "test_trigger_git_stash_pop_emits_orig_cleanup_nudge" {
   run --separate-stderr _run_hook "git stash pop"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains ".orig"
-  _assert_stderr_contains "working-tree-hygiene.md"
+  _assert_nudge_contains ".orig"
+  _assert_nudge_contains "working-tree-hygiene.md"
 }
 
 # ----------------------------------------------------------------------
@@ -184,7 +195,7 @@ _assert_stderr_empty() {
 @test "test_no_nudge_on_unrecognized_command" {
   run --separate-stderr _run_hook "ls -la"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 # ----------------------------------------------------------------------
@@ -195,7 +206,7 @@ _assert_stderr_empty() {
   # Even a trigger command should NOT emit a nudge when exit_status=1.
   run --separate-stderr _run_hook "git checkout -b feat/fail" 1
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 # Also probe tool_response.exit_code (alternate field name per PRD OQ10)
@@ -205,7 +216,7 @@ _assert_stderr_empty() {
     '{tool_name:"Bash", tool_input:{command:$c}, tool_response:{exit_code:1}}')
   run --separate-stderr bash -c 'printf "%s" "$1" | bash "$2"' _ "$input" "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 # Also probe tool_response.exit_status (nested arm — third field variant per PRD OQ10)
@@ -215,7 +226,7 @@ _assert_stderr_empty() {
     '{tool_name:"Bash", tool_input:{command:$c}, tool_response:{exit_status:1}}')
   run --separate-stderr bash -c 'printf "%s" "$1" | bash "$2"' _ "$input" "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 # W3 — unrelated tool_response.status (e.g. HTTP 200) must NOT suppress nudge (OQ10 fail-open)
@@ -230,7 +241,7 @@ _assert_stderr_empty() {
     '{tool_name:"Bash", tool_input:{command:$c}, tool_response:{status:200}}')
   run --separate-stderr bash -c 'printf "%s" "$1" | bash "$2"' _ "$input" "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
+  _assert_nudge_contains "verify the base is up-to-date"
 }
 
 # ----------------------------------------------------------------------
@@ -241,19 +252,19 @@ _assert_stderr_empty() {
   # First invocation should emit the nudge.
   run --separate-stderr _run_hook "git checkout -b feat/a"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
+  _assert_nudge_contains "verify the base is up-to-date"
 
   # Immediately fire again — dedup sentinel is fresh (< 60s ago).
   run --separate-stderr _run_hook "git checkout -b feat/b"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 @test "test_dedup_after_60s_re_fires" {
   # Fire once to lay the sentinel.
   run --separate-stderr _run_hook "git checkout -b feat/a"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
+  _assert_nudge_contains "verify the base is up-to-date"
 
   # Back-date the sentinel file by 61 seconds using a past epoch.
   local sentinel_dir="$CLAUDE_PLUGIN_DATA/cache"
@@ -270,7 +281,7 @@ _assert_stderr_empty() {
   # Second invocation should fire now (dedup expired).
   run --separate-stderr _run_hook "git checkout -b feat/b"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
+  _assert_nudge_contains "verify the base is up-to-date"
 }
 
 # ----------------------------------------------------------------------
@@ -339,20 +350,20 @@ STUB
 @test "test_no_jq_failclose_on_malformed_stdin" {
   run --separate-stderr bash -c 'printf "%s" "not-json{{{" | bash "$1"' _ "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 @test "malformed stdin empty string — exits 0, no nudge" {
   run --separate-stderr bash -c 'printf "" | bash "$1"' _ "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 @test "non-Bash tool_name — exits 0, no nudge" {
   run --separate-stderr bash -c \
     'printf "%s" "{\"tool_name\":\"Edit\",\"tool_input\":{}}" | bash "$1"' _ "$HOOK"
   [ "$status" -eq 0 ]
-  _assert_stderr_empty
+  _assert_no_nudge
 }
 
 # ----------------------------------------------------------------------
@@ -405,6 +416,71 @@ STUB
   # A compound shell command: regex must match substring, not just start.
   run --separate-stderr _run_hook "cd /tmp/foo && git checkout -b feat/x"
   [ "$status" -eq 0 ]
-  _assert_stderr_contains "verify the base is up-to-date"
-  _assert_stderr_contains "branch-lifecycle.md"
+  _assert_nudge_contains "verify the base is up-to-date"
+  _assert_nudge_contains "branch-lifecycle.md"
+}
+
+# ----------------------------------------------------------------------
+# Suppression — a trigger literal that is data, not a command (issue #23)
+# ----------------------------------------------------------------------
+
+# Pins today's output only: the hook matches the JSON-escaped command, where a
+# newline is the two characters `\n`, so _strip_heredocs sees one line and a
+# body holding `&& git checkout -b x` would still nudge. Not changed here.
+@test "trigger literal in a heredoc body — no nudge" {
+  run --separate-stderr _run_hook "$(printf 'cat > notes.md <<EOF\ngit checkout -b feat/x\nEOF')"
+  [ "$status" -eq 0 ]
+  _assert_no_nudge
+}
+
+@test "trigger literal in a quoted argument — no nudge" {
+  # The same text unquoted (`echo x && git checkout -b feat/y`) does nudge.
+  run --separate-stderr _run_hook 'echo "x && git checkout -b feat/y"'
+  [ "$status" -eq 0 ]
+  _assert_no_nudge
+}
+
+# ----------------------------------------------------------------------
+# Channel — stdout JSON envelope (spec 032 F3, #395)
+# ----------------------------------------------------------------------
+
+@test "a nudge is exactly one JSON envelope line on stdout" {
+  run --separate-stderr _run_hook "git stash pop"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 1 ]
+  _jq_ok "$output" 'keys == ["hookSpecificOutput"]'
+  _jq_ok "$output" '.hookSpecificOutput | keys == ["additionalContext","hookEventName"]'
+  printf '%s' "$output" | python3 -c 'import json,sys; json.load(sys.stdin)'
+}
+
+@test "nudge text and reference are unchanged inside additionalContext" {
+  run --separate-stderr _run_hook "git rebase main"
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "tcs-git-helpers: rebase complete — verify history with git log --oneline -10 — see $PLUGIN_ROOT/references/rebase-vs-merge.md"
+}
+
+@test "plugin root with a quote, a backslash and a space still yields valid JSON" {
+  CLAUDE_PLUGIN_ROOT='/tmp/we"ird \path'
+  export CLAUDE_PLUGIN_ROOT
+  run --separate-stderr _run_hook "git checkout -b feat/x"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c 'import json,sys; json.load(sys.stdin)'
+  _assert_nudge_contains 'see /tmp/we"ird \path/references/branch-lifecycle.md'
+}
+
+@test "plugin root with control characters still yields valid JSON" {
+  CLAUDE_PLUGIN_ROOT="$(printf '/tmp/a\tb\nc\001d')"
+  export CLAUDE_PLUGIN_ROOT
+  run --separate-stderr _run_hook "git checkout -b feat/x"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c 'import json,sys; json.load(sys.stdin)'
+  [ "${#lines[@]}" -eq 1 ]
+  _assert_nudge_contains "references/branch-lifecycle.md"
+}
+
+@test "no plugin root — reference is relative, envelope still valid" {
+  unset CLAUDE_PLUGIN_ROOT
+  run --separate-stderr _run_hook "git stash pop"
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "stash pop — verify .orig file cleanup — see references/working-tree-hygiene.md"
 }

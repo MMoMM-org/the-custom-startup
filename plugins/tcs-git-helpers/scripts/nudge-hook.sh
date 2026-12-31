@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/nudge-hook.sh — PostToolUse:Bash success-only soft nudges
 #
-# Fires advisory nudges to stderr after key git/gh operations succeed.
+# Fires advisory nudges after key git/gh operations succeed, as a PostToolUse
+# additionalContext envelope on stdout (the channel the model reads; #395).
 # Never blocks (always exit 0). Pure bash — ZERO git or gh invocations.
 #
 # Spec refs:
@@ -156,29 +157,43 @@ _check_and_update_dedup() {
 # ---------------------------------------------------------------------------
 #
 # _emit_nudge <rule_key> <text> [<ref_doc>]
-#   Checks dedup, then emits to stderr if the dedup window has passed.
+#   Checks dedup, then prints the nudge as a PostToolUse additionalContext
+#   envelope on stdout if the dedup window has passed. Nothing goes to stderr:
+#   Claude Code does not show the stderr of an exit-0 PostToolUse hook to the
+#   model, so a nudge written there is never read (#395).
 #   If <ref_doc> is empty or omitted, no reference suffix is appended.
 #   PRD M9 AC3 (gh pr merge) now cites stale-branch-cleanup.md (T5.5 spec compliance fix).
+#
+#   The text is JSON-escaped in bash, no external process: _json_escape from
+#   lib/cache.sh covers backslash, quote, newline, CR and tab; any control
+#   character left after that becomes a space, because a raw one makes the
+#   envelope invalid JSON and the plugin root path is interpolated. LC_ALL=C
+#   keeps [[:cntrl:]] to ASCII: in a Latin-1 locale it would also match bytes
+#   0x80-0x9F and cut the UTF-8 dash in the text apart.
 
 _emit_nudge() {
   local rule="$1"
   local text="$2"
   local ref_doc="${3:-}"
   local plugin_root="${CLAUDE_PLUGIN_ROOT:-}"
+  local message
 
   _check_and_update_dedup "$rule" || return 0
 
+  message="tcs-git-helpers: $text"
   if [ -n "$ref_doc" ]; then
     if [ -n "$plugin_root" ]; then
-      printf 'tcs-git-helpers: %s — see %s/references/%s\n' \
-        "$text" "$plugin_root" "$ref_doc" >&2
+      message="$message — see $plugin_root/references/$ref_doc"
     else
-      printf 'tcs-git-helpers: %s — see references/%s\n' \
-        "$text" "$ref_doc" >&2
+      message="$message — see references/$ref_doc"
     fi
-  else
-    printf 'tcs-git-helpers: %s\n' "$text" >&2
   fi
+
+  message=$(_json_escape "$message")
+  local LC_ALL=C
+  message=${message//[[:cntrl:]]/ }
+  printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' \
+    "$message"
   return 0
 }
 
