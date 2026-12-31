@@ -1,4 +1,32 @@
+#!/usr/bin/env python3
 """pr_wait.py — wait on a pull request until something needs the session (spec 032, #395).
+
+  pr_wait.py [<number>] [--timeout S] [--interval S]
+
+  number      1..9999999; without it, the pull request of the current branch
+  --timeout   60..14400 seconds, default 2700
+  --interval  10..300 seconds, default 30
+
+Prints exactly one line on stdout:
+
+  OUTCOME=<outcome> pr=<n> head=<sha40|none> waiting_on=<w> failed_required=<n>
+  failed_other=<n> polls=<n> reason=<r>                       (one line, single spaces)
+
+  exit 0   merged | closed | changes_requested | check_failed | conflict | auto_merge_off
+  exit 2   timeout: nothing happened before the deadline; waiting_on says what was pending
+  exit 3   unknown: the pull request could not be read; reason says why
+  exit 64  unknown reason=usage: bad arguments, gh was not called
+
+pr is 0 until the number is known (usage errors, an unresolved branch). polls counts the
+reads attempted, failed ones included. On timeout and unknown, head and waiting_on are
+those of the last read that worked, or none. stderr carries nothing but
+"pr_wait: still waiting (<w>), poll <n>" on every fifth poll.
+
+A read that fails is never an outcome. no_gh, auth, not_found and no_pr end the wait at
+once; network, rate_limited and parse are tried again after 5 s and 10 s, and the third
+failure in a row ends it. A deadline reached while reads fail is unknown, not timeout.
+The last read starts no later than the deadline, so a run lasts at most the timeout plus
+one gh call.
 
 The pure core: one GraphQL answer becomes a Snapshot, and one Snapshot becomes a Result.
 
@@ -22,8 +50,10 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
+import time
 from dataclasses import dataclass
-from typing import Any, List, NamedTuple, Optional, Union
+from typing import Any, Callable, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 _PR_STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
 _MERGEABLE_STATES = frozenset({"MERGEABLE", "CONFLICTING", "UNKNOWN"})
@@ -41,9 +71,35 @@ _FAILING = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "A
 
 _SHA40 = re.compile(r"[0-9a-f]{40}")
 _PR_NUMBER = re.compile(r"[1-9][0-9]{0,6}")
-_NOT_FOUND_MARK = "Could not resolve to a PullRequest"
+_NOT_FOUND_MARKS = ("Could not resolve to a PullRequest", "Could not resolve to a Repository")
+_NO_PR_MARKS = ("no pull requests found", "could not determine current branch")
 
 GH_TIMEOUT_S = 20                 # per gh call; read at call time
+
+DEFAULT_TIMEOUT_S = 2700
+DEFAULT_INTERVAL_S = 30
+_LIMITS = {"--timeout": (60, 14400), "--interval": (10, 300)}
+_SECONDS = re.compile(r"[0-9]{1,5}")
+
+RETRY = frozenset({"network", "rate_limited", "parse"})    # every other reason stops at once
+MAX_FAILURES_IN_A_ROW = 3
+BACKOFF_S = (5, 10)               # after the first and the second failure in a row
+PROGRESS_EVERY = 5                # polls
+
+EXIT_OUTCOME, EXIT_TIMEOUT, EXIT_UNKNOWN, EXIT_USAGE = 0, 2, 3, 64
+
+_REAL_OUTCOMES = frozenset({
+    "merged", "closed", "changes_requested", "check_failed", "conflict", "auto_merge_off",
+})
+_WAITING_ON = frozenset({"none", "review", "checks", "merge"})
+_FAILURE_REASONS = frozenset({
+    "no_gh", "auth", "rate_limited", "network", "not_found", "no_pr", "parse", "usage",
+})
+_NO_HEAD = "none"
+_UNPRINTABLE_LINE = (
+    "OUTCOME=unknown pr=0 head=none waiting_on=none failed_required=0 failed_other=0"
+    " polls=0 reason=parse"
+)
 
 QUERY = """\
 query($owner: String!, $name: String!, $n: Int!) {
@@ -134,6 +190,38 @@ class Result:
     failed_required: int = 0
     failed_other: int = 0
     reason: str = "none"
+
+    def line(self, pr: int, head: str, polls: int) -> str:
+        """The one output line; the fixed unknown/parse line unless every field fits its grammar."""
+        if not self._printable(pr, head, polls):
+            return _UNPRINTABLE_LINE
+        return (
+            "OUTCOME={} pr={} head={} waiting_on={} failed_required={} failed_other={}"
+            " polls={} reason={}"
+        ).format(self.outcome, pr, head, self.waiting_on, self.failed_required,
+                 self.failed_other, polls, self.reason)
+
+    def _printable(self, pr: int, head: str, polls: int) -> bool:
+        # isinstance first: a set lookup on an unhashable value would raise.
+        if not all(isinstance(word, str) for word in (self.outcome, self.waiting_on, self.reason, head)):
+            return False
+        if self.outcome == "unknown":
+            reason_fits = self.reason in _FAILURE_REASONS
+        else:
+            reason_fits = self.reason == "none" and (self.outcome in _REAL_OUTCOMES or self.outcome == "timeout")
+        return (
+            reason_fits
+            and self.waiting_on in _WAITING_ON
+            and (head == _NO_HEAD or _SHA40.fullmatch(head) is not None)
+            and _is_count(pr) and pr <= 9999999
+            and _is_count(self.failed_required)
+            and _is_count(self.failed_other)
+            and _is_count(polls)
+        )
+
+
+def _is_count(value: Any) -> bool:
+    return type(value) is int and value >= 0      # type(): True is an int, and not a count
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +382,7 @@ def _dedupe(checks: List[Check]) -> List[Check]:
 # ---------------------------------------------------------------------------
 
 class _GhRun(NamedTuple):
-    rc: int
+    rc: int                       # non-zero also when gh timed out or is missing
     stdout: str
     stderr: str                   # inspected by _failure_reason only; never stored or returned
     timed_out: bool = False
@@ -336,9 +424,9 @@ def _failure_reason(run: _GhRun) -> str:
         return "rate_limited"
     if "HTTP 403" in stderr:
         return "auth"
-    if _NOT_FOUND_MARK in stderr:
+    if any(mark in stderr for mark in _NOT_FOUND_MARKS):
         return "not_found"
-    if "no pull requests found" in stderr:
+    if any(mark in stderr for mark in _NO_PR_MARKS):      # the second: a detached HEAD
         return "no_pr"
     return "network"
 
@@ -346,7 +434,7 @@ def _failure_reason(run: _GhRun) -> str:
 def resolve_number() -> Union[int, Failure]:
     """The number of the current branch's pull request."""
     run = _run_gh(["pr", "view", "--json", "number", "-q", ".number"])
-    if run.rc != 0 or run.timed_out or run.missing:
+    if run.rc != 0:
         return Failure(_failure_reason(run))
     text = run.stdout.strip()
     if not _PR_NUMBER.fullmatch(text):
@@ -368,7 +456,7 @@ def fetch_snapshot(number: int) -> Union[Snapshot, Failure]:
     answer = _json(run.stdout)
     if _names_missing_pull_request(answer):
         return Failure("not_found")
-    if run.rc != 0 or run.timed_out or run.missing:
+    if run.rc != 0:
         return Failure(_failure_reason(run))
     if isinstance(answer, dict) and answer.get("errors"):
         return Failure("parse")
@@ -392,6 +480,115 @@ def _names_missing_pull_request(answer: Any) -> bool:
         return False
     for error in errors:
         message = error.get("message") if isinstance(error, dict) else None
-        if isinstance(message, str) and _NOT_FOUND_MARK in message:
+        if isinstance(message, str) and any(mark in message for mark in _NOT_FOUND_MARKS):
             return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# the command
+# ---------------------------------------------------------------------------
+
+class _Args(NamedTuple):
+    number: Optional[int]         # None: the pull request of the current branch
+    timeout: int
+    interval: int
+
+
+def _parse_args(argv: Sequence[str]) -> Optional[_Args]:
+    """The arguments, or None when they are not `[<number>] [--timeout S] [--interval S]`."""
+    number = None
+    seconds = {}
+    words = list(argv)
+    while words:
+        word = words.pop(0)
+        flag, equals, value = word.partition("=")
+        if flag in _LIMITS:
+            if not equals:
+                if not words:
+                    return None
+                value = words.pop(0)
+            low, high = _LIMITS[flag]
+            if flag in seconds or not _SECONDS.fullmatch(value) or not low <= int(value) <= high:
+                return None
+            seconds[flag] = int(value)
+        elif number is None and _PR_NUMBER.fullmatch(word):
+            number = int(word)
+        else:
+            return None
+    return _Args(number, seconds.get("--timeout", DEFAULT_TIMEOUT_S),
+                 seconds.get("--interval", DEFAULT_INTERVAL_S))
+
+
+def _report(result: Result, pr: int, head: str, polls: int) -> int:
+    """Print the line and give the exit code that belongs to what was printed."""
+    line = result.line(pr, head, polls)
+    print(line, flush=True)
+    if line == _UNPRINTABLE_LINE:
+        return EXIT_UNKNOWN
+    if result.reason == "usage":
+        return EXIT_USAGE
+    if result.outcome == "unknown":
+        return EXIT_UNKNOWN
+    return EXIT_TIMEOUT if result.outcome == "timeout" else EXIT_OUTCOME
+
+
+def _wait(args: _Args, sleep: Callable[[float], None], clock: Callable[[], float]) -> int:
+    deadline = clock() + args.timeout
+    number = args.number
+    head, waiting_on, failed_other = _NO_HEAD, "none", 0     # of the last read that worked
+    polls = failures = 0
+
+    while True:
+        if number is None:
+            read = resolve_number()
+        else:
+            polls += 1
+            read = fetch_snapshot(number)
+
+        if isinstance(read, Failure):
+            failures += 1
+            if read.reason not in RETRY or failures >= MAX_FAILURES_IN_A_ROW:
+                break
+            pause = BACKOFF_S[failures - 1]
+        else:
+            failures = 0
+            if number is None:
+                number = read
+                pause = 0             # read it now, unless resolving used up the time
+            else:
+                result = classify(read)
+                head, waiting_on, failed_other = read.head, result.waiting_on, result.failed_other
+                if result.outcome is not None:
+                    return _report(result, number, head, polls)
+                if polls % PROGRESS_EVERY == 0 and waiting_on in _WAITING_ON:
+                    print("pr_wait: still waiting ({}), poll {}".format(waiting_on, polls),
+                          file=sys.stderr, flush=True)
+                pause = args.interval
+
+        left = deadline - clock()
+        if left <= 0:
+            if failures:
+                break
+            return _report(Result("timeout", waiting_on, 0, failed_other), number or 0, head, polls)
+        if pause:
+            sleep(min(pause, left))
+
+    return _report(Result("unknown", waiting_on, reason=read.reason), number or 0, head, polls)
+
+
+def main(argv: Sequence[str],
+         sleep: Callable[[float], None] = time.sleep,
+         clock: Callable[[], float] = time.monotonic) -> int:
+    try:
+        args = _parse_args(argv)
+        if args is None:
+            return _report(Result("unknown", "none", reason="usage"), 0, _NO_HEAD, 0)
+        return _wait(args, sleep, clock)
+    except Exception:             # whatever it is, its text may come from the pull request
+        print(_UNPRINTABLE_LINE, flush=True)
+        return EXIT_UNKNOWN
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

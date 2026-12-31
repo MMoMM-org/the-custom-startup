@@ -16,6 +16,9 @@ import copy
 import dataclasses
 import importlib.util
 import json
+import os
+import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1017,6 +1020,8 @@ FETCH_FAILURES = [
     ("gh: You have exceeded a secondary rate limit. (HTTP 403)", "rate_limited"),
     ("GraphQL: API Rate Limit exceeded", "rate_limited"),
     ("gh: Could not resolve to a PullRequest with the number of 99999.", "not_found"),
+    ("gh: Could not resolve to a Repository with the name 'owner/gone'.", "not_found"),
+    ("MiYo GitHub: locked; API rate limit exceeded (HTTP 403)", "auth"),
     ("error connecting to api.github.com", "network"),
     ("gh: Bad Gateway (HTTP 502)", "network"),
     ("Post \"https://api.github.com/graphql\": Forbidden by the egress proxy", "network"),
@@ -1114,7 +1119,8 @@ RESOLVE_FAILURES = [
     ("HTTP 401: Bad credentials (https://api.github.com/graphql)", "auth"),
     ("HTTP 403: Resource not accessible by integration", "auth"),
     ("HTTP 403: API rate limit exceeded", "rate_limited"),
-    ("could not determine current branch", "network"),
+    ("could not determine current branch: failed to run git: fatal: HEAD is detached", "no_pr"),
+    ("MiYo GitHub: locked; API rate limit exceeded", "auth"),
     ("", "network"),
 ]
 
@@ -1171,3 +1177,673 @@ def test_gh_is_run_without_a_shell_and_without_stdin(pr_wait, fake_gh, monkeypat
     assert seen["argv"][0] == "gh"
     assert not seen["kwargs"].get("shell")
     assert seen["kwargs"].get("stdin") == pr_wait.subprocess.DEVNULL
+
+
+# ---------------------------------------------------------------------------
+# T1.3 — the command: `pr_wait.py [<number>] [--timeout S] [--interval S]`
+#
+#   main(argv, sleep=..., clock=...) -> exit code; prints exactly one line on stdout
+#
+# Unit tests call main() with a fake clock that only advances when main sleeps, so a
+# 45 minute wait costs no time; gh is still the sequenced fake. Subprocess tests run the
+# real file and stay on paths that end at the first poll.
+# ---------------------------------------------------------------------------
+
+LINE_RE = re.compile(
+    r"OUTCOME=(merged|closed|changes_requested|check_failed|conflict|auto_merge_off|timeout|unknown)"
+    r" pr=(0|[1-9][0-9]{0,6})"
+    r" head=([0-9a-f]{40}|none)"
+    r" waiting_on=(none|review|checks|merge)"
+    r" failed_required=(0|[1-9][0-9]*)"
+    r" failed_other=(0|[1-9][0-9]*)"
+    r" polls=(0|[1-9][0-9]*)"
+    r" reason=(none|no_gh|auth|rate_limited|network|not_found|no_pr|parse|usage)\n"
+)
+
+EXIT_OUTCOME, EXIT_TIMEOUT, EXIT_UNKNOWN, EXIT_USAGE = 0, 2, 3, 64
+
+CLI_HOSTILE = HOSTILE + " `id` \x1b[0m"
+CLI_HOSTILE_PARTS = HOSTILE_PARTS + ("`", "STDERRMARK")
+
+PENDING_CHECKS = "checks_running_no_review"
+PENDING_REVIEW = "stale_change_request_checks_green"
+PENDING_MERGE = "approved_green_armed"
+
+
+def head_of(name):
+    return pull_request(fixture(name))["headRefOid"]
+
+
+def line(outcome, pr=394, head="none", waiting_on="none", failed_required=0, failed_other=0,
+         polls=1, reason="none"):
+    return (
+        "OUTCOME={} pr={} head={} waiting_on={} failed_required={} failed_other={} polls={} reason={}\n"
+        .format(outcome, pr, head, waiting_on, failed_required, failed_other, polls, reason)
+    )
+
+
+USAGE_LINE = line("unknown", pr=0, polls=0, reason="usage")
+PARSE_LINE = line("unknown", pr=0, polls=0, reason="parse")
+
+
+class FakeTime:
+    """A clock that moves only when the code under test sleeps."""
+
+    def __init__(self):
+        self.now = 5000.0
+        self.sleeps = []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        assert seconds > 0
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class CliRun:
+    def __init__(self, code, out, err, sleeps=None):
+        self.code, self.out, self.err, self.sleeps = code, out, err, sleeps
+        assert LINE_RE.fullmatch(out), "stdout is not exactly one line of the grammar"
+
+
+@pytest.fixture
+def cli(pr_wait, capsys):
+    """Call main() in-process with fake time."""
+
+    def run(*argv):
+        fake_time = FakeTime()
+        code = pr_wait.main(list(argv), sleep=fake_time.sleep, clock=fake_time.clock)
+        captured = capsys.readouterr()
+        return CliRun(code, captured.out, captured.err, fake_time.sleeps)
+
+    return run
+
+
+def run_file(*argv):
+    """Run the real file. PATH is whatever the fake_gh / no_gh fixture left."""
+    done = subprocess.run(
+        [sys.executable, str(_SCRIPT)] + list(argv),
+        stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60, check=False,
+    )
+    return CliRun(done.returncode, done.stdout, done.stderr)
+
+
+def hostile_answer():
+    """changes_requested_on_head with hostile text in every free-text field."""
+    answer = fixture("changes_requested_on_head")
+    pr = pull_request(answer)
+    for key in ("title", "body", "headRefName", "baseRefName"):
+        pr[key] = CLI_HOSTILE
+    pr["comments"] = {"nodes": [{"body": CLI_HOSTILE, "author": {"login": CLI_HOSTILE}}]}
+    for review in pr["latestReviews"]["nodes"]:
+        review["author"]["login"] = CLI_HOSTILE
+        review["body"] = CLI_HOSTILE
+    for index, node in enumerate(rollup_nodes(answer)):
+        key = "context" if node["__typename"] == "StatusContext" else "name"
+        node[key] = CLI_HOSTILE + str(index)
+        node["summary"] = CLI_HOSTILE
+    return answer
+
+
+def assert_nothing_hostile(text):
+    for part in CLI_HOSTILE_PARTS:
+        assert part not in text.rstrip("\n"), repr(part)
+
+
+# --- an outcome on the first poll ---------------------------------------------
+
+@pytest.mark.parametrize(
+    "name,outcome,failed_required,failed_other",
+    [(n, o, fr, fo) for n, o, _, fr, fo in FIXTURE_EXPECTATIONS if o is not None],
+)
+def test_outcome_on_the_first_poll(cli, fake_gh, name, outcome, failed_required, failed_other):
+    fake_gh.answer(fixture(name))
+    result = cli("394")
+    assert result.out == line(outcome, head=head_of(name), failed_required=failed_required,
+                              failed_other=failed_other)
+    assert result.code == EXIT_OUTCOME
+    assert result.err == ""
+    assert result.sleeps == []
+    assert len(fake_gh.calls) == 1
+
+
+def test_defaults_are_thirty_seconds_and_forty_five_minutes(pr_wait):
+    assert pr_wait.DEFAULT_INTERVAL_S == 30
+    assert pr_wait.DEFAULT_TIMEOUT_S == 2700
+
+
+# --- polling ------------------------------------------------------------------
+
+@pytest.mark.parametrize("argv,interval", [
+    (["394"], 30),
+    (["394", "--interval", "45"], 45),
+    (["--interval=10", "394"], 10),
+    (["--timeout", "60", "394", "--interval", "300"], 60),      # never sleeps past the deadline
+])
+def test_pending_then_changes_requested(cli, fake_gh, argv, interval):
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(fixture("changes_requested_on_head"))
+    result = cli(*argv)
+    assert result.out == line("changes_requested", head=head_of("changes_requested_on_head"), polls=2)
+    assert result.code == EXIT_OUTCOME
+    assert result.sleeps == [interval]
+    assert len(fake_gh.calls) == 2
+
+
+def test_hashi_252_walkthrough_second_wait(cli, fake_gh):
+    # stale request while checks run, then checks green, then merged
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(fixture(PENDING_REVIEW))
+    fake_gh.answer(fixture(PENDING_MERGE))
+    fake_gh.answer(fixture("merged"))
+    result = cli("252")
+    assert result.out == line("merged", pr=252, head=head_of("merged"), polls=4)
+    assert result.sleeps == [30, 30, 30]
+
+
+# --- the deadline -------------------------------------------------------------
+
+@pytest.mark.parametrize("name,waiting_on", [
+    (PENDING_CHECKS, "checks"), (PENDING_REVIEW, "review"), (PENDING_MERGE, "merge"),
+])
+def test_deadline_reached_is_timeout_with_what_was_pending(cli, fake_gh, name, waiting_on):
+    for _ in range(3):
+        fake_gh.answer(fixture(name))
+    result = cli("394", "--timeout", "60")
+    assert result.out == line("timeout", head=head_of(name), waiting_on=waiting_on, polls=3)
+    assert result.code == EXIT_TIMEOUT
+    assert result.sleeps == [30, 30]            # polls at 0, 30 and, last, at the deadline
+    assert len(fake_gh.calls) == 3
+
+
+def test_last_sleep_is_cut_at_the_deadline(cli, fake_gh):
+    for _ in range(4):
+        fake_gh.answer(fixture(PENDING_CHECKS))
+    result = cli("394", "--timeout", "70")
+    assert result.sleeps == [30, 30, 10]
+    assert sum(result.sleeps) == 70
+    assert result.code == EXIT_TIMEOUT
+
+
+def test_timeout_reports_the_latest_snapshot(cli, fake_gh):
+    first = fixture(PENDING_CHECKS)
+    last = fixture(PENDING_REVIEW)
+    pull_request(last)["headRefOid"] = SHA_A
+    pull_request(last)["commits"]["nodes"][0]["commit"]["oid"] = SHA_A
+    rollup_nodes(last).append({"__typename": "CheckRun", "name": "optional", "status": "COMPLETED",
+                               "conclusion": "FAILURE", "isRequired": False})
+    for answer in (first, last, last):
+        fake_gh.answer(answer)
+    result = cli("394", "--timeout", "60")
+    assert result.out == line("timeout", head=SHA_A, waiting_on="review", failed_other=1, polls=3)
+
+
+def test_default_timeout_ends_after_forty_five_minutes(cli, fake_gh):
+    for _ in range(91):
+        fake_gh.answer(fixture(PENDING_MERGE))
+    result = cli("394")
+    assert result.code == EXIT_TIMEOUT
+    assert sum(result.sleeps) == 2700
+    assert result.out == line("timeout", head=head_of(PENDING_MERGE), waiting_on="merge", polls=91)
+
+
+# --- what cannot be read ------------------------------------------------------
+
+TRANSIENT = {
+    "network": dict(rc=1, stderr="error connecting to api.github.com\n" + STDERR_MARK),
+    "rate_limited": dict(rc=1, stderr="gh: API rate limit exceeded (HTTP 403)\n" + STDERR_MARK),
+    "parse": dict(rc=0, stdout="not json " + CLI_HOSTILE),
+}
+
+
+@pytest.mark.parametrize("reason", sorted(TRANSIENT))
+def test_three_transient_failures_in_a_row_are_unknown(cli, fake_gh, reason):
+    for _ in range(4):
+        fake_gh.answer(**TRANSIENT[reason])
+    result = cli("394")
+    assert result.out == line("unknown", polls=3, reason=reason)
+    assert result.code == EXIT_UNKNOWN
+    assert result.err == ""
+    assert result.sleeps == [5, 10]
+    assert len(fake_gh.calls) == 3
+
+
+def test_transient_failures_of_different_kinds_count_together(cli, fake_gh):
+    for reason in ("network", "rate_limited", "parse"):
+        fake_gh.answer(**TRANSIENT[reason])
+    result = cli("394")
+    assert result.out == line("unknown", polls=3, reason="parse")      # the last one seen
+    assert len(fake_gh.calls) == 3
+
+
+def test_a_successful_read_resets_the_failure_count(cli, fake_gh):
+    fake_gh.answer(**TRANSIENT["network"])
+    fake_gh.answer(**TRANSIENT["network"])
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(**TRANSIENT["rate_limited"])
+    fake_gh.answer(**TRANSIENT["parse"])
+    fake_gh.answer(fixture("merged"))
+    result = cli("394")
+    assert result.out == line("merged", head=head_of("merged"), polls=6)
+    assert result.code == EXIT_OUTCOME
+    assert result.sleeps == [5, 10, 30, 5, 10]
+
+
+def test_unknown_after_a_good_read_keeps_the_last_head_and_waiting_on(cli, fake_gh):
+    fake_gh.answer(fixture(PENDING_REVIEW))
+    for _ in range(3):
+        fake_gh.answer(**TRANSIENT["network"])
+    result = cli("394")
+    assert result.out == line("unknown", head=head_of(PENDING_REVIEW), waiting_on="review",
+                              polls=4, reason="network")
+    assert result.code == EXIT_UNKNOWN
+
+
+def test_deadline_reached_while_reads_fail_is_unknown_not_timeout(cli, fake_gh):
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(**TRANSIENT["network"])
+    result = cli("394", "--timeout", "60")
+    assert result.out == line("unknown", head=head_of(PENDING_CHECKS), waiting_on="checks",
+                              polls=3, reason="network")
+    assert result.code == EXIT_UNKNOWN
+    assert result.sleeps == [30, 30]
+
+
+def test_backoff_is_cut_at_the_deadline(cli, fake_gh):
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(**TRANSIENT["network"])
+    fake_gh.answer(fixture("merged"))
+    result = cli("394", "--timeout", "63", "--interval", "30")
+    assert result.sleeps == [30, 30, 3]
+    assert result.out == line("merged", head=head_of("merged"), polls=4)
+
+
+STOP_AT_ONCE = [
+    ("MiYo GitHub: the broker is locked, ask the owner to unlock it", "auth"),
+    ("MiYo GitHub: locked; API rate limit exceeded", "auth"),
+    ("gh: Bad credentials (HTTP 401)", "auth"),
+    ("gh: Resource not accessible by integration (HTTP 403)", "auth"),
+    ("gh: Could not resolve to a PullRequest with the number of 394.", "not_found"),
+    ("gh: Could not resolve to a Repository with the name 'owner/gone'.", "not_found"),
+]
+
+
+@pytest.mark.parametrize("stderr,reason", STOP_AT_ONCE)
+def test_refusal_or_missing_pull_request_stops_after_one_call(cli, fake_gh, stderr, reason):
+    fake_gh.fail(stderr)
+    fake_gh.answer(fixture("merged"))           # must never be asked for
+    result = cli("394")
+    assert result.out == line("unknown", polls=1, reason=reason)
+    assert result.code == EXIT_UNKNOWN
+    assert result.err == ""
+    assert result.sleeps == []
+    assert len(fake_gh.calls) == 1
+
+
+def test_missing_gh_stops_at_once(cli, no_gh):
+    result = cli("394")
+    assert result.out == line("unknown", polls=1, reason="no_gh")
+    assert result.code == EXIT_UNKNOWN
+    assert result.sleeps == []
+
+
+@pytest.mark.parametrize("pr", ["1", "9999999"])
+def test_smallest_and_largest_number_are_read(cli, fake_gh, pr):
+    fake_gh.answer(fixture("merged"))
+    result = cli(pr)
+    assert result.out == line("merged", pr=int(pr), head=head_of("merged"))
+    assert "n=" + pr in fake_gh.calls[0]
+
+
+# --- no number: the pull request of the current branch ------------------------
+
+def test_without_a_number_the_branch_pull_request_is_waited_on(cli, fake_gh):
+    fake_gh.answer("396\n")
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(fixture("merged"))
+    result = cli("--interval", "20")
+    assert result.out == line("merged", pr=396, head=head_of("merged"), polls=2)
+    assert result.sleeps == [20]
+    assert fake_gh.calls[0] == RESOLVE_ARGV
+    assert [argv[:2] for argv in fake_gh.calls[1:]] == [["api", "graphql"]] * 2   # resolved once
+    assert all("n=396" in argv for argv in fake_gh.calls[1:])
+
+
+@pytest.mark.parametrize("stderr,reason", [
+    ("no pull requests found for branch \"feature/x\"", "no_pr"),
+    ("could not determine current branch: failed to run git", "no_pr"),
+    ("MiYo GitHub: the broker is locked", "auth"),
+])
+def test_unresolvable_branch_stops_after_one_call(cli, fake_gh, stderr, reason):
+    fake_gh.fail(stderr)
+    result = cli()
+    assert result.out == line("unknown", pr=0, polls=0, reason=reason)
+    assert result.code == EXIT_UNKNOWN
+    assert result.sleeps == []
+    assert fake_gh.calls == [RESOLVE_ARGV]
+
+
+def test_resolving_the_number_is_retried_on_a_transient_failure(cli, fake_gh):
+    fake_gh.fail("error connecting to api.github.com")
+    fake_gh.answer("396\n")
+    fake_gh.answer(fixture("merged"))
+    result = cli()
+    assert result.out == line("merged", pr=396, head=head_of("merged"))
+    assert result.sleeps == [5]
+
+
+def test_resolving_the_number_gives_up_after_three_failures(cli, fake_gh):
+    fake_gh.fail("error connecting to api.github.com")
+    fake_gh.answer("not a number " + CLI_HOSTILE)
+    fake_gh.fail("error connecting to api.github.com")
+    fake_gh.answer("396\n")
+    result = cli()
+    assert result.out == line("unknown", pr=0, polls=0, reason="network")
+    assert result.code == EXIT_UNKNOWN
+    assert result.sleeps == [5, 10]
+    assert fake_gh.calls == [RESOLVE_ARGV] * 3
+
+
+def test_no_read_starts_after_the_deadline(pr_wait, fake_gh, capsys, monkeypatch):
+    fake_time = FakeTime()
+
+    def slow_resolve():
+        fake_time.now += 61           # three gh calls that each ran into their timeout
+        return 396
+
+    monkeypatch.setattr(pr_wait, "resolve_number", slow_resolve)
+    code = pr_wait.main(["--timeout", "60"], sleep=fake_time.sleep, clock=fake_time.clock)
+    assert capsys.readouterr().out == line("timeout", pr=396, polls=0)
+    assert code == EXIT_TIMEOUT
+    assert fake_gh.calls == []
+
+
+def test_a_read_that_ends_after_the_deadline_is_the_last(pr_wait, fake_gh, capsys, monkeypatch):
+    fake_time = FakeTime()
+    snapshot = pr_wait.parse_snapshot(fixture(PENDING_CHECKS))
+    reads = []
+
+    def slow_fetch(number):
+        reads.append(fake_time.now - 5000.0)
+        fake_time.now += 20
+        return snapshot
+
+    monkeypatch.setattr(pr_wait, "fetch_snapshot", slow_fetch)
+    code = pr_wait.main(["394", "--timeout", "60"], sleep=fake_time.sleep, clock=fake_time.clock)
+    assert reads == [0, 50]           # 20 s read, 30 s sleep, 20 s read: past the deadline
+    assert fake_time.now - 5000.0 <= 60 + 25
+    assert capsys.readouterr().out == line("timeout", head=head_of(PENDING_CHECKS),
+                                           waiting_on="checks", polls=2)
+    assert code == EXIT_TIMEOUT
+
+
+# --- usage --------------------------------------------------------------------
+
+USAGE_ERRORS = [
+    ["abc"], ["0"], ["12345678"], ["1;rm"], ["-5"], ["007"], ["3.0"], ["+3"], [" 394"], ["394\n"],
+    [""], ["394", "395"], ["\u0663\u0669\u0664"],                      # digits, but not ASCII
+    ["$(id)"], [CLI_HOSTILE],
+    ["394", "--timeout"], ["394", "--timeout", "59"], ["394", "--timeout", "14401"],
+    ["394", "--timeout", "abc"], ["394", "--timeout", "-60"], ["394", "--timeout", "60.0"],
+    ["394", "--timeout", "1e3"], ["394", "--timeout", ""], ["394", "--timeout="],
+    ["394", "--timeout", "600", "--timeout", "700"], ["394", "--timeout", "99999999999999999999"],
+    ["394", "--interval"], ["394", "--interval", "9"], ["394", "--interval", "301"],
+    ["394", "--interval", "0"], ["394", "--interval", "ten"], ["394", "--interval=5"],
+    ["394", "--interval", "30", "--interval=30"], ["394", "--interval", CLI_HOSTILE],
+    ["394", "--verbose"], ["394", "-h"], ["--help"], ["394", "--"],
+    ["394", "--timeout", "600", "extra"],
+]
+
+
+@pytest.mark.parametrize("argv", USAGE_ERRORS, ids=repr)
+def test_bad_arguments_are_a_usage_error_without_any_gh_call(cli, fake_gh, argv):
+    fake_gh.answer(fixture("merged"))
+    result = cli(*argv)
+    assert result.out == USAGE_LINE             # pr=0 head=none polls=0, whatever was typed
+    assert result.code == EXIT_USAGE
+    assert result.err == ""
+    assert result.sleeps == []
+    assert fake_gh.calls == []
+
+
+@pytest.mark.parametrize("argv", [
+    ["394", "--timeout", "60"], ["394", "--timeout", "14400"], ["394", "--timeout=60"],
+    ["394", "--interval", "10"], ["394", "--interval", "300"],
+    ["--interval", "300", "--timeout", "14400", "394"],
+])
+def test_bounds_of_timeout_and_interval_are_accepted(cli, fake_gh, argv):
+    fake_gh.answer(fixture("merged"))
+    result = cli(*argv)
+    assert result.code == EXIT_OUTCOME
+    assert result.out == line("merged", head=head_of("merged"))
+
+
+# --- the output line ----------------------------------------------------------
+
+def test_line_prints_a_valid_result(pr_wait):
+    result = pr_wait.Result("check_failed", "none", 2, 1)
+    assert result.line(394, SHA_A, 7) + "\n" == line(
+        "check_failed", head=SHA_A, failed_required=2, failed_other=1, polls=7)
+
+
+BAD_LINES = {
+    "still waiting": dict(outcome=None),
+    "outcome not a word": dict(outcome="merged\nOUTCOME=closed"),
+    "outcome unlisted": dict(outcome="approved"),
+    "outcome hostile": dict(outcome=CLI_HOSTILE),
+    "waiting_on unlisted": dict(waiting_on="reviewer"),
+    "waiting_on hostile": dict(waiting_on=CLI_HOSTILE),
+    "waiting_on none object": dict(waiting_on=None),
+    "reason unlisted": dict(outcome="unknown", reason="because"),
+    "reason hostile": dict(outcome="unknown", reason=CLI_HOSTILE),
+    "unknown without a reason": dict(outcome="unknown", reason="none"),
+    "outcome with a reason": dict(outcome="merged", reason="network"),
+    "timeout with a reason": dict(outcome="timeout", reason="network"),
+    "failed_required negative": dict(failed_required=-1),
+    "failed_required text": dict(failed_required="1"),
+    "failed_required bool": dict(failed_required=True),
+    "failed_other float": dict(failed_other=1.0),
+    "failed_other hostile": dict(failed_other=CLI_HOSTILE),
+    "pr negative": dict(pr=-394),
+    "pr too large": dict(pr=10_000_000),
+    "pr text": dict(pr="394"),
+    "pr hostile": dict(pr="394 " + CLI_HOSTILE),
+    "pr bool": dict(pr=True),
+    "head short": dict(head="031a515e"),
+    "head upper case": dict(head="A" * 40),
+    "head with newline": dict(head=SHA_A + "\n"),
+    "head hostile": dict(head=CLI_HOSTILE),
+    "head none object": dict(head=None),
+    "polls negative": dict(polls=-1),
+    "polls text": dict(polls="1"),
+    "polls hostile": dict(polls=CLI_HOSTILE),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BAD_LINES))
+def test_line_with_an_invalid_field_falls_back_to_unknown_parse(pr_wait, case):
+    fields = dict(outcome="merged", waiting_on="none", failed_required=0, failed_other=0,
+                  reason="none", pr=394, head=SHA_A, polls=1)
+    fields.update(BAD_LINES[case])
+    pr, head, polls = fields.pop("pr"), fields.pop("head"), fields.pop("polls")
+    printed = pr_wait.Result(**fields).line(pr, head, polls)
+    assert printed + "\n" == PARSE_LINE
+    assert_nothing_hostile(printed)
+
+
+def test_an_unprintable_result_exits_as_unknown(pr_wait, cli, fake_gh, monkeypatch):
+    monkeypatch.setattr(pr_wait, "classify", lambda snapshot: pr_wait.Result(CLI_HOSTILE, "none"))
+    fake_gh.answer(fixture("merged"))
+    result = cli("394")
+    assert result.out == PARSE_LINE
+    assert result.code == EXIT_UNKNOWN
+    assert result.err == ""
+
+
+def test_an_unexpected_error_is_unknown_parse_and_prints_nothing_else(pr_wait, cli, fake_gh, monkeypatch):
+    def explode(number):
+        raise RuntimeError(CLI_HOSTILE)
+
+    monkeypatch.setattr(pr_wait, "fetch_snapshot", explode)
+    result = cli("394")
+    assert result.out == PARSE_LINE
+    assert result.code == EXIT_UNKNOWN
+    assert result.err == ""
+
+
+def test_exit_codes_tell_outcome_timeout_unknown_and_usage_apart(cli, fake_gh):
+    fake_gh.answer(fixture("merged"))
+    outcome = cli("394").code
+    for _ in range(3):
+        fake_gh.answer(fixture(PENDING_CHECKS))
+    timeout = cli("394", "--timeout", "60").code
+    fake_gh.fail("gh: Bad credentials (HTTP 401)")
+    unknown = cli("394").code
+    usage = cli("abc").code
+    assert (outcome, timeout, unknown, usage) == (0, 2, 3, 64)
+
+
+# --- the progress line ----------------------------------------------------------
+
+def test_progress_line_every_five_polls_holds_only_waiting_on_and_the_count(cli, fake_gh):
+    for name in [PENDING_CHECKS] * 5 + [PENDING_REVIEW] * 5 + [PENDING_MERGE] * 3:
+        fake_gh.answer(hostile_pending(name))
+    result = cli("394", "--timeout", "120", "--interval", "10")
+    assert result.err == (
+        "pr_wait: still waiting (checks), poll 5\n"
+        "pr_wait: still waiting (review), poll 10\n"
+    )
+    assert result.out == line("timeout", head=head_of(PENDING_MERGE), waiting_on="merge", polls=13)
+
+
+def hostile_pending(name):
+    answer = fixture(name)
+    pull_request(answer)["title"] = CLI_HOSTILE
+    for review in pull_request(answer)["latestReviews"]["nodes"]:
+        review["author"]["login"] = CLI_HOSTILE
+    return answer
+
+
+def test_no_progress_line_before_the_fifth_poll(cli, fake_gh):
+    for _ in range(4):
+        fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(fixture("merged"))
+    result = cli("394")
+    assert result.err == ""
+    assert result.out == line("merged", head=head_of("merged"), polls=5)
+
+
+# --- injection ------------------------------------------------------------------
+
+def test_hostile_text_in_every_field_never_reaches_the_output(cli, fake_gh):
+    fake_gh.answer(hostile_answer(), stderr=CLI_HOSTILE + STDERR_MARK)
+    result = cli("394")
+    assert result.out == line("changes_requested", head=head_of("changes_requested_on_head"))
+    assert result.err == ""
+    assert result.code == EXIT_OUTCOME
+
+
+def test_hostile_text_while_waiting_never_reaches_the_output(cli, fake_gh):
+    pending = hostile_answer()
+    pull_request(pending)["latestReviews"]["nodes"] = []
+    for _ in range(5):
+        fake_gh.answer(pending, stderr=CLI_HOSTILE)
+    fake_gh.fail(CLI_HOSTILE)
+    fake_gh.answer(hostile_answer())
+    result = cli("394")
+    assert result.out == line("changes_requested", head=head_of("changes_requested_on_head"), polls=7)
+    assert result.err == "pr_wait: still waiting (checks), poll 5\n"
+
+
+# --- read-only --------------------------------------------------------------------
+
+FORBIDDEN_WORDS = {"merge", "review", "comment", "edit", "close", "ready", "-X", "--method",
+                   "--input", "--disable-auto", "--auto"}
+
+
+def assert_read_only(calls):
+    assert calls
+    for argv in calls:
+        assert argv == RESOLVE_ARGV or argv[:2] == ["api", "graphql"], argv[:2]
+        assert not FORBIDDEN_WORDS & set(argv)
+        assert not any(word.startswith(("-X", "--method")) for word in argv)
+        assert not any("mutation" in word for word in argv)
+        if argv[:2] == ["api", "graphql"]:
+            assert [word for word in argv[2:] if word.startswith("-")] == ["-F", "-F", "-F", "-f"]
+
+
+def test_a_whole_wait_only_reads(cli, fake_gh):
+    fake_gh.answer("396\n")
+    fake_gh.answer(fixture(PENDING_CHECKS))
+    fake_gh.answer(**TRANSIENT["network"])
+    fake_gh.answer(hostile_answer())
+    result = cli()
+    assert result.code == EXIT_OUTCOME
+    assert len(fake_gh.calls) == 4
+    assert_read_only(fake_gh.calls)
+
+
+# --- the real file ------------------------------------------------------------------
+
+def test_file_is_an_executable_python3_script():
+    text = _SCRIPT.read_text()
+    assert text.startswith("#!/usr/bin/env python3\n")
+    assert os.access(_SCRIPT, os.X_OK)
+    assert "\nif __name__ == \"__main__\":\n    sys.exit(main(sys.argv[1:]))\n" in text
+
+
+def test_file_prints_one_line_and_exits_zero_on_an_outcome(fake_gh):
+    fake_gh.answer(fixture("merged"), stderr=STDERR_MARK)
+    result = run_file("396")
+    assert result.out == line("merged", pr=396, head=head_of("merged"))
+    assert result.code == EXIT_OUTCOME
+    assert result.err == ""
+    assert_read_only(fake_gh.calls)
+
+
+def test_file_without_a_number_resolves_the_branch_pull_request(fake_gh):
+    fake_gh.answer("396\n")
+    fake_gh.answer(fixture("required_check_failed"))
+    result = run_file()
+    assert result.out == line("check_failed", pr=396, head=head_of("required_check_failed"),
+                              failed_required=1, failed_other=1)
+    assert result.code == EXIT_OUTCOME
+    assert_read_only(fake_gh.calls)
+
+
+def test_file_keeps_hostile_text_out_of_stdout_and_stderr(fake_gh):
+    fake_gh.answer(hostile_answer(), stderr=CLI_HOSTILE + STDERR_MARK)
+    result = run_file("394")
+    assert result.out == line("changes_requested", head=head_of("changes_requested_on_head"))
+    assert result.err == ""
+    assert result.code == EXIT_OUTCOME
+
+
+def test_file_exits_three_on_a_refusal_and_drops_gh_stderr(fake_gh):
+    fake_gh.fail("MiYo GitHub: the broker is locked " + CLI_HOSTILE)
+    result = run_file("394")
+    assert result.out == line("unknown", polls=1, reason="auth")
+    assert result.code == EXIT_UNKNOWN
+    assert result.err == ""
+    assert len(fake_gh.calls) == 1
+
+
+def test_file_exits_three_without_gh(no_gh):
+    result = run_file("394")
+    assert result.out == line("unknown", polls=1, reason="no_gh")
+    assert result.code == EXIT_UNKNOWN
+    assert result.err == ""
+
+
+@pytest.mark.parametrize("argv", [["abc"], ["0"], ["12345678"], ["1;rm"], [CLI_HOSTILE],
+                                  ["394", "--timeout", "59"], ["394", "--interval", "301"]], ids=repr)
+def test_file_exits_sixty_four_on_bad_arguments(fake_gh, argv):
+    result = run_file(*argv)
+    assert result.out == USAGE_LINE
+    assert result.code == EXIT_USAGE
+    assert result.err == ""
+    assert fake_gh.calls == []
