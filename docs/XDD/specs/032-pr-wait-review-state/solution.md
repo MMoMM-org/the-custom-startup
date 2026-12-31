@@ -651,7 +651,7 @@ The existing nudges keep their wording; only the channel changes.
 - [ ] THE SKILL SHALL stay within its size limit and pass `skill_git.bats`.
 
 **F5 — standard**
-- [ ] THE STANDARD SHALL carry one sentence after the auto-merge rule, left uncommitted; the PR description SHALL propose the container CLAUDE.md sentence to the owner.
+- [ ] THE STANDARD SHALL carry one sentence after the auto-merge rule, handed to the Kouzou session (left uncommitted where the standard is writable, as text where it is a read-only mount); the PR description SHALL carry that sentence and propose the container CLAUDE.md sentence to the owner.
 
 ## Risks and Technical Debt
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-31 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | frontier |
 | **Last Updated** | 2026-12-31 |
@@ -47,6 +47,7 @@
 | 2026-12-31 | T3.2: Kouzou standard handed over as text | `~/Kouzou` is a read-only mount in the container and no git checkout, so the sentence could not be left uncommitted there. The user passed it to the Kouzou session as text; the same sentence and the container CLAUDE.md proposal go into the PR description. PRD F5 criterion 2 and the SDD Directory Map amended. |
 | 2026-12-31 | T3.3: TDD guardian BLOCK overridden by the user | The end-to-end test checks code built in Phases 1-2, so it cannot start red. Proof that it can fail instead: mutations in a `git archive` copy (wrong script path, open-PR fixture, `chmod -x`, `--pr 7` argument form, closed test given merged.json) all went red. A closed-PR case was added with a fake gh, since no closed-unmerged PR exists among the last 30. |
 | 2026-12-31 | Phase 3 drift resolved | Live read-only run: `pr_wait.py 396` printed OUTCOME=merged, exit 0. Suite gate on 88a69e62: all suites passed. Accepted: README scripts section is new; CHANGELOG heading 2.9.0 requests the minor bump; the cache-directory git call outside the harness predates the spec (#126), SDD CON-1 criterion amended. Fixed: the advice quotes the script path (a plugin root with a space broke the pasted command); the merge row says the direct merge is only for a PR without auto-merge armed. |
+| 2026-12-31 | Implementation complete | Branch feature/395-pr-wait-review-state: scripts/pr_wait.py (new), nudge-hook.sh (additionalContext, escape decoding, wait advice with quoted path), git skill merge row + After arming, branch-lifecycle Wait step, README Scripts, tcs-git-helpers CHANGELOG 2.9.0 (minor bump via auto-bump). Final validation Good (33 covered, 6 accepted deviations, 3 partial closed by SDD amendment and PR description). Suite gate on 3bd0107b: all suites passed. Known limit: with several required approvers, one approval on the head counts as approved (safe: ends as auto_merge_off or waits to timeout). |
 
 ## Context
 
