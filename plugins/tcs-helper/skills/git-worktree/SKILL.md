@@ -164,10 +164,13 @@ refuses to delete a branch that is still checked out in a live worktree:
 - **YOLO mode**: skip branch deletion (safe default)
 - **Normal mode**: AskUserQuestion: "Also delete branch `{branch}`?" [Yes / No]
   - If Yes: `git branch -d {branch}`. If that fails with "not fully merged", a
-    squash-merged branch is the usual cause: check `gh pr list --head {branch} --state merged`.
-    - PR merged: the work is on the base branch; delete with the force form below.
-    - No merged PR: show the unmerged commits (`git log --oneline <base>..{branch}`) and ask
-      before deleting with it.
+    squash-merged branch is the usual cause. Compare the merged PR's head with the branch tip:
+    `gh pr list --head {branch} --state merged --json number,headRefOid` and
+    `git rev-parse {branch}`.
+    - A merged PR whose `headRefOid` equals the tip: every commit is in that PR; delete with
+      the force form below.
+    - Otherwise (no merged PR, or the branch moved on after it): show the commits no remote
+      has (`git log --oneline {branch} --not --remotes`) and ask before deleting with it.
 
     The force form is a Bash call of its own, the override first:
     `CLAUDE_ALLOW_FORCE_BRANCH_DELETE=1 git branch -D {branch}`. A bare `git branch -D` is
