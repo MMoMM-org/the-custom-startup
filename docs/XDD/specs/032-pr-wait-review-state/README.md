@@ -5,9 +5,9 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2026-12-31 |
-| **Current Phase** | SDD |
-| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
-| **Model tier** | {{MODEL_TIER}} |
+| **Current Phase** | Ready |
+| **Decomposition tier** | Incremental |
+| **Model tier** | frontier |
 | **Last Updated** | 2026-12-31 |
 
 ## Documents
@@ -15,8 +15,8 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | approved 2026-12-31; 25 acceptance criteria |
-| solution.md | in_progress | |
-| plan/ | pending | |
+| solution.md | completed | approved 2026-12-31; ADR-1..6 |
+| plan/ | completed | 3 phases, 9 tasks + 3 phase validations |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
 
@@ -35,6 +35,11 @@
 | 2026-12-31 | Fix nudge-hook's invisible stderr output in this spec | The new advice goes through the same hook; both move to additionalContext, so the existing merge-cleanup nudge reaches Claude too. |
 | 2026-12-31 | Background check-in and an external wake-up are non-goals | A wait script run in the background already counts as a task for the check-in; a GitHub App trigger is out of scope. |
 | 2026-12-31 | PRD approved | Five features (wait, advice, visible nudges, git skill, standard sentence); won't-haves: check-in, external wake-up, automatic actions, relaying review text, guard changes, other repos. |
+| 2026-12-31 | ADR-1..6 confirmed | Python wait script with one GraphQL read per poll; advice from nudge-hook, all nudges via additionalContext; OUTCOME line + exit codes 0/2/3/64; 30 s / 45 min / 3 retries; any reviewer, required checks only. |
+| 2026-12-31 | SDD approved | One new component (pr_wait.py), nudge-hook extended, skill and docs; 22 acceptance criteria. |
+| 2026-12-31 | Decomposition tier: Incremental | Classifier recommended Incremental (feature_count=4, ac_count=25, component_count=1, no parallel markers). Accepted. |
+| 2026-12-31 | Model tier: frontier | Classifier recommended frontier (novel_pattern=true: closed-vocabulary CLI output; high_risks=2). Accepted; the session had suggested hard. |
+| 2026-12-31 | PLAN written: 3 phases, 9 tasks | Phase 1 wait script (T1.1-T1.3), Phase 2 visible nudges + wait advice (T2.1-T2.2), Phase 3 guidance + end-to-end (T3.1-T3.3); phases 1 and 2 independent. SDD adjusted: the wait goes into the existing merge row because rule_docs_drift.bats rejects a rule column without a guard rule ID. |
 
 ## Context
 
