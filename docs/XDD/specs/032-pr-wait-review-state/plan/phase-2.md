@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Visible nudges and the wait advice"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 2
 ---
@@ -40,8 +40,8 @@ request.
   3. Implement: `_emit_nudge` prints the JSON envelope to stdout with the text JSON-escaped (backslash, quote, control characters), following `session-start-brief.sh`'s escaping; triggers, order and dedup unchanged.
   4. Validate: `bats plugins/tcs-git-helpers/tests/bats/nudge-hook.bats` passes; `_has`/`_lacks` assertions (blind-assertion lint passes); the hook still makes no git or gh call beyond the existing `cleanup_hint` path.
   5. Success:
-     - [ ] An existing nudge appears in the session's context `[ref: PRD/Feature 3]`
-     - [ ] Triggers and suppressions unchanged `[ref: PRD/Feature 3; "behave as before"]`
+     - [x] An existing nudge appears in the session's context `[ref: PRD/Feature 3]`
+     - [x] Triggers and suppressions unchanged `[ref: PRD/Feature 3; "behave as before"]`
 
 - [x] **T2.2 Wait advice after arming auto-merge or watching checks** `[activity: backend-api]`
 
@@ -50,9 +50,9 @@ request.
   3. Implement: a rule ahead of the cleanup rule: a clause matching `gh pr merge` that also carries `--auto`, or `gh pr checks` with `--watch`, emits the fixed advice (dedup key `wait-on-pr`); extract the number only from that clause and only as `^[1-9][0-9]{0,6}$`; the advice names `${CLAUDE_PLUGIN_ROOT}/scripts/pr_wait.py` (or `scripts/pr_wait.py` when the root is unset) and the subagent foreground form `--timeout 540`.
   4. Validate: bats passes; nudge-hook p99 perf test reported (does not gate); `shellcheck` clean if available.
   5. Success:
-     - [ ] Advice right after arming and after a checks watch `[ref: PRD/Feature 2; criteria 1-2]`
-     - [ ] Fixed text, data-not-instructions sentence, no PR text `[ref: PRD/Feature 2; criterion 3]`
-     - [ ] No advice on failure, heredoc or quote; dedup; never blocks `[ref: PRD/Feature 2; criteria 4-6]`
+     - [x] Advice right after arming and after a checks watch `[ref: PRD/Feature 2; criteria 1-2]`
+     - [x] Fixed text, data-not-instructions sentence, no PR text `[ref: PRD/Feature 2; criterion 3]`
+     - [x] No advice on failure, heredoc or quote; dedup; never blocks `[ref: PRD/Feature 2; criteria 4-6]`
 
 - [x] **T2.3 Phase Validation** `[activity: validate]`
 
