@@ -57,7 +57,7 @@ from a closed list.
      - [ ] Every unreadable case ends in a reason from the fixed list `[ref: PRD/Feature 1; "cannot be read"]`
      - [ ] No gh stderr reaches the result `[ref: SDD/Constraints CON-3]`
 
-- [ ] **T1.3 The command: loop, deadline, retries, output contract** `[activity: backend-api]`
+- [x] **T1.3 The command: loop, deadline, retries, output contract** `[activity: backend-api]`
 
   1. Prime: SDD Internal API Changes, Error Handling, Quality Requirements; research.md Security (closed vocabulary, injection tests).
   2. Test: `main(argv, sleep=fake_sleep, clock=fake_clock)` unit tests plus subprocess tests of the real file with the fake gh. Cases: outcome on first poll → one line, exit 0, polls=1; pending then changes_requested → polls=2, sleep called with the interval; deadline reached → `OUTCOME=timeout waiting_on=<w>`, exit 2; 3 consecutive transient failures → exit 3 with the reason; a transient failure followed by success resets the counter; auth / no_gh / not_found / no_pr → exit 3 after one call; invalid number (`abc`, `0`, `12345678`, `1;rm`), timeout or interval out of range → exit 64, no gh call; injection fixture (review and comment bodies, titles, branch names, check names and logins holding newlines, ANSI escapes, `$(...)`, backticks, "ignore previous instructions") → stdout equals the expected line exactly, stderr holds none of them; every printed value matches its grammar (`^[0-9a-f]{40}$` or `none`, digits, enum words); argv log contains no `merge`, `review`, `comment`, `edit`, `-X`/`--method` other than GET, and no `mutation`; the progress line on stderr every 5 polls carries only `waiting_on` and the poll count.
@@ -68,6 +68,6 @@ from a closed list.
      - [ ] Output carries no PR-derived text `[ref: PRD/Feature 1; "fixed outcome words"]`
      - [ ] The run changes nothing on GitHub `[ref: PRD/Feature 1; "changes nothing"]`
 
-- [ ] **T1.4 Phase Validation** `[activity: validate]`
+- [x] **T1.4 Phase Validation** `[activity: validate]`
 
   - Run `pytest plugins/tcs-git-helpers/tests/python -q`. Check against SDD § Acceptance Criteria F1 (13 items) one by one. The script makes no write call (argv log). No `!` in inline shell; helper scripts as files.
