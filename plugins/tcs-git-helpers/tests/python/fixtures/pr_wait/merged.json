@@ -1,0 +1,108 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "state": "MERGED",
+        "merged": true,
+        "mergedAt": "2026-12-31T12:43:10Z",
+        "closedAt": "2026-12-31T12:43:10Z",
+        "isDraft": false,
+        "reviewDecision": "APPROVED",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "headRefOid": "ebf43a5612b9e510f28e4bc9a47f4231751769a4",
+        "baseRefName": "base",
+        "autoMergeRequest": {
+          "enabledAt": "2026-12-31T12:34:04Z",
+          "mergeMethod": "SQUASH"
+        },
+        "latestReviews": {
+          "nodes": [
+            {
+              "author": {
+                "login": "reviewer-1"
+              },
+              "state": "APPROVED",
+              "submittedAt": "2026-12-31T12:43:06Z",
+              "commit": {
+                "oid": "ebf43a5612b9e510f28e4bc9a47f4231751769a4"
+              }
+            }
+          ]
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "ebf43a5612b9e510f28e4bc9a47f4231751769a4",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-1",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "isRequired": false
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-2",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-3",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-4",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-5",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-5",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-6",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "check-7",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

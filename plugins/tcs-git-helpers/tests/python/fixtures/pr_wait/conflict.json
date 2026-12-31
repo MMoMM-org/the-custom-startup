@@ -1,0 +1,35 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "state": "OPEN",
+        "merged": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "isDraft": false,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeable": "CONFLICTING",
+        "mergeStateStatus": "DIRTY",
+        "headRefOid": "031a515e00000000000000000000000000000000",
+        "baseRefName": "base",
+        "autoMergeRequest": {
+          "enabledAt": "2026-12-31T12:34:04Z",
+          "mergeMethod": "SQUASH"
+        },
+        "latestReviews": {
+          "nodes": []
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "031a515e00000000000000000000000000000000",
+                "statusCheckRollup": null
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

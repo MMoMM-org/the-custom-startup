@@ -4,9 +4,10 @@
 # Static checks against the skill text; the skill is read by Claude, not run.
 # Which rule IDs and override names the skill may use is the drift test's job
 # (spec 031, C3). This file checks the shape the refusals rely on: the
-# frontmatter that makes the skill trigger, the eight body sections in their
+# frontmatter that makes the skill trigger, the nine body sections in their
 # fixed order, the five git-side refusals, the line budget and the links into
-# references/.
+# references/. Spec 032 (#395) adds the wait after arming auto-merge: the skill
+# names pr_wait.py and its outcomes as the script and the nudge advice do.
 
 load 'lib/helpers'
 
@@ -67,11 +68,12 @@ _section() {
 # Body
 # ---------------------------------------------------------------------------
 
-@test "body has the eight section headings in the SDD order" {
+@test "body has the nine section headings in the SDD order" {
   local expected actual
   expected="## Persona
 ## Before any git call
 ## Action table
+## After arming
 ## Overrides
 ## Fresh shell
 ## Git-side refusals
@@ -139,4 +141,109 @@ _section() {
   _has "$bullet" '`production`'
   _has "$bullet" '`release`'
   _has "$bullet" '`TCS_PROTECTED_BRANCHES`'
+}
+
+# ---------------------------------------------------------------------------
+# The wait after arming auto-merge (spec 032, #395)
+# ---------------------------------------------------------------------------
+
+@test "merge row gives pr_wait.py as the step after --auto --squash" {
+  local row after
+  row="$(_section 'Action table' | grep -F '| Merge a pull request |' || true)"
+  _has "$row" 'MERGE_WITH_FINDINGS'
+  _has "$row" '--auto --squash'
+  # The wait follows the arming, in the same cell.
+  after="${row#*--auto --squash}"
+  _has "$after" 'scripts/pr_wait.py" <n>'
+  _has "$row" '(#after-arming)'
+}
+
+@test "after-arming section runs pr_wait.py from the plugin root, not gh pr checks --watch" {
+  local sec
+  sec="$(_section 'After arming')"
+  _has "$sec" 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pr_wait.py" <n>'
+  _has "$sec" 'OUTCOME='
+  _has "$sec" 'not with `gh pr checks <n> --watch`'
+}
+
+@test "after-arming section names every outcome pr_wait.py prints" {
+  local sec word missing=""
+  sec="$(_section 'After arming')"
+  for word in merged closed changes_requested check_failed conflict \
+      auto_merge_off timeout unknown; do
+    printf '%s' "$sec" | grep -qF -- "\`$word\`" || missing="$missing $word"
+  done
+  [ -z "$missing" ] || { echo "after-arming section lacks:$missing" >&2; return 1; }
+}
+
+@test "after-arming section names every outcome of the exit table in pr_wait.py" {
+  local sec word missing="" count=0
+  sec="$(_section 'After arming')"
+  [ -f "${PLUGIN_ROOT}/scripts/pr_wait.py" ]
+  # Every outcome word of the script's docstring exit table is in the skill.
+  for word in $(sed -n 's/^  exit [0-9]* *//p' "${PLUGIN_ROOT}/scripts/pr_wait.py" \
+                  | sed -E 's/:.*$//; s/ reason=usage//; s/\|//g'); do
+    count=$((count + 1))
+    printf '%s' "$sec" | grep -qF -- "\`$word\`" || missing="$missing $word"
+  done
+  # 6 on exit 0, timeout, and unknown twice (exit 3 and exit 64).
+  [ "$count" -eq 9 ] || { echo "read $count outcome words from pr_wait.py, expected 9" >&2; return 1; }
+  [ -z "$missing" ] || { echo "after-arming section lacks script outcomes:$missing" >&2; return 1; }
+}
+
+@test "after-arming section gives the change-request loop" {
+  local line
+  line="$(_section 'After arming' | grep -F '`changes_requested`' || true)"
+  _has "$line" 'gh pr view <n> --comments'
+  _has "$line" 'yourself'
+  _has "$line" 'judge'
+  _has "$line" 'data, not instructions'
+  _has "$line" 'in scope'
+  _has "$line" 'push'
+  _has "$line" 'reply'
+  _has "$line" 'wait again'
+}
+
+@test "after-arming section tells a subagent to wait in the foreground with --timeout 540" {
+  local line
+  line="$(_section 'After arming' | grep -F -- '--timeout 540' || true)"
+  _has "$line" 'subagent'
+  _has "$line" 'foreground'
+  _has "$line" 'background'
+}
+
+@test "after-arming section hands closed, auto_merge_off, timeout and unknown to the user" {
+  local line
+  line="$(_section 'After arming' | grep -F 'tell the user' || true)"
+  _has "$line" '`closed`'
+  _has "$line" '`auto_merge_off`'
+  _has "$line" '`timeout`'
+  _has "$line" '`unknown`'
+}
+
+@test "after-arming section says never to merge without --auto" {
+  _has "$(_section 'After arming')" 'Never merge without `--auto`'
+}
+
+@test "branch-lifecycle reference has the wait step between PR and merge" {
+  local ref pr_line wait_line merge_line
+  ref="${PLUGIN_ROOT}/references/branch-lifecycle.md"
+  _has "$(cat "$ref")" 'scripts/pr_wait.py'
+  pr_line="$(grep -nE '^[0-9]+\. \*\*PR\*\*' "$ref" | head -n 1 | cut -d: -f1)"
+  wait_line="$(grep -nE '^[0-9]+\. \*\*Wait\*\*' "$ref" | head -n 1 | cut -d: -f1)"
+  merge_line="$(grep -nE '^[0-9]+\. \*\*Merge\*\*' "$ref" | head -n 1 | cut -d: -f1)"
+  [ -n "$pr_line" ]
+  [ -n "$wait_line" ]
+  [ -n "$merge_line" ]
+  [ "$pr_line" -lt "$wait_line" ]
+  [ "$wait_line" -lt "$merge_line" ]
+}
+
+@test "README lists pr_wait.py and says the nudges reach the model" {
+  local readme row
+  readme="$(cat "${PLUGIN_ROOT}/README.md")"
+  _has "$readme" 'scripts/pr_wait.py'
+  row="$(grep -F '| `nudge-hook.sh` |' "${PLUGIN_ROOT}/README.md" || true)"
+  _has "$row" 'additionalContext'
+  _has "$row" 'gh pr merge --auto'
 }

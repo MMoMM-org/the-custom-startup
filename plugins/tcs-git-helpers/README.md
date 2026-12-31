@@ -25,7 +25,7 @@ Hooks are **natively loaded** by Claude Code from `hooks/hooks.json` when the pl
 | `PreToolUse(Edit\|Write\|NotebookEdit)` | `protect-git-internals.sh` | Block edits to `.git/` internals |
 | `PreToolUse(Bash)`, `PreToolUse(Edit\|Write\|NotebookEdit)` | `ask-guard.sh` | Opt-in: ask before a command or write that matches `.githooks/ask-guard.conf` (terraform apply, migrations, IAM); off without the file |
 | `PreToolUse(ExitWorktree)` | `worktree-exit-guard.sh` | Four-check guard before worktree exit — uncommitted, untracked, unmerged, unpushed |
-| `PostToolUse(Bash)` | `nudge-hook.sh` | Soft, success-only nudges after `git checkout -b`, `gh pr create`, first `git push -u`, `gh pr merge`, `git rebase`, `git stash pop` (60s same-nudge dedup) |
+| `PostToolUse(Bash)` | `nudge-hook.sh` | Soft, success-only nudges after `git checkout -b`, `gh pr create`, first `git push -u`, `gh pr merge`, `git rebase`, `git stash pop` (60s same-nudge dedup). After `gh pr merge --auto` or `gh pr checks --watch`: how to wait for the merge with `scripts/pr_wait.py` (see [Scripts](#scripts)). Printed as `additionalContext` on stdout, so the model reads them; before, they went to stderr, which Claude Code does not show for a hook that exits 0 |
 | `SessionStart` | `session-start-brief.sh` | One-line branch awareness brief — branch, working-tree state, ahead/behind, stale-merged count (cached rows whose branch still exists locally, ≤300ms p99, no `gh` calls) |
 
 ### When a guard itself fails
@@ -94,6 +94,15 @@ containers) is denied the same way, whatever the sandbox settings; run `git-setu
 then. Limits
 and the reasoning: [sandbox-and-git-config.md](references/sandbox-and-git-config.md#sandbox-compatible-git).
 
+## Scripts
+
+Scripts run directly, not through a hook or a skill:
+
+| Script | Purpose |
+|--------|---------|
+| `scripts/pr_wait.py` | Waits on a pull request after auto-merge is armed, until something needs the session. `python3 "<plugin>/scripts/pr_wait.py" [<number>] [--timeout S] [--interval S]`; without a number, the pull request of the current branch. Prints one line, `OUTCOME=<outcome> pr=<n> head=<sha> waiting_on=<w> failed_required=<n> failed_other=<n> polls=<n> reason=<r>`, with the outcome `merged`, `closed`, `changes_requested`, `check_failed`, `conflict` or `auto_merge_off` (exit 0), `timeout` (exit 2) or `unknown` (exit 3; exit 64 on bad arguments). Read-only: it never merges, reviews or comments, and no text from the pull request reaches its output. What to do on each outcome: `/tcs-git-helpers:git`, section "After arming" |
+| `scripts/git-sandbox-repair.sh` | Sets the upstream a sandboxed `git push -u` did not write, and reports an index that matches another branch (see [Git under the Bash sandbox](#git-under-the-bash-sandbox)) |
+
 ## How It Works
 
 `/tcs-git-helpers:git-setup` installs a self-contained bundle into `.githooks/` that works independently of the Claude Code plugin:
@@ -155,7 +164,7 @@ Cited from denial messages by absolute plugin path. See [references/INDEX.md](re
 | Reference | Topic |
 |-----------|-------|
 | `squash-merge-trap.md` | Push-to-closed-PR, squash-merge fingerprint, cherry-pick recovery |
-| `branch-lifecycle.md` | Full branch Create → Work → PR → Merge → Cleanup loop |
+| `branch-lifecycle.md` | Full branch Create → Work → PR → Wait → Merge → Cleanup loop |
 | `conventional-commits.md` | Format spec, allowlisted types, skip-format-check escape |
 | `destructive-ops.md` | Full destructive-op set and granular overrides |
 | `worktree-discipline.md` | Worktree usage, four-check exit guard, recovery |
