@@ -1441,6 +1441,42 @@ def test_unknown_after_a_good_read_keeps_the_last_head_and_waiting_on(cli, fake_
     assert result.code == EXIT_UNKNOWN
 
 
+def _pending_review_with_optional_failure():
+    answer = fixture(PENDING_REVIEW)
+    rollup_nodes(answer).append({"__typename": "CheckRun", "name": "optional", "status": "COMPLETED",
+                                 "conclusion": "FAILURE", "isRequired": False})
+    return answer
+
+
+def test_unknown_after_a_good_read_keeps_the_optional_failure_count(cli, fake_gh):
+    fake_gh.answer(_pending_review_with_optional_failure())
+    for _ in range(3):
+        fake_gh.answer(**TRANSIENT["network"])
+    result = cli("394")
+    assert result.out == line("unknown", head=head_of(PENDING_REVIEW), waiting_on="review",
+                              failed_other=1, polls=4, reason="network")
+    assert result.code == EXIT_UNKNOWN
+
+
+def test_refusal_after_a_good_read_keeps_the_optional_failure_count(cli, fake_gh):
+    fake_gh.answer(_pending_review_with_optional_failure())
+    fake_gh.fail("gh: Bad credentials (HTTP 401)")
+    result = cli("394")
+    assert result.out == line("unknown", head=head_of(PENDING_REVIEW), waiting_on="review",
+                              failed_other=1, polls=2, reason="auth")
+    assert result.code == EXIT_UNKNOWN
+    assert len(fake_gh.calls) == 2
+
+
+def test_unknown_before_any_good_read_reports_no_failed_checks(cli, fake_gh):
+    for _ in range(3):
+        fake_gh.answer(**TRANSIENT["network"])
+    result = cli("394")
+    assert result.out == line("unknown", failed_required=0, failed_other=0, polls=3,
+                              reason="network")
+    assert result.code == EXIT_UNKNOWN
+
+
 def test_deadline_reached_while_reads_fail_is_unknown_not_timeout(cli, fake_gh):
     fake_gh.answer(fixture(PENDING_CHECKS))
     fake_gh.answer(fixture(PENDING_CHECKS))

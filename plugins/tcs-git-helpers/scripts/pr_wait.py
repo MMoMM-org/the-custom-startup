@@ -574,7 +574,8 @@ def _wait(args: _Args, sleep: Callable[[float], None], clock: Callable[[], float
         if pause:
             sleep(min(pause, left))
 
-    return _report(Result("unknown", waiting_on, reason=read.reason), number or 0, head, polls)
+    return _report(Result("unknown", waiting_on, 0, failed_other, read.reason),
+                   number or 0, head, polls)
 
 
 def main(argv: Sequence[str],
