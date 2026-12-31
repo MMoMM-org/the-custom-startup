@@ -17,23 +17,23 @@ import re
 from dataclasses import dataclass
 from typing import Any, List, Optional
 
-PR_STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
-MERGEABLE_STATES = frozenset({"MERGEABLE", "CONFLICTING", "UNKNOWN"})
-REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"})
-REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"})
-CHECK_RUN_STATUSES = frozenset({"QUEUED", "IN_PROGRESS", "COMPLETED", "WAITING", "PENDING", "REQUESTED"})
-CHECK_RUN_CONCLUSIONS = frozenset({
+_PR_STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
+_MERGEABLE_STATES = frozenset({"MERGEABLE", "CONFLICTING", "UNKNOWN"})
+_REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"})
+_REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"})
+_CHECK_RUN_STATUSES = frozenset({"QUEUED", "IN_PROGRESS", "COMPLETED", "WAITING", "PENDING", "REQUESTED"})
+_CHECK_RUN_CONCLUSIONS = frozenset({
     "ACTION_REQUIRED", "CANCELLED", "FAILURE", "NEUTRAL", "SKIPPED", "STALE",
     "STARTUP_FAILURE", "SUCCESS", "TIMED_OUT",
 })
-STATUS_CONTEXT_STATES = frozenset({"ERROR", "EXPECTED", "FAILURE", "PENDING", "SUCCESS"})
-STATUS_CONTEXT_PENDING = frozenset({"EXPECTED", "PENDING"})
+_STATUS_CONTEXT_STATES = frozenset({"ERROR", "EXPECTED", "FAILURE", "PENDING", "SUCCESS"})
+_STATUS_CONTEXT_PENDING = frozenset({"EXPECTED", "PENDING"})
 
-FAILING = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"})
+_FAILING = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"})
 
 _SHA40 = re.compile(r"[0-9a-f]{40}")
 
-# Ranks for "worst result wins" among checks that share a name.
+# Ranks for "worst result wins" among copies of one check.
 _RANK_PASSED, _RANK_PENDING, _RANK_FAILED = 0, 1, 2
 
 
@@ -60,7 +60,7 @@ class Check:
     def done(self) -> bool:
         if self.kind == "CheckRun":
             return self.status == "COMPLETED" and self.conclusion is not None
-        return self.status not in STATUS_CONTEXT_PENDING
+        return self.status not in _STATUS_CONTEXT_PENDING
 
     @property
     def result(self) -> Optional[str]:
@@ -71,7 +71,7 @@ class Check:
 
     @property
     def failed(self) -> bool:
-        return self.result in FAILING
+        return self.result in _FAILING
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ class Snapshot:
     auto_merge_armed: bool
     review_decision: Optional[str]
     latest_reviews: List[Review]
-    checks: List[Check]           # the head commit's checks, one per name, worst result kept
+    checks: List[Check]           # head commit only; one per (kind, name, required), worst kept
 
 
 @dataclass(frozen=True)
@@ -140,13 +140,13 @@ def parse_snapshot(answer: Any) -> Snapshot:
     pr = _field(_field(_field(answer, "data", dict), "repository", dict), "pullRequest", dict)
     head = _sha(_field(pr, "headRefOid", str), "headRefOid")
     return Snapshot(
-        state=_word(pr, "state", PR_STATES),
+        state=_word(pr, "state", _PR_STATES),
         head=head,
         is_draft=_field(pr, "isDraft", bool),
-        mergeable=_word(pr, "mergeable", MERGEABLE_STATES),
+        mergeable=_word(pr, "mergeable", _MERGEABLE_STATES),
         merge_state=_field(pr, "mergeStateStatus", str),
         auto_merge_armed=_field(pr, "autoMergeRequest", dict, nullable=True) is not None,
-        review_decision=_word(pr, "reviewDecision", REVIEW_DECISIONS, nullable=True),
+        review_decision=_word(pr, "reviewDecision", _REVIEW_DECISIONS, nullable=True),
         latest_reviews=[_review(node) for node in _nodes(pr, "latestReviews")],
         checks=_head_checks(pr, head),
     )
@@ -186,7 +186,7 @@ def _review(node: Any) -> Review:
     commit = _field(node, "commit", dict, nullable=True)
     return Review(
         author_key=_field(author, "login", str) if author is not None else "",
-        state=_word(node, "state", REVIEW_STATES),
+        state=_word(node, "state", _REVIEW_STATES),
         commit_oid=_sha(_field(commit, "oid", str), "review commit") if commit is not None else None,
     )
 
@@ -211,15 +211,15 @@ def _check(node: Any) -> Check:
         return Check(
             name_key=_field(node, "name", str),
             kind=kind,
-            status=_word(node, "status", CHECK_RUN_STATUSES),
-            conclusion=_word(node, "conclusion", CHECK_RUN_CONCLUSIONS, nullable=True),
+            status=_word(node, "status", _CHECK_RUN_STATUSES),
+            conclusion=_word(node, "conclusion", _CHECK_RUN_CONCLUSIONS, nullable=True),
             required=_field(node, "isRequired", bool),
         )
     if kind == "StatusContext":
         return Check(
             name_key=_field(node, "context", str),
             kind=kind,
-            status=_word(node, "state", STATUS_CONTEXT_STATES),
+            status=_word(node, "state", _STATUS_CONTEXT_STATES),
             conclusion=None,
             # The query does not ask a status for isRequired; without it the status counts
             # as required, so its failure ends the wait instead of running into the timeout.
@@ -235,15 +235,15 @@ def _rank(check: Check) -> int:
 
 
 def _dedupe(checks: List[Check]) -> List[Check]:
-    """One check per (kind, name): the worst result wins, required if any copy is."""
+    """One check per (kind, name, required): the worst result wins.
+
+    A required and a non-required copy of one name stay apart, so a failure of the
+    non-required copy never counts as a required failure.
+    """
     kept = {}
     for check in checks:
-        key = (check.kind, check.name_key)
+        key = (check.kind, check.name_key, check.required)
         other = kept.get(key)
-        if other is None:
+        if other is None or _rank(check) > _rank(other):
             kept[key] = check
-            continue
-        worst = check if _rank(check) > _rank(other) else other
-        kept[key] = Check(worst.name_key, worst.kind, worst.status, worst.conclusion,
-                          check.required or other.required)
     return list(kept.values())
