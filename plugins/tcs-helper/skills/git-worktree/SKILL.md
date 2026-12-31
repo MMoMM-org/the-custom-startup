@@ -163,8 +163,16 @@ Then ask about branch deletion — always after the worktree is gone, since git
 refuses to delete a branch that is still checked out in a live worktree:
 - **YOLO mode**: skip branch deletion (safe default)
 - **Normal mode**: AskUserQuestion: "Also delete branch `{branch}`?" [Yes / No]
-  - If Yes: `git branch -d {branch}`. If that fails with "not fully merged", report
-    the unmerged state and ask before escalating to `git branch -D`.
+  - If Yes: `git branch -d {branch}`. If that fails with "not fully merged", a
+    squash-merged branch is the usual cause: check `gh pr list --head {branch} --state merged`.
+    - PR merged: the work is on the base branch; delete with the force form below.
+    - No merged PR: show the unmerged commits (`git log --oneline <base>..{branch}`) and ask
+      before deleting with it.
+
+    The force form is a Bash call of its own, the override first:
+    `CLAUDE_ALLOW_FORCE_BRANCH_DELETE=1 git branch -D {branch}`. A bare `git branch -D` is
+    refused by the tcs-git-helpers guard (`FORCE_BRANCH_DELETE`); without the guard the
+    prefix changes nothing.
 
 ### 7. Conclude
 
