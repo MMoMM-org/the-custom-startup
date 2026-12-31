@@ -119,7 +119,7 @@ trade-offs.
    contract for the squash-merge commit message — see
    [conventional-commits.md](conventional-commits.md)
 5. **Wait** after arming auto-merge (`gh pr merge <n> --auto --squash`): run
-   `python3 <plugin>/scripts/pr_wait.py <n>`, where `<plugin>` is the directory
+   `python3 "<plugin>/scripts/pr_wait.py" <n>`, where `<plugin>` is the directory
    above this file's `references/`. Auto-merge fires only after an approval on
    the current head and green required checks, and a change request stops it
    without notice; `gh pr checks --watch` never shows a review. The script

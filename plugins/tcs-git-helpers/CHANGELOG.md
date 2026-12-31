@@ -7,7 +7,7 @@
 - **`scripts/pr_wait.py` waits on a pull request after auto-merge is armed (#395).**
   `gh pr checks --watch` ends when the checks do and never shows a review, so a session that armed
   auto-merge and watched the checks sat idle while a change request kept the merge from firing.
-  `python3 <plugin>/scripts/pr_wait.py [<number>] [--timeout S] [--interval S]` polls until
+  `python3 "<plugin>/scripts/pr_wait.py" [<number>] [--timeout S] [--interval S]` polls until
   something needs the session and prints one line, `OUTCOME=<outcome> pr=<n> head=<sha>
   waiting_on=<w> failed_required=<n> failed_other=<n> polls=<n> reason=<r>`: `merged`, `closed`,
   `changes_requested`, `check_failed`, `conflict` or `auto_merge_off` (exit 0), `timeout` (exit 2),
