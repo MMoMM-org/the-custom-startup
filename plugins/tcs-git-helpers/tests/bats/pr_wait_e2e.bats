@@ -64,8 +64,27 @@ _advised_script() {
   _jq_ok "$hook_out" '.hookSpecificOutput.hookEventName == "PostToolUse"' || return 1
   advice=$(printf '%s' "$hook_out" | jq -r '.hookSpecificOutput.additionalContext')
   _has "$advice" 'python3 ' || return 1
-  # The advice gives the command as: `python3 <script> 7`
-  printf '%s\n' "$advice" | sed -n 's/.*`python3 \(.*\) 7`.*/\1/p'
+  # The advice gives the command as: `python3 "<script>" 7`
+  printf '%s\n' "$advice" | sed -n 's/.*`python3 "\(.*\)" 7`.*/\1/p'
+}
+
+# Copy the plugin's scripts under a root whose name has a space, and point the
+# hook and CLAUDE_PLUGIN_ROOT at the copy.
+_use_spaced_plugin_root() {
+  local spaced="$BATS_TEST_TMPDIR/plug in"
+  mkdir -p "$spaced"
+  cp -R "$PLUGIN_ROOT/scripts" "$spaced/scripts"
+  PLUGIN_ROOT="$spaced"
+  HOOK="$PLUGIN_ROOT/scripts/nudge-hook.sh"
+  export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT"
+}
+
+# Print the command the advice gives, as written between the backticks.
+_advised_command() {
+  jq -nc --arg c 'gh pr merge 7 --auto --squash' \
+    '{tool_name:"Bash", tool_input:{command:$c}, exit_status:0}' | bash "$HOOK" \
+    | jq -r '.hookSpecificOutput.additionalContext' \
+    | sed -n 's/.*Wait with `\(python3 [^`]*\)`.*/\1/p'
 }
 
 @test "e2e: the advice after arming auto-merge names an existing, executable script" {
@@ -110,4 +129,24 @@ _advised_script() {
 
   [ "$status" -eq 0 ]
   [ "${lines[0]#OUTCOME=closed pr=7 }" != "${lines[0]}" ]
+}
+
+@test "e2e: plugin root with a space — the advised command runs as pasted" {
+  _use_spaced_plugin_root
+  [ -f "$BATS_TEST_TMPDIR/plug in/scripts/pr_wait.py" ]
+
+  # One hook call only: a second one within 60 s is deduplicated to silence.
+  local cmd
+  cmd=$(_advised_command)
+  [ "$cmd" = "python3 \"$BATS_TEST_TMPDIR/plug in/scripts/pr_wait.py\" 7" ]
+  _install_fake_gh merged.json
+
+  # The shell parses the advised text itself, as it would a pasted command.
+  PATH="$FAKE_BIN:$PATH" run --separate-stderr \
+    bash -c "$cmd --timeout 60 --interval 10"
+
+  [ "$status" -eq 0 ]
+  [ "${lines[0]#OUTCOME=merged pr=7 }" != "${lines[0]}" ]
+  [ "${#lines[@]}" -eq 1 ]
+  [ "$(grep -c '^GH-CALL ' "$GH_CALLS")" -eq 1 ]
 }
