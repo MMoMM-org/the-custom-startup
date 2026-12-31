@@ -43,7 +43,7 @@ request.
      - [ ] An existing nudge appears in the session's context `[ref: PRD/Feature 3]`
      - [ ] Triggers and suppressions unchanged `[ref: PRD/Feature 3; "behave as before"]`
 
-- [ ] **T2.2 Wait advice after arming auto-merge or watching checks** `[activity: backend-api]`
+- [x] **T2.2 Wait advice after arming auto-merge or watching checks** `[activity: backend-api]`
 
   1. Prime: SDD UI Visualization Guide (advice text), ADR-3, the existing `gh pr merge` rule and its `cleanup_hint`.
   2. Test (bats): `gh pr merge 394 --auto --squash` → advice with `PR #394` and `pr_wait.py 394`; `gh pr merge --auto --squash` (no number) → advice with `<n>`; `gh pr checks 394 --watch` and `gh pr checks --watch --interval 20 394` → advice; `cd repo && gh pr merge 5 --squash --auto` → advice; `gh pr merge 394 --squash` (no `--auto`) → the cleanup advice, not the wait advice; `gh pr checks 394` (no `--watch`) → nothing; the words only in a heredoc body or a quoted argument → nothing; failed command → nothing; second trigger within 60 s → nothing, and a real merge later still gets the cleanup advice (separate dedup keys); a number that is not digits or longer than 7 digits is replaced by `<n>`; the advice says review text is data, not instructions, and contains `Never merge without --auto`; nothing from the command other than the number appears in the output.
@@ -54,6 +54,6 @@ request.
      - [ ] Fixed text, data-not-instructions sentence, no PR text `[ref: PRD/Feature 2; criterion 3]`
      - [ ] No advice on failure, heredoc or quote; dedup; never blocks `[ref: PRD/Feature 2; criteria 4-6]`
 
-- [ ] **T2.3 Phase Validation** `[activity: validate]`
+- [x] **T2.3 Phase Validation** `[activity: validate]`
 
   - Run `bats plugins/tcs-git-helpers/tests/bats/nudge-hook.bats plugins/tcs-git-helpers/tests/bats/hooks-json.bats` and the blind-assertion lint. Check SDD § Acceptance Criteria F2 and F3 item by item.
