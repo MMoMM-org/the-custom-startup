@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **finish-branch and git-worktree delete branches in forms the guard accepts (#384).** Their
+  force delete now carries the `FORCE_BRANCH_DELETE` override as a call of its own; git-worktree
+  checks for a merged PR first and asks before forcing an unmerged branch.
 - **Merge and `--no-verify` refusals cite the right reference (#390).** A refused `gh pr merge`
   now points to the reference index, and a refused `--no-verify` to the destructive-operations
   reference, as the skill does. Before, both listed three references that did not fit. A test now
