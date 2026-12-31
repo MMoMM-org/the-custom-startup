@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: The wait script"
-status: pending
+status: in_progress
 version: "1.0"
 phase: 1
 ---
@@ -37,7 +37,7 @@ phase: 1
 Delivers `plugins/tcs-git-helpers/scripts/pr_wait.py`: a read-only wait that ends with one outcome
 from a closed list.
 
-- [ ] **T1.1 Outcome classification from one snapshot** `[activity: domain-modeling]` `[parallel: true]`
+- [x] **T1.1 Outcome classification from one snapshot** `[activity: domain-modeling]` `[parallel: true]`
 
   1. Prime: SDD Application Data Models, Implementation Examples (classify and both walkthroughs); research.md field→outcome table and pitfalls.
   2. Test: `tests/python/test_pr_wait.py` with GraphQL answer fixtures in `tests/python/fixtures/pr_wait/` (trimmed from real PRs, every text field replaced by placeholders). Matrix: merged; closed unmerged; CHANGES_REQUESTED on head (any author) → changes_requested; CHANGES_REQUESTED on an older commit with a new head → keep waiting (waiting_on=checks or review); one reviewer requests changes and another approves on the head → changes_requested; required check FAILURE / TIMED_OUT / CANCELLED / STARTUP_FAILURE / ACTION_REQUIRED and StatusContext FAILURE/ERROR → check_failed with counts; only non-required failures → keep waiting with failed_other; NEUTRAL and SKIPPED are not failures; duplicate check names deduped, worst wins; mergeable CONFLICTING or mergeStateStatus DIRTY → conflict; mergeable UNKNOWN → keep waiting; null or empty rollup → keep waiting (waiting_on=checks); approved on head + required checks done + not armed → auto_merge_off; no review required (reviewDecision null) + checks green + not armed → auto_merge_off; armed + approved + green → keep waiting (waiting_on=merge); draft → auto_merge_off once checks done. Parser: a snapshot built from each fixture; missing or wrongly typed fields raise a parse error (not an outcome).

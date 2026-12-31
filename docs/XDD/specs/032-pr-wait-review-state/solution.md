@@ -346,7 +346,7 @@ ENTITY: Snapshot (NEW, in memory, one per poll)
     review_decision: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | null
     latest_reviews: list of (author_key, state, commit_oid)   # author_key compared, never printed
     checks: list of (name_key, kind CheckRun|StatusContext, status, conclusion, required: bool)
-              # head commit's statusCheckRollup only; deduped by name_key, worst result wins
+              # head commit's statusCheckRollup only; deduped by (kind, name_key, required), worst result wins
 
 ENTITY: Result (NEW)
   FIELDS: outcome, waiting_on, failed_required, failed_other, reason
