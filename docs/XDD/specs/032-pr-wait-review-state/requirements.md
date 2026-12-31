@@ -254,8 +254,8 @@ time limit passes, then reports that outcome in a fixed, machine-checkable form 
 - Rule 2: Only checks required for the merge end the wait as "check failed"; other failed checks
   are reported as a count with whatever outcome ends the wait.
 - Rule 3: Outcomes are checked in this order, first match wins: merged, closed, changes requested
-  on head, check failed, conflict, auto-merge off (only once approved and green), then keep
-  waiting.
+  on head, check failed, conflict, auto-merge off (once approved and green, or a draft once its
+  required checks are done: a draft never merges on its own), then keep waiting.
 - Rule 4: A failure to read the pull request is "unknown", never a real outcome; an
   authentication or broker refusal ends the wait at once; transient failures are retried a few
   times before "unknown".
@@ -267,8 +267,8 @@ time limit passes, then reports that outcome in a fixed, machine-checkable form 
 - A push lands while waiting → the new head is reviewed and checked afresh; an approval or change
   request on the old head no longer counts.
 - GitHub has not computed mergeability yet right after a push → keep waiting, not "conflict".
-- No checks reported yet (new head, or workflows not started) → keep waiting within a grace
-  period; checks that never start end in "timeout", not in success.
+- No checks reported yet (new head, or workflows not started) → keep waiting; the wait's time
+  limit is the grace period, so checks that never start end in "timeout", not in success.
 - The pull request has no reviewer at all and no review required → it merges when checks pass, and
   the wait ends with "merged".
 - Approved and merged within seconds → "merged", even if an earlier poll saw "approved".

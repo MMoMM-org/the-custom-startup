@@ -391,7 +391,7 @@ def classify(s):
         return Result("conflict", "none", 0, failed_other)
     checks_done = bool(s.checks) and all(c.done for c in s.checks if c.required)
     approved = any(r.state == "APPROVED" for r in on_head) or s.review_decision is None
-    if checks_done and approved and not s.auto_merge_armed:
+    if checks_done and (s.is_draft or (approved and not s.auto_merge_armed)):   # a draft never merges
         return Result("auto_merge_off", "none", 0, failed_other)
     waiting = "checks" if not checks_done else ("review" if not approved else "merge")
     return Result(None, waiting, 0, failed_other)      # keep polling
@@ -481,11 +481,13 @@ sequenceDiagram
 |---|---|---|
 | gh not installed | `FileNotFoundError` on first call | `unknown reason=no_gh`, exit 3 |
 | Broker refusal / 401 / 403 | stderr markers | `unknown reason=auth`, exit 3 at once; advice says tell the user |
-| Rate limit | stderr marker | retry with backoff up to 3 times, then `unknown reason=rate_limited` |
-| Network / egress / gh timeout | non-zero rc or subprocess timeout | retry up to 3 times, then `unknown reason=network` |
-| Malformed JSON / missing fields | json or key error | retry up to 3 times, then `unknown reason=parse` |
-| PR does not exist | GraphQL error | `unknown reason=not_found`, exit 3 |
-| No PR for the branch | `gh pr view` error | `unknown reason=no_pr`, exit 3 |
+| Rate limit | stderr marker | 3 consecutive failures (backoff 5 s, 10 s), then `unknown reason=rate_limited` |
+| Network / egress / gh timeout | non-zero rc or subprocess timeout | 3 consecutive failures, then `unknown reason=network` |
+| Malformed JSON / missing fields | json or key error | 3 consecutive failures, then `unknown reason=parse` |
+| PR or repository does not exist | GraphQL error "Could not resolve to a PullRequest" / "… to a Repository" | `unknown reason=not_found`, exit 3 |
+| No PR for the branch, or detached HEAD | `gh pr view` error ("no pull requests found" / "could not determine current branch") | `unknown reason=no_pr`, exit 3 |
+| Checks reported for a commit other than the head | rollup commit ≠ `headRefOid` | treated as no checks yet: keep waiting |
+| Any unexpected exception | catch-all in `main` | fixed `OUTCOME=unknown pr=0 head=none … reason=parse` line, exit 3, nothing on stderr |
 | Bad arguments | argparse / validation | `unknown reason=usage`, exit 64, no gh call |
 | Deadline | clock | `timeout waiting_on=<w>`, exit 2 |
 | Hook: any parse problem, empty stdin, non-JSON | regex misses | no output, exit 0 |
