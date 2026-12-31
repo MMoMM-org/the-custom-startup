@@ -195,6 +195,9 @@ query($owner: String!, $name: String!, $n: Int!) {
 }
 ```
 
+**Addendum (2026-12-31, schema check):** `StatusContext.isRequired(pullRequestId|pullRequestNumber)`
+exists as well; the wait queries it on both fragments.
+
 **`gh pr checks`** (2.108.0): exit 0 passed, 1 failed, 8 pending; `--watch` exits when checks
 finish and knows nothing of reviews, merge state or conflicts. With no checks yet (e.g. a conflict,
 so no workflows ran) it exits at once with "no checks reported".

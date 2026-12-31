@@ -360,7 +360,11 @@ External System Integration:
   github:
     - via: gh api graphql -F owner={owner} -F name={repo} -F n=<number> -f query=<QUERY>
       # gh fills {owner}/{repo} from the current repository; no extra call
-    - query: research.md § Integration, minus rateLimit, reviewRequests and enabledBy
+    - query: research.md § Integration, reduced to the fields parse_snapshot reads (drops rateLimit,
+      reviewRequests, enabledBy, merged, mergedAt, closedAt, baseRefName, mergeMethod, submittedAt
+      and the rollup's own state), plus `isRequired(pullRequestNumber: $n)` on StatusContext as on
+      CheckRun (verified in the schema 2026-12-31), so a non-required legacy status counts only in
+      failed_other; a StatusContext answer without the field is treated as required
     - timeout: 20 s per call (subprocess timeout); a timeout is reason=network
 ```
 
