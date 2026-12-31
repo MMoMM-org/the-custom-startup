@@ -263,7 +263,8 @@ _wait_on_pr_number() {
             skip=1 ;;
           # An option glued to a quote or a separator (`bash -c '… --auto'`,
           # where the clause is the raw command): what follows is not an
-          # argument of this gh call.
+          # argument of this gh call. `--repo=o/r 394` ends here too, on the
+          # slash, and falls back to `<n>`.
           -*[!A-Za-z0-9=_-]*) break ;;
           -*) ;;
           *)

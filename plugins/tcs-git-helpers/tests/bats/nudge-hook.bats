@@ -465,6 +465,45 @@ STUB
   _assert_no_nudge
 }
 
+# The three tests below need the `\"` of the envelope decoded to a real quote
+# and an escaped backslash restored: _strip_quoted reads `\"` inside double
+# quotes as an escaped quote, so an undecoded command never closes a string.
+@test "a command after a closed double-quoted argument — nudge" {
+  run --separate-stderr _run_hook 'echo "x" && git checkout -b feat/y'
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "verify the base is up-to-date"
+}
+
+@test "a double quote inside a single-quoted argument opens nothing — no nudge" {
+  # Undecoded, the first quote would open a string that never closes, and the
+  # `$(` in it would put the single-quoted literal back in scope as code.
+  run --separate-stderr _run_hook "echo \"a\" '\$( x && git checkout -b feat/y'"
+  [ "$status" -eq 0 ]
+  _assert_no_nudge
+}
+
+@test "an escaped quote inside a double-quoted argument does not end it" {
+  # The command's own backslash arrives as `\\` and must come back as a
+  # backslash: as any other byte, the quote after it would end the string.
+  run --separate-stderr _run_hook 'echo "a\"b && git checkout -b feat/y"'
+  [ "$status" -eq 0 ]
+  _assert_no_nudge
+  run --separate-stderr _run_hook 'echo "a\"b" && git checkout -b feat/y'
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "verify the base is up-to-date"
+}
+
+@test "CRLF line endings — the carriage return is decoded, the trigger still fires" {
+  # Left as the two characters `\r`, the clause would read `gh pr create\r`.
+  run --separate-stderr _run_hook "$(printf 'cd repo\r\ngh pr create\r\n')"
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "confirm the PR title matches Conventional Commits"
+  rm -f "$CLAUDE_PLUGIN_DATA"/cache/*-nudge-* 2>/dev/null || true
+  run --separate-stderr _run_hook "$(printf "printf 'a\r\nb'; git checkout -b feat/x")"
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "verify the base is up-to-date"
+}
+
 # ----------------------------------------------------------------------
 # Channel — stdout JSON envelope (spec 032 F3, #395)
 # ----------------------------------------------------------------------
@@ -606,6 +645,33 @@ _assert_wait_advice_for() {
   _lacks "$(_nudge_text)" "123"
 }
 
+@test "-A and --author-email take a value — the number after it is the PR" {
+  run --separate-stderr _run_hook "gh pr merge --author-email a@b 394 --auto"
+  [ "$status" -eq 0 ]
+  _assert_wait_advice_for 394
+  rm -f "$CLAUDE_PLUGIN_DATA"/cache/*-nudge-* 2>/dev/null || true
+  run --separate-stderr _run_hook "gh pr merge -A a@b 394 --auto"
+  [ "$status" -eq 0 ]
+  _assert_wait_advice_for 394
+}
+
+@test "an unquoted glob is not expanded into a PR number" {
+  local dir="$BATS_TEST_TMPDIR/globdir"
+  mkdir -p "$dir"
+  : > "$dir/5"
+  cd "$dir"
+  run --separate-stderr _run_hook "gh pr merge * --auto"
+  [ "$status" -eq 0 ]
+  _assert_wait_advice_for '<n>'
+  _lacks "$(_nudge_text)" "#5"
+}
+
+@test "arming inside bash -c with double quotes — wait advice for the number" {
+  run --separate-stderr _run_hook 'bash -c "gh pr merge 5 --auto"'
+  [ "$status" -eq 0 ]
+  _assert_wait_advice_for 5
+}
+
 @test "arming inside bash -c — wait advice, and no argument past the quote is read" {
   run --separate-stderr _run_hook "bash -c 'gh pr merge 5 --squash --auto'"
   [ "$status" -eq 0 ]
@@ -618,6 +684,13 @@ _assert_wait_advice_for() {
 
 @test "gh pr merge <n> --automatic is not --auto — cleanup advice" {
   run --separate-stderr _run_hook "gh pr merge 394 --automatic"
+  [ "$status" -eq 0 ]
+  _assert_nudge_contains "/tcs-git-helpers:git-audit --cleanup"
+  _lacks "$(_nudge_text)" "pr_wait.py"
+}
+
+@test "gh pr merge <n> --auto-x is not --auto — cleanup advice" {
+  run --separate-stderr _run_hook "gh pr merge 5 --auto-x"
   [ "$status" -eq 0 ]
   _assert_nudge_contains "/tcs-git-helpers:git-audit --cleanup"
   _lacks "$(_nudge_text)" "pr_wait.py"
