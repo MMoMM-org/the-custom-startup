@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now points to the reference index, and a refused `--no-verify` to the destructive-operations
   reference, as the skill does. Before, both listed three references that did not fit. A test now
   fails when a refusal and the skill name different references for the same rule.
+- **Git text in a heredoc after an earlier command is no longer refused (#385).** `cat >>
+  notes.md <<'EOF'` after a `sed` on the same line kept the body in scope, and a git command named
+  in it was refused. Now commands before the last `;`, `&&` or `||` ahead of the heredoc no longer
+  decide whether its body is code; an interpreter that receives it or is named later on the line
+  is still checked (`| bash`, `ssh host 'bash -s'`, `&& ./s.sh`), and so, newly, is one fed to
+  `{ …; }`, `( … )` or `source`. Observability's copy of the check follows.
 
 ## [Unreleased] — background check-in observability
 

@@ -66,9 +66,10 @@
 # it); `overrides` to the clause.
 #
 # COPIED, NOT SOURCED (SDD/ADR-2, CON-12):
-#   _git_ops_strip_heredocs, _git_ops_strip_quoted and
-#   _git_ops_has_shell_executor are copies of _strip_heredocs, _strip_quoted
-#   and _has_shell_executor in
+#   _git_ops_strip_heredocs, _git_ops_heredoc_feeds_interpreter,
+#   _git_ops_strip_quoted and _git_ops_has_shell_executor are copies of
+#   _strip_heredocs, _heredoc_feeds_interpreter, _strip_quoted and
+#   _has_shell_executor in
 #   plugins/tcs-git-helpers/scripts/lib/pattern_match.sh. They are NOT
 #   sourced from there: this bundle runs from $HOME/.claude/observability/
 #   without CLAUDE_PLUGIN_ROOT and installs independently of tcs-git-helpers
@@ -252,9 +253,7 @@ _git_ops_strip_heredocs() {
           "<"*) continue ;;
         esac
         # A heredoc feeding an interpreter carries code; leave it in scope.
-        # Named explicitly, not as [a-z]*sh — that also matches the "sh" in
-        # `git stash`, which would leave a stash command's heredoc in scope.
-        if [[ "$line" =~ (^|[^[:alnum:]_])(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:]]|$) ]]; then
+        if _git_ops_heredoc_feeds_interpreter "$line"; then
           continue
         fi
         rest="${rest#-}"
@@ -266,6 +265,134 @@ _git_ops_strip_heredocs() {
         ;;
     esac
   done <<< "$1"
+}
+
+# _git_ops_heredoc_feeds_interpreter <opener-line>
+#   True (0) iff the first heredoc opened on <opener-line> may feed an
+#   interpreter, so its body is code (#385).
+#
+#   The one narrowing against the whole-line check that came before #385:
+#   commands before the last `;`, `&&` or `||` ahead of `<<` do not count, so
+#   a `sed -i … &&` earlier on the line no longer keeps a
+#   `cat >> file <<'EOF'` body in scope. Only when none of them can leave a
+#   reader running that takes the body later through a file or FIFO
+#   (`setsid -f bash f; cat > f <<EOF`): an `&` anywhere before `<<`, quoted
+#   or not, a launcher (`setsid`, `coproc`, `screen`, `tmux`, `nohup`, …), or
+#   an interpreter other than sed, awk, source or `.` in a dropped command
+#   keeps the whole-line check.
+#
+#   Everything else is checked as before #385, on the raw text: the receiving
+#   command, a `.sh` name in it included (`cat > s.sh <<EOF` may be run on a
+#   later line); the rest of the line after the delimiter (`| bash`,
+#   `&& ./s.sh`); and an interpreter named inside quotes
+#   (`ssh host 'bash -s' <<EOF`), because only the separators in quoted text
+#   are neutralised, never the names.
+#   A line that cannot be split safely falls back to the whole-line check: a
+#   quote left open (`x "$(bash <<EOF`), any `( ) { }`, backtick or backslash
+#   outside quotes before `<<` (`bash <(cat <<EOF`, `{ bash; } <<EOF`,
+#   `bash x\; <<EOF`), a `$` in the receiving command (`s=bash; $s <<EOF`),
+#   or a receiving `done`, `fi` or `esac`.
+#
+#   Interpreters are named explicitly, not as [a-z]*sh — that also matches the
+#   "sh" in `git stash`, which would leave a stash command's heredoc in scope.
+#   `source` and `.` count in command position (`source /dev/stdin <<EOF`
+#   runs the body).
+#
+#   bash 3.2 compatible.
+_git_ops_heredoc_feeds_interpreter() {
+  local line="$1" pre rest word post s chunk run out="" q=""
+  # The name ends at a space or an operator: `{ bash; }` and `(sh)` run it
+  # too. Not at a quote: `--title "run under bash"` names no interpreter.
+  local names='(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|awk|sed|eval)([[:space:];|&)}]|$)'
+  # `source` and `.` count only in command position: `jq .`, `git add .`
+  # and `--title "open source"` are arguments.
+  local wide="(^|[^[:alnum:]_])${names}|(^|[;&|({\`])[[:space:]]*(source|\.)([[:space:]]|$)"
+  local bg
+  # The interpreters without sed, awk, source and `.`: those do not start a
+  # background process in practice (`source .venv/bin/activate; …`).
+  local runner='(^|[^[:alnum:]_])(sh|bash|zsh|ksh|dash|csh|tcsh|fish|python[0-9.]*|perl|ruby|node|eval)([[:space:];|&)}]|$)'
+  local launch='(^|[^[:alnum:]_-])(coproc|setsid|screen|tmux|nohup|disown|at|batch|systemd-run|daemonize|start-stop-daemon)([[:space:];|&)}]|$)'
+  pre="${line%%<<*}"
+  rest="${line#*<<}"
+  rest="${rest#-}"
+  rest="${rest#"${rest%%[![:space:]]*}"}"
+  word="${rest%%[[:space:]<>|;&\)]*}"
+  post="${rest#"$word"}"
+  if [[ "$post" =~ $wide ]]; then
+    return 0
+  fi
+  # Neutralise the separators inside quoted text, keeping its words, so a
+  # quoted `;` is no cut and a quoted `bash` still counts. Consumes whole
+  # runs, never one character per step: `${s:i:1}` rescans from the start and
+  # made the old _git_ops_strip_quoted quadratic (spec 021 T1.5).
+  s="$pre"
+  while :; do
+    chunk="${s%%[\"\']*}"
+    out="${out}${chunk}"
+    [ "$chunk" = "$s" ] && break
+    s="${s#"$chunk"}"
+    q="${s:0:1}"
+    s="${s:1}"
+    case "$s" in
+      *"$q"*)
+        run="${s%%"$q"*}"
+        s="${s#*"$q"}"
+        out="${out}${q}${run//[;&|(){\}\`\\]/ }${q}"
+        q=""
+        ;;
+      *) break ;;
+    esac
+  done
+  if [ -n "$q" ]; then
+    [[ "$line" =~ $wide ]]
+    return
+  fi
+  case "$out" in
+    *[\(\)\{\}\`\\]*)
+      [[ "$line" =~ $wide ]]
+      return
+      ;;
+  esac
+  # An earlier clause may start a reader that keeps running and reads the
+  # body later through a file or FIFO (`setsid -f bash f; cat > f <<EOF`):
+  # then no cut. Checked on the raw text, quotes included, because
+  # `bash -c 'bash f &'` hides its `&` there. A redirect's `&` (`2>&1`,
+  # `<&3`, `&>f`) starts nothing.
+  bg="${pre//>&/}"
+  bg="${bg//<&/}"
+  bg="${bg//&>/}"
+  bg="${bg//&&/}"
+  case "$bg" in
+    *"&"*)
+      [[ "$line" =~ $wide ]]
+      return
+      ;;
+  esac
+  if [[ "$pre" =~ $launch ]]; then
+    [[ "$line" =~ $wide ]]
+    return
+  fi
+  out="${out//&&/;}"
+  out="${out//||/;}"
+  # A dropped clause that runs an interpreter other than sed or awk can start
+  # such a reader without `&` (`python3 -c '…Popen…'`).
+  case "$out" in
+    *";"*)
+      if [[ "${out%;*}" =~ $runner ]]; then
+        [[ "$line" =~ $wide ]]
+        return
+      fi
+      ;;
+  esac
+  out="${out##*;}"
+  # A `$` may name the receiving command (`s=bash; $s <<EOF`).
+  case "${out#"${out%%[![:space:]]*}"}" in
+    done* | fi* | esac* | *"$"*)
+      [[ "$line" =~ $wide ]]
+      return
+      ;;
+  esac
+  [[ "$out" =~ $wide ]]
 }
 
 # _git_ops_has_shell_executor <stripped-command>

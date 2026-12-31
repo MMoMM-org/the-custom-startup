@@ -617,6 +617,119 @@ _no_match_in_clauses() {
   _no_match_in_clauses "$cmd" "$PATTERN_RESET_HARD"
 }
 
+# --- #385: commands before the last `;`, `&&` or `||` do not decide ---
+#
+# The interpreter check used to scan the whole opener line, so an earlier
+# `sed -i … &&` kept a data body in scope, and git text in it was refused
+# like a command.
+
+@test "_heredoc_feeds_interpreter: data openers are data (#385)" {
+  local l
+  for l in \
+    "jq . <<'EOF'" \
+    "gh pr create --title \"fix: run under bash\" --body \"\$(cat <<'EOF'" \
+    "gh pr create --title \"docs: open source plugin list\" --body \"\$(cat <<'EOF'" \
+    "git commit -m \"fix: read source files\" -F - <<'EOF'" \
+    "sed -i 's/a\$/b/' f.md && cat >> notes.md <<'EOF'" \
+    "git add . && cat >> notes.md <<'EOF'" \
+    "sed -i 's/| a |/| b |/' README.md && cat >> notes.md <<'EOF'" \
+    "source .venv/bin/activate; pytest -q && git commit -q -F - <<'EOF'" \
+    "git commit -m \"\$(cat <<'EOF'" \
+    "git stash <<'EOF'" \
+    "cat <<EOF&&git status"; do
+    if _heredoc_feeds_interpreter "$l"; then
+      printf 'read as code: %s\n' "$l" >&2
+      return 1
+    fi
+  done
+}
+
+@test "_heredoc_feeds_interpreter: interpreter openers are code (#385)" {
+  local l
+  for l in \
+    "bash <<'EOF'" \
+    "/bin/bash <<EOF" \
+    "sudo bash <<EOF" \
+    "env X=1 python3 - <<'EOF'" \
+    "cat <<'EOF' | bash" \
+    "cat <<EOF|sh" \
+    "cat <<EOF 2>&1 | sh -s" \
+    "{ bash; } <<EOF" \
+    "(bash; cat) <<EOF" \
+    "while read l; do sh -c \"\$l\"; done <<EOF" \
+    "x \"\$(bash <<EOF" \
+    "cat <<EOF || bash fallback.sh"; do
+    _heredoc_feeds_interpreter "$l" \
+      || { printf 'read as data: %s\n' "$l" >&2; return 1; }
+  done
+}
+
+# Review of PR #392: forms the first narrowing read as data although a shell
+# runs the body. The rest of the line after the delimiter always counts, and
+# anything before `<<` that cannot be split safely falls back to the
+# whole-line check.
+@test "_heredoc_feeds_interpreter: bodies a shell runs stay code (#392 review)" {
+  local l
+  for l in \
+    "cat <<'EOF' |& bash" \
+    "cat <<EOF | while read l; do bash -c \"\$l\"; done" \
+    "cat <<EOF | (cd /tmp && bash)" \
+    "cat <<EOF | { cd /tmp; bash; }" \
+    "bash <(cat <<'EOF'" \
+    "eval \$(cat <<'EOF'" \
+    "bash <(echo; cat <<'EOF'" \
+    "bash \`echo -s\` <<'EOF'" \
+    "bash >| out.log <<'EOF'" \
+    "bash x\\; <<'EOF'" \
+    "cat > s.sh <<'EOF' && bash s.sh" \
+    "cat > s.sh <<'EOF'; bash s.sh" \
+    "{ x; } ; cat <<EOF | bash" \
+    "cat > s.sh <<'EOF' && ./s.sh" \
+    "cat > s.sh <<'EOF' && source s.sh" \
+    "cat > s.sh <<'EOF'; . s.sh" \
+    "ssh host 'bash -s' <<'EOF'" \
+    "bash fifo & cat > fifo <<'EOF'" \
+    "cat <<EOF \\\" | bash" \
+    "source /dev/stdin <<'EOF'" \
+    ". /dev/stdin <<'EOF'" \
+    "x; source /dev/stdin <<'EOF'" \
+    "cat > s.sh <<'EOF'" \
+    "bash f & sleep 1; cat > f <<'EOF'" \
+    "s=bash; \$s <<'EOF'" \
+    "set -- bash; \"\$1\" <<'EOF'" \
+    "bash setup.sh && cat > x.md <<EOF" \
+    "coproc bash ; cat >&62 <<'EOF'" \
+    "setsid -f bash f; cat > f <<'EOF'" \
+    "bash -c 'bash f &'; cat > f <<'EOF'" \
+    "eval 'bash f &'; cat > f <<'EOF'" \
+    "sed -n '1e bash f &' x; cat > f <<'EOF'" \
+    "screen -dm bash f; cat > f <<'EOF'" \
+    "tmux new -d bash f; cat > f <<'EOF'" \
+    "python3 -c 'import subprocess; subprocess.Popen([\"bash\", \"f\"])'; cat > f <<'EOF'"; do
+    _heredoc_feeds_interpreter "$l" \
+      || { printf 'read as data: %s\n' "$l" >&2; return 1; }
+  done
+}
+
+@test "_clausify: a heredoc body after an earlier sed clause is data (#385)" {
+  local cmd
+  cmd="$(printf "sed -i 's/a/b/' f.md && cat >> notes.md <<'EOF'\n| Delete | git branch -D old |\nEOF")"
+  _no_match_in_clauses "$cmd" "$PATTERN_BRANCH_FORCE_DELETE"
+}
+
+@test "_clausify: a heredoc body written to a .sh file stays code (#392 review)" {
+  # The script may be run on a later line of the same command.
+  local cmd
+  cmd="$(printf "cat > notes.sh <<'EOF'\ngit reset --hard\nEOF\nbash notes.sh")"
+  _match_clauses "$(_clausify "$cmd")" "$PATTERN_RESET_HARD"
+}
+
+@test "_clausify: a heredoc piped into a shell is still code (#385)" {
+  local cmd
+  cmd="$(printf "cat <<'EOF' | bash\ngit reset --hard\nEOF")"
+  _match_clauses "$(_clausify "$cmd")" "$PATTERN_RESET_HARD"
+}
+
 # --- #213: an executor that is only mentioned must not disable stripping ---
 #
 # The executor guard used to look at the raw command, so a `bash -c` inside a

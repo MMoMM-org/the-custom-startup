@@ -60,6 +60,33 @@ DRIVER_EOF
   done
   # `git stash` ends in "sh" but is no interpreter: its heredoc body is data.
   CASES+=("git stash <<'EOF'${NL}git reset --hard${NL}EOF")
+  # Only the command receiving the heredoc decides (#385): data, then code.
+  CASES+=("sed -i 's/| a |/| b |/' f.md && cat >> f.md <<'EOF'${NL}git branch -D x${NL}EOF")
+  CASES+=("cat > notes.sh <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("bash setup.sh && cat > x.md <<EOF${NL}git reset --hard${NL}EOF")
+  CASES+=("setsid -f bash f; cat > f <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("bash -c 'bash f &'; cat > f <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("source .venv/bin/activate; pytest && cat >> n.md <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("cat <<'EOF' | bash${NL}git reset --hard${NL}EOF")
+  CASES+=("cat <<EOF 2>&1 | sh -s${NL}git reset --hard${NL}EOF")
+  CASES+=("{ bash; } <<EOF${NL}git reset --hard${NL}EOF")
+  CASES+=("(bash; cat) <<EOF${NL}git reset --hard${NL}EOF")
+  CASES+=("x \"\$(bash <<EOF${NL}git reset --hard${NL}EOF${NL})\"")
+  # Review of PR #392: a shell runs these bodies, so they stay code.
+  CASES+=("cat <<'EOF' |& bash${NL}git reset --hard${NL}EOF")
+  CASES+=("cat <<EOF | (cd /tmp && bash)${NL}git reset --hard${NL}EOF")
+  CASES+=("bash <(cat <<'EOF'${NL}git reset --hard${NL}EOF${NL})")
+  CASES+=("bash \`echo -s\` <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("cat > s.sh <<'EOF' && bash s.sh${NL}git reset --hard${NL}EOF")
+  CASES+=("cat > s.sh <<'EOF' && ./s.sh${NL}git reset --hard${NL}EOF")
+  CASES+=("ssh host 'bash -s' <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("bash fifo & cat > fifo <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("source /dev/stdin <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("jq . <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("gh pr create --title \"fix: run under bash\" --body \"\$(cat <<'EOF'${NL}git reset --hard${NL}EOF${NL})\"")
+  CASES+=("git commit -m \"fix: read source files\" -F - <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("s=bash; \$s <<'EOF'${NL}git reset --hard${NL}EOF")
+  CASES+=("bash f & sleep 1; cat > f <<'EOF'${NL}git reset --hard${NL}EOF")
   # Delimiter parsing: operator glued to the delimiter, double-quoted delimiter
   # (a command AFTER the terminator shows whether the terminator was matched).
   CASES+=("cat <<EOF|grep x${NL}git reset --hard${NL}EOF${NL}git push")

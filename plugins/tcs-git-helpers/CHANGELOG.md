@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.8.2] - 2026-12-30
+
+### Fixed
+
+- **A heredoc body after an earlier command on the line is no longer read as code (#385).** The
+  check that keeps a heredoc body in scope because an interpreter reads it scanned the whole opener
+  line, so a `sed` earlier on it (`sed -i … && cat >> notes.md <<'EOF'`) kept a data body in
+  scope, and git text in it was refused like a command. `_heredoc_feeds_interpreter` now drops the
+  commands before the last `;`, `&&` or `||` ahead of `<<`, and nothing else: the receiving
+  command, the rest of the line after the delimiter (`| bash`, `&& ./s.sh`) and interpreter names
+  inside quotes (`ssh host 'bash -s' <<EOF`) are checked on the raw text as before. A line with an
+  open quote, `( ) { }`, a backtick, a backslash or an `&` before `<<` (quoted ones too), a
+  launcher (`setsid`, `coproc`, `screen`, `tmux`, `nohup`, …), an interpreter other than
+  `sed`/`awk`/`source` in a dropped command, or a receiving command that starts with
+  `done`/`fi`/`esac` or holds a `$`, gets the whole-line check: each of these can leave a reader
+  running that takes the body later (`setsid -f bash f; cat > f <<EOF`).
+- **`source` and `.` count as interpreters (#385).** `source /dev/stdin <<EOF` and
+  `source <(cat <<EOF` run the body; before, it was read as data. Both count in command position
+  only, so `jq . <<EOF` and `--title "open source"` stay data.
+- **A heredoc into a group or subshell is code (#385).** `{ bash; } <<EOF` and `(bash; cat) <<EOF`
+  were read as data, because a name followed by `;` or `)` was not taken as an interpreter.
+
 ## [2.8.1] - 2026-12-30
 
 ### Fixed
