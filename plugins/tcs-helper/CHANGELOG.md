@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.10.2] - 2026-12-31
+
+### Fixed
+
+- **finish-branch and git-worktree no longer run a branch delete the guard refuses (#384).**
+  Both escalated to a bare `git branch -D`, which tcs-git-helpers refuses as
+  `FORCE_BRANCH_DELETE`. The finish-branch discard path now runs
+  `CLAUDE_ALLOW_FORCE_BRANCH_DELETE=1 git branch -D` as its own call after the typed `discard`.
+  git-worktree forces only when a merged PR's head is the branch tip, and otherwise shows the
+  commits no remote has and asks first.
+
 ## [4.10.1] - 2026-12-30
 
 ### Fixed

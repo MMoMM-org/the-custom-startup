@@ -285,11 +285,17 @@ git checkout "$BASE"
 ```
 
 Then clean up the worktree (Step 7 — including its uncommitted-files prompt, which
-this confirmation does not replace), and only then delete the branch:
+this confirmation does not replace), and only then delete the branch. The work is unmerged,
+so this needs `-D`, which the tcs-git-helpers guard refuses as `FORCE_BRANCH_DELETE` unless
+the call carries its override. The typed `discard` is the user's consent to that effect, so
+run this as a Bash call of its own, with the override as the first token and the branch name
+written out (a variable set in an earlier call is empty here):
 
 ```bash
-git branch -D "$BRANCH"
+CLAUDE_ALLOW_FORCE_BRANCH_DELETE=1 git branch -D <branch>
 ```
+
+Without the guard the prefix is an unused variable and changes nothing.
 
 Report: "Branch `{branch}` discarded."
 

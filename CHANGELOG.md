@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The pre-commit hook and the references advise an unstage the guard accepts (#387).** They
   said `git restore --staged`, which the guard refuses; now `git reset -q -- <file>`, and
   `git stash push -- <path>` to keep a change. Hook bundle h18.
+- **finish-branch and git-worktree delete branches in forms the guard accepts (#384).** Their
+  force delete now carries the `FORCE_BRANCH_DELETE` override as a call of its own; git-worktree
+  forces only when a merged PR's head is the branch tip, and asks otherwise.
 - **Merge and `--no-verify` refusals cite the right reference (#390).** A refused `gh pr merge`
   now points to the reference index, and a refused `--no-verify` to the destructive-operations
   reference, as the skill does. Before, both listed three references that did not fit. A test now
