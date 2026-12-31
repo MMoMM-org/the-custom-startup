@@ -47,7 +47,7 @@ from a closed list.
      - [ ] Every PRD F1 outcome criterion has a passing case `[ref: PRD/Feature 1]`
      - [ ] Rule order merged → closed → changes requested → check failed → conflict → auto-merge off → wait holds `[ref: SDD/Implementation Examples]`
 
-- [ ] **T1.2 Reading the pull request and mapping failures** `[activity: backend-api]`
+- [x] **T1.2 Reading the pull request and mapping failures** `[activity: backend-api]`
 
   1. Prime: SDD Integration Points, failure mapping example, Error Handling, Gotchas (`-F n=` typed, `{owner}`/`{repo}`, 20 s per-call timeout).
   2. Test: a sequenced fake `gh` (executable written into `tmp_path`, prepended to PATH; reads a queue of `{rc, stdout, stderr, sleep}` entries, appends each argv to a log). Cases: no number → resolves via `gh pr view --json number`; `no pull requests found` → no_pr; `MiYo GitHub:` in stderr → auth; HTTP 401 / 403 → auth; rate limit → rate_limited; non-zero rc otherwise → network; a gh call that sleeps past the per-call timeout → network; malformed JSON or GraphQL `errors` with "Could not resolve to a PullRequest" → parse / not_found; gh missing from PATH → no_gh. gh's stderr never appears in any return value.
