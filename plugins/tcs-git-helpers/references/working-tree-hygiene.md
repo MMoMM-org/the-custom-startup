@@ -113,10 +113,11 @@ merge; removing them does not affect the merged result.
 # git restore operates on individual files and is non-destructive at the
 # repo level (it only changes the named files). Prefer over git checkout .
 git restore <path>          # restore from index (most common)
-git restore --staged <path> # un-stage but keep working-tree changes
+git reset -q -- <path>      # un-stage but keep working-tree changes
 ```
 
-`git restore <path>` is allowed; `git checkout .` and `git checkout -- <path>`
+`git restore <path>` and `git reset -q -- <path>` are allowed; `git restore --staged`
+is denied as `DESTRUCTIVE_RESTORE`, and `git checkout .` and `git checkout -- <path>`
 are denied by the M7 hook because their broad form is too easy to mis-target.
 
 **Switch branches without losing the changes:**

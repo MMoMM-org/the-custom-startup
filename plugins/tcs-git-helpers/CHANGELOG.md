@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.3] - 2026-12-31
+
+### Fixed
+
+- **The pre-commit hook and two references advise forms the guard accepts (#387).** The
+  secret-file refusal of `pre-commit` said `git restore --staged <file>`, `working-tree-hygiene.md`
+  gave the same form for unstaging, and `destructive-ops.md` offered
+  `git restore --source=<ref> --worktree <path>` as the safe way out, a form it lists as
+  destructive. The guard refuses both as `DESTRUCTIVE_RESTORE`. They now say
+  `git reset -q -- <file>` to unstage and `git stash push -- <path>` to keep a change recoverable.
+  Hook bundle marker is now h18: run `/tcs-git-helpers:git-setup --update` in each repo.
+
 ## [2.8.2] - 2026-12-30
 
 ### Fixed

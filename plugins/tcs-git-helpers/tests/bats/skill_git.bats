@@ -97,7 +97,7 @@ _section() {
   # request, mixed .githooks/ commit, secret-shaped files -- each by the
   # name or the way out its hook prints.
   for probe in "protected branch" "Conventional Commits" "closed or merged" \
-      "TCS_ALLOW_MIXED_HOOK_COMMIT" "git restore --staged"; do
+      "TCS_ALLOW_MIXED_HOOK_COMMIT" "git reset -q -- <file>"; do
     printf '%s' "$sec" | grep -qF -- "$probe" || missing="$missing [$probe]"
   done
   [ -z "$missing" ] || { echo "git-side section lacks:$missing" >&2; return 1; }

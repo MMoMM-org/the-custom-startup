@@ -72,7 +72,7 @@ These come from the repo's `.githooks/`, after the Bash call ran. Fix the cause;
 - Commit message format (commit-msg): Conventional Commits, `<type>(<scope>): <description>`; types `feat fix docs style refactor test chore perf revert build ci` unless `TCS_ALLOWED_COMMIT_TYPES` sets others; subject at most 90 characters (`TCS_MAX_SUBJECT_LENGTH`); scope required when `TCS_REQUIRE_SCOPE=1`. `[skip-format-check]` in the subject skips the check. See [conventional-commits](../../references/conventional-commits.md).
 - Push to a branch whose PR is closed or merged (pre-push): branch again from `origin/main` and cherry-pick; `CLAUDE_ALLOW_PUSH_TO_CLOSED_PR=1 git push` only for an intended push. See [squash-merge-trap](../../references/squash-merge-trap.md).
 - Mixed `.githooks/` commit (pre-commit): hook files and other paths in one commit. `git reset -q -- .githooks` and commit the rest, or both on purpose with `TCS_ALLOW_MIXED_HOOK_COMMIT=1 git commit …`.
-- Secret-shaped files (pre-commit: env files, credentials, keys, credential-shaped values): the hook says `git restore --staged <file>`, which DESTRUCTIVE_RESTORE refuses; unstage with `git reset -q -- <file>` and add the file to `.gitignore`.
+- Secret-shaped files (pre-commit: env files, credentials, keys, credential-shaped values): unstage with `git reset -q -- <file>`, as the hook says, and add the file to `.gitignore`. Not `git restore --staged`: DESTRUCTIVE_RESTORE refuses it, and hook bundles before h18 still print it.
 
 ## Edit-tool refusals
 
