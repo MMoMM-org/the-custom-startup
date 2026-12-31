@@ -136,8 +136,8 @@ the signal to think rather than to override.
 ```bash
 # Discard one path's changes
 git restore <path>
-# Or, with the modern split form:
-git restore --source=<ref> --worktree <path>
+# Or keep them recoverable:
+git stash push -- <path>
 
 # Stash the entire working tree (recoverable)
 git stash push -u -m "snapshot before reset"

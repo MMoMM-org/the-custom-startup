@@ -265,7 +265,7 @@ fi
 
 if [ "$FOUND" -eq 1 ]; then
   printf '\n' >&2
-  printf '    Remove from staging: git restore --staged <file>\n' >&2
+  printf '    Remove from staging: git reset -q -- <file>\n' >&2
   printf '    Add to .gitignore to prevent future accidents.\n' >&2
   printf '\n' >&2
   exit 1
