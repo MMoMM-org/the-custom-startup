@@ -135,7 +135,7 @@ Phase 1 and Phase 2 are independent (the advice names the script by its fixed pa
 
 - [x] [Phase 1: The wait script](phase-1.md)
 - [x] [Phase 2: Visible nudges and the wait advice](phase-2.md)
-- [ ] [Phase 3: Guidance and end-to-end validation](phase-3.md)
+- [x] [Phase 3: Guidance and end-to-end validation](phase-3.md)
 
 ---
 

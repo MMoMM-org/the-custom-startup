@@ -214,9 +214,10 @@ does not try other credentials.
   - [ ] Given the standard's auto-merge rule, When a session reads it, Then one sentence says that
     auto-merge fires only after an approval and that the wait must watch the review as well as
     the checks.
-  - [ ] Given the standard lives in the shared configuration, Then the change is left uncommitted
-    for the session that owns that repository, and the container CLAUDE.md change is handed to the
-    owner as a proposal.
+  - [ ] Given the standard lives in the shared configuration, Then the sentence is handed to the
+    session that owns that repository: left uncommitted where the standard is writable, otherwise
+    as text (in the container `~/Kouzou` is a read-only mount); the same sentence and the container
+    CLAUDE.md change are handed to the owner as a proposal in the pull request description.
 
 ### Could Have Features
 - The "approved, checks green, but not merging" case reports why when GitHub says (behind the base,
