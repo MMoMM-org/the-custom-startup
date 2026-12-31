@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Visible nudges and the wait advice"
-status: pending
+status: in_progress
 version: "1.0"
 phase: 2
 ---
@@ -33,7 +33,7 @@ phase: 2
 Delivers advice the session actually sees, including at the moment it starts waiting on a pull
 request.
 
-- [ ] **T2.1 Every nudge reaches the session** `[activity: backend-api]` `[parallel: true]`
+- [x] **T2.1 Every nudge reaches the session** `[activity: backend-api]` `[parallel: true]`
 
   1. Prime: nudge-hook.sh `_emit_nudge` and the trigger map; nudge-hook.bats helpers; the additionalContext shape.
   2. Test: migrate `nudge-hook.bats` from stderr to stdout JSON: for each existing rule the output parses as JSON (python3 -m json.tool or jq in the test), `hookEventName` is `PostToolUse`, and `additionalContext` contains the rule's text and reference; stderr is empty; every existing suppression case (failed command, heredoc body, quoted argument, dedup within 60 s, non-Bash tool, empty and non-JSON stdin) produces no stdout. A plugin root path holding a quote, a backslash and a space still yields valid JSON.
