@@ -337,10 +337,49 @@ def test_round_replaces_a_round_without_a_valid_record(repo):
     assert len(repo.state()["rounds"]) == 1
 
 
-def test_round_after_a_valid_record_is_the_next_round(repo):
+def test_round_replaces_a_round_whose_pass2_was_never_recorded(repo):
     _init(repo)
     _round(repo)
     assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _round(repo)["round"] == "1"
+    rounds = repo.state()["rounds"]
+    assert len(rounds) == 1
+    assert rounds[0]["passes"] == {}
+
+
+def test_round_replaces_a_round_whose_pass2_is_invalid(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _record(repo, 2, "not json").returncode == 3
+    assert _round(repo)["round"] == "1"
+    assert repo.state()["rounds"][0]["passes"] == {}
+
+
+def test_round_replaces_a_round_whose_pass2_hit_head_moved(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    repo.write("a.py", "moved\n")
+    moved = repo.commit()
+    assert "reason=head_moved" in _record(repo, 2, _reply()).stdout
+    values = _round(repo)
+    assert values["round"] == "1" and values["head"] == moved
+    assert len(repo.state()["rounds"]) == 1
+
+
+def test_round_after_a_complete_one_pass_round_is_the_next_round(docs_repo):
+    _init(docs_repo)
+    assert _round(docs_repo)["passes"] == "1"
+    assert _record(docs_repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _round(docs_repo)["round"] == "2"
+
+
+def test_round_after_both_passes_valid_is_the_next_round(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _record(repo, 2, _reply("approve")).returncode == 0
     assert _round(repo)["round"] == "2"
 
 
@@ -349,6 +388,19 @@ def _full_round(repo):
     for p in values["passes"].split(","):
         assert _record(repo, int(p), _reply("changes", [_finding()])).returncode == 0
     return values
+
+
+def test_a_replaced_round_does_not_count_toward_the_limit(repo):
+    _init(repo)
+    _full_round(repo)
+    assert _round(repo)["round"] == "2"
+    assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _full_round(repo)["round"] == "2"
+    assert _full_round(repo)["round"] == "3"
+    res = repo.run("round")
+    assert res.returncode == 2
+    assert "reason=limit" in res.stdout
+    assert len(repo.state()["rounds"]) == 3
 
 
 def test_fourth_round_is_refused_without_extend(repo):

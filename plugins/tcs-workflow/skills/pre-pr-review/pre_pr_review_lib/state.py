@@ -83,8 +83,9 @@ class Round:
     def dispatched(self) -> list[str]:
         return ["1", "2"] if self.pass2 else ["1"]
 
-    def has_valid_record(self) -> bool:
-        return any(result.valid for result in self.passes.values())
+    def is_complete(self) -> bool:
+        """Every dispatched pass is recorded valid: the round can reach a verdict."""
+        return all(key in self.passes and self.passes[key].valid for key in self.dispatched())
 
     def to_dict(self) -> dict:
         return {

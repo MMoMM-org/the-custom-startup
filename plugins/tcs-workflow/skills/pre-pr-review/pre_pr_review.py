@@ -204,7 +204,8 @@ def cmd_round(args) -> int:
     head = head_of(root)
 
     last = st.last_round()
-    replace = last is not None and not last.has_valid_record()
+    # A round without a verdict yet is replaced (same N); only complete rounds use up the limit.
+    replace = last is not None and not last.is_complete()
     n = last.n if replace else len(st.rounds) + 1
     beyond = n > state.ROUND_LIMIT
     if beyond and not args.extend:
