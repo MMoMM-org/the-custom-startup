@@ -223,7 +223,7 @@ inbound:
 
 outbound:
   - name: "pre-pr-reviewer agent"
-    type: Agent tool dispatch (subagent_type: pre-pr-reviewer)
+    type: Agent tool dispatch (subagent_type: tcs-workflow:pre-pr-reviewer — plugin agents are registered with the plugin prefix; the bare name is "not found")
     format: "Brief: delimiter, pass, input-file path; reply: one JSON object"
     criticality: HIGH
   - name: "GitHub PR"

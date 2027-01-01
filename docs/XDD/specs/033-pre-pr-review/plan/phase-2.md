@@ -53,7 +53,7 @@ Delivers the reviewer agent, the loop skill, the three route hooks and the desig
      - the script lookup refuses a base directory inside the project and uses the highest cached version, never a project copy.
      - every script command the SDD lists is named; `init` runs before drafting; the test command runs once for the baseline; a fix is committed only with no failure outside the baseline.
      - the body rule: no findings, fixes or rejections before the `summary` block; redraft only when the changed-file list differs.
-     - the brief carries the Reviewer fence, the instruction lines and the input file's content; the two passes are dispatched in parallel when `pass2=yes`; the reply is written verbatim to the state folder before `record`; an invalid reply is re-dispatched once; `round` is re-run after `reason=head_moved`.
+     - the brief carries the Reviewer fence, the instruction lines and the input file's content; the two passes are dispatched in parallel as `subagent_type: tcs-workflow:pre-pr-reviewer` when `pass2=yes`; the reply is written verbatim to the state folder before `record`; an invalid reply is re-dispatched once; `round` is re-run after `reason=head_moved`.
      - `reference/loop.md` holds the fix rules (failing test first, fix the class, run the test command, commit) and the reject/carry rules, and never shows rejections to the next reviewer.
      - the limit question has the three options; YOLO runs `summary --yolo`, then `yolo-log` after the PR exists.
      - the fallback table: script not found → PR opened with the did-not-run block, `skipped`; empty diff → no PR; dirty or no base → ask (YOLO: stop); `gh` missing → body path and push URL, `pr=none`; push or gh failure → one retry, then ask.
