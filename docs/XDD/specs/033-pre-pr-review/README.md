@@ -5,9 +5,9 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2027-01-01 |
-| **Current Phase** | SDD |
-| **Decomposition tier** | {{DECOMPOSITION_TIER}} |
-| **Model tier** | {{MODEL_TIER}} |
+| **Current Phase** | PLAN |
+| **Decomposition tier** | Incremental |
+| **Model tier** | hard |
 | **Last Updated** | 2027-01-01 |
 
 ## Documents
@@ -15,7 +15,7 @@
 | Document | Status | Notes |
 |----------|--------|-------|
 | requirements.md | completed | approved 2027-01-01 |
-| solution.md | pending | |
+| solution.md | completed | approved 2027-01-01 |
 | plan/ | pending | |
 
 **Status values**: `pending` | `in_progress` | `completed` | `skipped`
@@ -38,6 +38,12 @@
 | 2027-01-01 | finish-branch dispatches the reviewer when tcs-workflow is installed | Otherwise it says the review was skipped and the PR goes ahead; tcs-helper keeps working alone. User choice (recommended) |
 | 2027-01-01 | Review only on "Commit + PR", after Finalize | "Commit only" and "Skip" run no review; shipping notes carry no PR number, as today. User choice (recommended) |
 | 2027-01-01 | PRD approved | 7 features, 36 acceptance criteria |
+| 2027-01-01 | ADR-1..3: skill + agent + script; one agent, two parallel dispatches; verdict by script | User choice (recommended) |
+| 2027-01-01 | ADR-4..7: script from plugin cache only; state in git-dir/tcs-pre-pr-review; script proposes, session confirms rejections; PR reviewer's glob dialect, tomllib keys pre_pr_review_paths_add/_remove | User choice (recommended); ADR-4 because the script ships on the branch under review |
+| 2027-01-01 | SDD drafted | 7 components, 10 ADRs; implement-incremental has 341 bytes of body left, so its change is one line |
+| 2027-01-01 | SDD approved | 7 components, 10 ADRs, 24 EARS criteria |
+| 2027-01-01 | Decomposition tier: Incremental | Classifier recommended Incremental (feature_count=6, component_count>=3 new: skill, agent, script, evals, tests; ac_count=36). Accepted. |
+| 2027-01-01 | Model tier: hard | Classifier recommended hard (high_risks=3, adr_count=10, novel_pattern=false). Accepted. |
 
 ## Context
 
