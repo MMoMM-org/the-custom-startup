@@ -17,13 +17,15 @@ the-custom-startup/
 │   │   ├── .claude-plugin/       # Plugin manifest (plugin.json)
 │   │   ├── agents/               # Review and TDD gates the implement loop dispatches:
 │   │   │                         #   spec-compliance-reviewer, code-quality-reviewer, tdd-guardian
-│   │   ├── skills/               # 23 skills (user-invocable + autonomous)
+│   │   ├── skills/               # 24 skills (user-invocable + autonomous)
 │   │   │                         # Core: analyze, brainstorm, constitution, debug,
 │   │   │                         #   document, guide, implement, parallel-agents, pickup,
 │   │   │                         #   receive-review, refactor, review, test,
 │   │   │                         #   validate, verify
 │   │   │                         # implement dispatches to implement-direct /
 │   │   │                         #   implement-incremental by decomposition tier
+│   │   │                         # pre-pr-review: internal, reviews the whole change
+│   │   │                         #   before the PR (implement loops, finish-branch)
 │   │   │                         # XDD: xdd, xdd-meta, xdd-plan, xdd-prd, xdd-sdd, xdd-tdd
 │   │   ├── output-styles/        # the-startup, the-scaleup
 │   │   ├── evals/                # claude plugin eval suites

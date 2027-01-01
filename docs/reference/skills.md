@@ -1,6 +1,6 @@
 # Skills Reference
 
-All 23 skills provided by the `tcs-workflow` plugin. Two of them — `implement-direct` and `implement-incremental` — are dispatch targets rather than commands: `/implement` selects one for you, so they carry no slash command of their own.
+All 24 skills provided by the `tcs-workflow` plugin. Two of them — `implement-direct` and `implement-incremental` — are dispatch targets rather than commands: `/implement` selects one for you, so they carry no slash command of their own. A third, `pre-pr-review`, is an internal skill and no dispatch target of `/implement`: `implement-incremental`, `implement-direct` and `finish-branch` call it before they open a pull request, to review the whole change from the base first.
 
 For the design rationale behind choosing a skill over a subagent or inlining capability into an agent, see [skill-and-agent-design.md](../about/skill-and-agent-design.md).
 
