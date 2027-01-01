@@ -420,13 +420,13 @@ round:
         write round-N.input.md.
   prints: [round=<N>, head=<sha40>, pass2=yes|no, pass2_paths=<count>, unreviewable=no|<which>,
            input=<abs path>, delimiter=<token>, passes=1|1,2]
-  exit: 0 | 2 (reason=limit|dirty) | 3 (reason=delimiter, all 5 draws collided)
+  exit: 0 | 2 (reason=limit|dirty|empty_diff — a fix undid the whole change) | 3 (reason=delimiter, all 5 draws collided)
 
 record:
   options: [--round N, --pass 1|2, --file F]
   does: refuse if HEAD moved since `round`; parse and validate F (verdict.js rules); store result or
         {valid:false, error}; assign finding ids R<N>-P<P>-<k>; list as candidates the earlier rejections on
-        the same path whose line is missing on either side or differs by at most 20 (no title comparison).
+        the same path whose line is missing on either side or differs by at most 20 (no title comparison); only findings above info get candidates, since an info finding never needs a rejection.
   prints: [pass=<P>, valid=yes|no, error=<rule>, downgraded=yes|no, findings=<n>,
            finding=<id> severity=<s> path=<p> line=<l> title=<t>  (one line each),
            candidate=<id> same_as_maybe=<earlier id>  (one line each)]
@@ -454,8 +454,9 @@ verdict:
          synthetic finding R<N>-LIMIT (medium, "part of the change could not be reviewed: <which>"), which is
          counted in open=, listed by summary and can be rejected like any other; otherwise approve.
          Re-running verdict without a new round returns the stored verdict when HEAD still equals the round's
-         head (used to retry the PR step after a push or gh failure without another review).
-  exit: 0 | 3 (unreviewed)
+         head (used to retry the PR step after a push or gh failure without another review); when HEAD moved
+         since the round, verdict refuses (exit 2, reason=head_moved): new code needs a new round.
+  exit: 0 | 2 (reason=head_moved) | 3 (unreviewed)
 
 summary:
   options: [--yolo]
