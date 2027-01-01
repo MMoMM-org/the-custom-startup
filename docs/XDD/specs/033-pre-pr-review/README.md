@@ -55,6 +55,13 @@
 | 2027-01-01 | Model escalation: T1.3 opus → opus@max | Trigger: second review FAIL |
 | 2027-01-01 | Phase 1 drift: 4 Contradicts, 8 Extra, 7 Scope Creep, 3 Missing | Owner chose as proposed: code fixed C2 (usable-pass check shared), C4 (yolo Target = troubleshooting.md), S5 (no_title), tests M1-M3, quoted model text in the summary (cf3f2591); spec updated for C1, C3, E1-E8, S1-S7 |
 | 2027-01-01 | Phase 1 complete | Rules script: globs, verdict, paths, state and CLI; suite gate green (6619 pytest at a0685053, full suite again at cf3f2591) |
+| 2027-01-01 | T2.2 walkthrough: Read prefixes line numbers, so the input file cannot be pasted as Read shows it | Step 4 reads the input file paging to its `<token> END` line and copies it without the prefixes; a short copy fails closed in the agent (no END line) |
+| 2027-01-01 | T2.2 walkthrough: `R<N>-LIMIT` and `R<N>-P<P>-VERDICT` have no `finding=` line in `record` | Step 5 derives them from `round`'s `unreviewable=` and a `changes` pass without a finding above info; `open=` counts all |
+| 2027-01-01 | T2.2 walkthrough: a fix committed after round 3 moves HEAD, so "open with findings listed" would print "did not complete" | Step 5 sends round 3+ `changes` to the limit question before any fix; that option commits nothing more |
+| 2027-01-01 | T2.2 walkthrough: with the script missing (or `init` refused) there is no `skipped-note`, no state folder and no `branch=`/`default=` | The skill writes the did-not-run block itself, drafts in a scratch folder outside the repo, takes branch and default from git |
+| 2027-01-01 | T2.2 walkthrough: with `gh` missing, `clear` deletes the body file the owner needs | `clear` is skipped when `gh` is missing |
+| 2027-01-01 | T2.2 walkthrough: title and reject reason reach the shell as quoted arguments | pr-description.md and loop.md forbid double quote, backtick, dollar sign and backslash in them |
+| 2027-01-01 | T2.2 walkthrough: the Reviewer fence ends with "report BLOCKED", but the reviewer may reply with the verdict object only | The brief carries the fence without that clause |
 
 ## Context
 

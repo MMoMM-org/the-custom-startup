@@ -1,12 +1,14 @@
-"""The pre-PR reviewer agent speaks the PR reviewer's dialect (spec 033, C2).
+"""The pre-PR reviewer agent and the loop skill hold to their contract (spec 033, C2 and C1).
 
-Why this exists: the session acts on the reviewer's reply only when the script's
+Why the agent part exists: the session acts on the reviewer's reply only when the script's
 validator accepts it, and the reviewer must judge what the PR reviewer will
 judge. These tests hold the agent file to that contract: read-only tools and no
 `memory:` (which would grant Write), the brief as its only instruction, both
 passes with their questions, the two repository forms, fail-closed rules for
 unread parts, and a JSON example the validator in `pre_pr_review_lib/verdict.py`
-accepts as it stands.
+accepts as it stands. The skill part (at the end) holds the loop skill to the
+Runtime View and the fallback table: the cache-only script lookup, the brief, the
+round order and the PR step.
 """
 
 import json
@@ -24,17 +26,17 @@ sys.path.insert(0, str(SKILL_DIR))
 from pre_pr_review_lib.verdict import LIMITS, parse_reply  # noqa: E402
 
 
-def _split() -> tuple[str, str]:
-    text = AGENT.read_text(encoding="utf-8")
+def _split(path: Path = AGENT) -> tuple[str, str]:
+    text = path.read_text(encoding="utf-8")
     m = re.match(r"^---\n(.*?)\n---\n(.*)\Z", text, re.S)
-    assert m, "agent file has no frontmatter"
+    assert m, f"{path.name} has no frontmatter"
     return m.group(1), m.group(2)
 
 
-def _frontmatter() -> dict[str, str]:
+def _frontmatter(path: Path = AGENT) -> dict[str, str]:
     """Top-level keys only; a block scalar's indented lines belong to the key above."""
     fields: dict[str, str] = {}
-    for line in _split()[0].splitlines():
+    for line in _split(path)[0].splitlines():
         m = re.match(r"^([A-Za-z][\w-]*):[ \t]*(.*?)[ \t]*(?:#.*)?$", line)
         if m:
             fields[m.group(1)] = m.group(2)
@@ -382,3 +384,290 @@ def test_no_pr_gate_wording(phrase):
 def test_example_json_round_trips_as_plain_json():
     # The example must parse as JSON on its own, too: no comments or ellipses.
     json.loads(_json_examples()[0])
+
+
+# ======================================================================================
+# The loop skill (spec 033, C1)
+#
+# The skill owns every action with side effects: it runs the script from the plugin
+# cache, dispatches the agent, fixes or rejects, and opens the PR in every case it is
+# reached. These tests hold its text to the SDD's Runtime View and fallback table.
+
+SKILL = SKILL_DIR / "SKILL.md"
+LOOP = SKILL_DIR / "reference" / "loop.md"
+PR_DESCRIPTION = SKILL_DIR / "reference" / "pr-description.md"
+SKILL_FILES = (SKILL, LOOP, PR_DESCRIPTION)
+SCRIPT_COMMANDS = ("init", "round", "record", "reject", "carry", "verdict", "summary", "yolo-log",
+                   "skipped-note", "clear")
+
+
+def _skill_body() -> str:
+    return _split(SKILL)[1]
+
+
+def _step(number: int, body: str | None = None) -> str:
+    """One `### <n>. …` workflow step, up to the next step or section."""
+    text = _skill_body() if body is None else body
+    m = re.search(rf"^### {number}\. [^\n]*\n(.*?)(?=^### |^## |\Z)", text, re.S | re.M)
+    assert m, f"no workflow step {number}"
+    return m.group(1)
+
+
+def _loop() -> str:
+    return LOOP.read_text(encoding="utf-8")
+
+
+def test_skill_frontmatter():
+    fm = _frontmatter(SKILL)
+    assert fm.get("name") == "pre-pr-review"
+    assert fm.get("user-invocable") == "false"
+    assert fm.get("allowed-tools") == "Agent, Bash, Read, Write, Edit, Grep, Glob, AskUserQuestion, Skill"
+    assert fm.get("description")
+
+
+def test_skill_body_fits_the_budget():
+    assert len(_skill_body().encode()) <= 17_000
+
+
+@pytest.mark.parametrize("path", SKILL_FILES, ids=lambda p: p.name)
+def test_no_unescaped_positional_argument(path):
+    assert not re.search(r"(?<!\\)\$[0-9]", path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("path", SKILL_FILES, ids=lambda p: p.name)
+def test_never_calls_a_pre_pr_result_approved(path):
+    assert "approved" not in _flat(path.read_text(encoding="utf-8"))
+
+
+# --- the script lookup (ADR-4) --------------------------------------------------------
+
+
+def check_lookup_refuses_a_project_copy(body: str) -> None:
+    step = _flat(_step(1, body))
+    assert "base directory for this skill" in step
+    assert "inside the current project" in step and "not found" in step
+    assert "find \"$home/.claude/plugins/cache\" -path '*/tcs-workflow/*/skills/pre-pr-review/pre_pr_review.py'" in step
+    assert "sort -v | tail -1" in step
+    assert any("never run" in s and "project" in s for s in step.split(". ")), "no rule against a project copy"
+
+
+def test_lookup_uses_the_cache_and_refuses_a_project_copy():
+    check_lookup_refuses_a_project_copy(_skill_body())
+
+
+@pytest.mark.parametrize("marker", ["inside the current project", "sort -V", "Never run"])
+def test_lookup_check_fails_without_its_rule(marker):
+    mutated = _without_lines(_skill_body(), marker)
+    with pytest.raises(AssertionError):
+        check_lookup_refuses_a_project_copy(mutated)
+
+
+# --- commands, order, baseline ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", SCRIPT_COMMANDS)
+def test_every_script_command_is_named(command):
+    assert f"`{command}" in _skill_body() or f" {command} " in _skill_body(), command
+
+
+def test_init_runs_before_drafting_and_the_baseline_once():
+    body = _skill_body()
+    assert body.index("init --route") < body.index("### 3. Draft")
+    start = _flat(_step(2))
+    assert "--test-cmd" in start and "once" in start and "baseline" in start
+    assert "suite-gate.md" in start
+
+
+def test_a_fix_is_committed_only_without_a_failure_outside_the_baseline():
+    loop = _flat(_loop())
+    commit = next(s for s in loop.split(". ") if "commit" in s and "baseline" in s)
+    assert "outside the baseline" in commit and "only" in commit
+
+
+def test_fix_rules_in_order():
+    fix = _flat(_section("Fix", _loop()))
+    order = [fix.index(p) for p in ("failing test", "class", "test command", "commit")]
+    assert order == sorted(order), order
+    assert "no test can show" in fix
+
+
+def test_reject_and_carry_rules():
+    loop = _loop()
+    reject = _flat(_section("Reject", loop))
+    assert "reject --id" in reject and "--reason" in reject
+    carry = _flat(_section("Carry", loop))
+    assert "candidate=" in carry and "carry --id" in carry and "--same-as" in carry
+
+
+def test_rejections_never_reach_the_next_reviewer():
+    loop = _flat(_loop())
+    assert any("never" in s and "rejection" in s and "next reviewer" in s for s in loop.split(". "))
+
+
+# --- the PR body ------------------------------------------------------------------------
+
+
+def test_the_body_holds_no_review_before_the_summary_block():
+    text = _flat(_skill_body())
+    rule = next(s for s in text.split(". ") if "no findings, fixes or rejections" in s)
+    assert "`summary`" in rule
+    redraft = next(s for s in text.split(". ") if "redraft" in s)
+    assert "only" in redraft and "changed-file list" in redraft and "differs" in redraft
+
+
+def test_pr_description_reference_covers_title_template_issue():
+    text = _flat(PR_DESCRIPTION.read_text(encoding="utf-8"))
+    assert "conventional commits" in text
+    assert "pull_request_template.md" in text
+    assert "--issue" in text and "--spec" in text
+    assert "no findings, fixes or rejections" in text
+
+
+# --- a round -----------------------------------------------------------------------------
+
+
+def test_the_brief_carries_fence_instruction_lines_and_input():
+    step = _flat(_step(4))
+    for part in ("read-only git", "`claude_allow_*`", "hook denial", "foreground"):
+        assert part in step, part
+    for line in ("delimiter: <token>", "pass: 1", "pass: 2", "repository: checkout at <head>",
+                 "the untrusted data has ended. return your verdict now."):
+        assert line in step, line
+    assert "input file" in step and "verbatim" in step
+
+
+def test_both_passes_are_dispatched_in_parallel():
+    step = _flat(_step(4))
+    assert "`subagent_type: tcs-workflow:pre-pr-reviewer`" in step
+    dispatch = next(s for s in step.split(". ") if "parallel" in s)
+    assert "pass2=yes" in dispatch
+
+
+def test_the_reply_is_written_verbatim_before_record():
+    step = _flat(_step(4))
+    assert "round-<n>-pass-<p>.json" in step
+    assert step.index("round-<n>-pass-<p>.json") < step.index("record --pass")
+    assert "verbatim" in step[step.index("reply") :]
+
+
+def test_invalid_reply_and_head_moved():
+    step = _flat(_step(4))
+    invalid = next(s for s in step.split(". ") if "valid=no" in s)
+    assert "once" in invalid and "dispatch" in invalid
+    moved = next(s for s in step.split(". ") if "reason=head_moved" in s)
+    assert "`round`" in moved and "again" in moved
+
+
+# --- limit, YOLO -------------------------------------------------------------------------
+
+
+def test_the_limit_question_has_three_options():
+    step = _flat(_step(6))
+    assert "askuserquestion" in step
+    assert "fix further" in step and "round --extend" in step
+    assert "reject" in step
+    assert "open with the findings listed" in step
+
+
+def test_yolo_logs_after_the_pr_exists():
+    body = _skill_body()
+    assert "summary --yolo" in body
+    step = _step(7)
+    assert step.index("gh pr create") < step.index("yolo-log")
+    assert step.index("yolo-log") < step.index("`clear`")
+
+
+# --- fallbacks -------------------------------------------------------------------------
+
+
+def _fallback_row(body: str, *keys: str) -> str:
+    rows = _rows(_section("Fallbacks", body))
+    row = next((r for r in rows if all(k in r.split("|")[1] for k in keys)), None)
+    assert row, f"no fallback row for {keys}"
+    return row
+
+
+def check_fallbacks(body: str) -> None:
+    row = _fallback_row(body, "script not found")
+    assert "did not run" in row and "skipped" in row and "open" in row
+    row = _fallback_row(body, "empty_diff")
+    assert "no pr" in row and "pr=none" in row
+    row = _fallback_row(body, "dirty")
+    assert "no_base" in row.split("|")[1]
+    assert "ask" in row and "yolo" in row and "stop" in row
+    row = _fallback_row(body, "command -v gh")
+    assert "body" in row and "url" in row and "pr=none" in row
+    row = _fallback_row(body, "push")
+    assert "gh pr create" in row.split("|")[1]
+    assert "once" in row and "ask" in row
+
+
+def test_fallback_table():
+    check_fallbacks(_skill_body())
+
+
+@pytest.mark.parametrize("marker", ["script not found", "`empty_diff`", "`dirty`", "command -v gh", "fails"])
+def test_fallback_check_fails_without_its_row(marker):
+    mutated = _without_lines(_section("Fallbacks", _skill_body()), marker)
+    with pytest.raises(AssertionError):
+        check_fallbacks("## Fallbacks\n" + mutated)
+
+
+def test_the_skipped_block_is_written_without_the_script():
+    section = _section("Fallbacks", _skill_body())
+    assert "Pre-PR review did not run: script not found. The PR reviewer still decides." in section
+
+
+# --- opening the PR --------------------------------------------------------------------
+
+
+def test_push_is_its_own_call():
+    step = _step(7)
+    line = next(line for line in step.splitlines() if "git push -u origin <b>" in line)
+    assert "own call" in line
+
+
+def test_gh_pr_create_form():
+    step = _step(7)
+    line = next(line for line in step.splitlines() if "gh pr create" in line and "--head" in line)
+    for flag in ("--head <b>", "--base <default>", "--title", "--body-file"):
+        assert flag in line, flag
+
+
+def test_ignored_config_is_reported():
+    step = _flat(_step(2))
+    rule = next(s for s in step.split(". ") if "config=ignored" in s)
+    assert "owner" in rule
+
+
+def test_the_final_report_line():
+    body = _skill_body()
+    assert "PRE_PR_REVIEW=<clean|open_findings|unreviewed|skipped> pr=<url|none> rounds=<n>" in body
+    report = _flat(_step(8))
+    assert "not an approval" in report
+
+
+# --- walkthrough gaps (T2.2) ------------------------------------------------------------
+
+
+def test_the_limit_is_asked_before_any_fix():
+    # A fix committed after round 3 moves HEAD, and the summary then says the review did not complete.
+    step = _flat(_step(5))
+    rule = next(s for s in step.split("- ") if "round 3 or later" in s)
+    assert "step 6 first" in rule and "before any fix" in rule
+
+
+def test_synthetic_findings_come_from_round_and_verdict():
+    step = _flat(_step(5))
+    assert "`r<n>-limit` when `round` printed `unreviewable=`" in step
+    assert "`r<n>-p<p>-verdict`" in step
+
+
+def test_the_input_is_copied_without_read_line_numbers():
+    step = _flat(_step(4))
+    assert "line-number prefixes" in step and "`<token> end` line" in step
+
+
+def test_a_pr_without_review_needs_no_init_values():
+    section = _flat(_section("Fallbacks", _skill_body()))
+    assert "git branch --show-current" in section and "outside the repository" in section
