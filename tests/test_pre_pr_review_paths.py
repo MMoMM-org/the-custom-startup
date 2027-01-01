@@ -368,17 +368,35 @@ def test_file_over_200000_bytes_is_unreviewable(repo):
     assert _gate(repo, repo.commit()) == "file_bytes:docs/ok.md"
 
 
+def _ls_tree_prints(monkeypatch, output: bytes):
+    """ls-tree prints `output`; every other git call runs for real."""
+    real_git = paths._git
+
+    def git(root, args, what):
+        return output if args[0] == "ls-tree" else real_git(root, args, what)
+
+    monkeypatch.setattr(paths, "_git", git)
+
+
 def test_present_path_without_a_size_is_an_error(repo, monkeypatch):
     repo.write("docs/guide.md", "guide 2\n")
     head = repo.commit()
     entries = changed_entries(repo.root, repo.base, head)
-    real_git = paths._git
+    _ls_tree_prints(monkeypatch, b"")
+    with pytest.raises(paths.GitError, match="missing size"):
+        unreviewable(repo.root, repo.base, head, entries)
 
-    def git_without_ls_tree_rows(root, args, what):
-        return b"" if args[0] == "ls-tree" else real_git(root, args, what)
 
-    monkeypatch.setattr(paths, "_git", git_without_ls_tree_rows)
-    with pytest.raises(paths.GitError):
+def test_file_without_a_size_is_an_error_even_where_the_diff_saw_a_gitlink(repo, monkeypatch):
+    """ls-tree and the diff are separate git runs: only ls-tree's own gitlink
+    mode excuses a missing size. Were the diff's enough, this file's unknown
+    size would count as small."""
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{repo.base},tools/sub")
+    repo.git("commit", "-q", "-m", "gitlink")
+    head = repo.git("rev-parse", "HEAD")
+    entries = changed_entries(repo.root, repo.base, head)
+    _ls_tree_prints(monkeypatch, b"100644 blob " + b"a" * 40 + b"       -\ttools/sub\0")
+    with pytest.raises(paths.GitError, match="missing size"):
         unreviewable(repo.root, repo.base, head, entries)
 
 
