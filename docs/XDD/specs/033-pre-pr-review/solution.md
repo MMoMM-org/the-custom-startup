@@ -446,6 +446,10 @@ verdict:
   options: [--round N]   (default: the last round)
   prints: [verdict=approve|changes|unreviewed, round=<N>, head=<sha40>, open=<n>, rejected=<n>, pass2=yes|no]
   rules: unreviewed if any dispatched pass is missing or invalid, or pass 2 required and not recorded;
+         a valid pass whose verdict is `changes` but which has no finding above info adds the synthetic
+         finding R<N>-P<P>-VERDICT (medium, "the reviewer returned changes without a finding above info"),
+         so a reviewer's `changes` is never ignored (as decide.js: any changes pass means changes);
+         a pass marked valid without a known verdict counts as invalid;
          changes if any finding above info is neither rejected nor carried; an unreviewable round adds the
          synthetic finding R<N>-LIMIT (medium, "part of the change could not be reviewed: <which>"), which is
          counted in open=, listed by summary and can be rejected like any other; otherwise approve.

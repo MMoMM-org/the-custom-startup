@@ -40,7 +40,7 @@ phase: 1
 
 Delivers `plugins/tcs-workflow/skills/pre-pr-review/pre_pr_review.py` with `pre_pr_review_lib/`: every rule the model must not decide, testable without a model.
 
-- [ ] **T1.1 Glob matcher in the PR reviewer's dialect** `[activity: domain-modeling]` `[parallel: true]`
+- [x] **T1.1 Glob matcher in the PR reviewer's dialect** `[activity: domain-modeling]` `[parallel: true]`
 
   1. Prime: `job/glob.js` header and tests; SDD Implementation Examples (path rule).
   2. Test: `tests/test_pre_pr_review_globs.py`: `*` and `?` stay within a segment; `**` only as a whole segment (a pattern with `**` inside a segment is refused); a pattern without `/` matches at any depth; a pattern with `/` anchors at the root; a pattern covers everything below a matched directory; case-insensitive; NFC-normalised; paths with `..` or control characters refused; every pattern of the SDD default list matches its example and not its near miss (`README.md` vs `CLAUDE.md`, `plugins/x/CHANGELOG.md`).
@@ -48,7 +48,7 @@ Delivers `plugins/tcs-workflow/skills/pre-pr-review/pre_pr_review.py` with `pre_
   4. Validate: tests pass; standard library only; tests load the package without clashing with tcs-helper's `lib` (run together with `tests/tcs-helper/`).
   5. Success: the default list means the same as the reviewer's `executablePaths` where they overlap `[ref: SDD/ADR-7]`
 
-- [ ] **T1.2 Verdict validation and round combination** `[activity: domain-modeling]` `[parallel: true]`
+- [x] **T1.2 Verdict validation and round combination** `[activity: domain-modeling]` `[parallel: true]`
 
   1. Prime: `job/verdict.js` in full; SDD Verdict combination example; Gotchas (bool `line`, UTF-16 length).
   2. Test: `tests/test_pre_pr_review_verdict.py`: one bare object accepted; exactly one ```json fence with only whitespace around accepted; prose around, two objects, two fences, an array → invalid; duplicate key at any depth → invalid; unknown or missing key at top level and in a finding → invalid; enum violations; `summary` > 600, `title` > 120, `detail` > 600 in UTF-16 units → invalid; `line: true`, `line: 0`, `line: "3"` → invalid; empty `path` → invalid; `approve` with a `low` finding → `changes`, `downgraded`; `approve` with only `info` stays `approve`; error strings carry no model text. Combination: pass 2 required but missing → `unreviewed`; one pass invalid → `unreviewed`; an open non-info finding → `changes`; all non-info findings rejected or carried → `approve`; an unreviewable round's R<n>-LIMIT finding keeps it at `changes` until rejected with a reason.

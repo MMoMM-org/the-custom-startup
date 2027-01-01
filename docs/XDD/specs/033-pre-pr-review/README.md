@@ -50,6 +50,7 @@
 | 2027-01-01 | ADR-5 revised: state in <worktree root>/.tcs-pre-pr-review/ (self-ignoring) | `.git/` is a protected path; every session write there prompts (Claude Code changelog). User choice (recommended) |
 | 2027-01-01 | ADR-11: no eval for the loop skill | Eval runs have no git; rules are in the script (pytest), judgement in the agent (9 evals), skill text under contract, e2e and live tests. Exception to skill-author's rule. User choice (recommended) |
 | 2027-01-01 | Validation fixes | Reviewer data travels in the brief (same layout in evals, with `repository: not available`); the skill opens the PR even when the script is missing; fallbacks for init refusals, missing gh, push/gh failure; --test-cmd in all hooks, fixes judged against a test baseline; `round` replaces an unrecorded round; R<n>-LIMIT for unreviewable diffs (size, binary, NUL; pregates.js); summary forms for did-not-complete and skipped; yolo-log after the PR; exact exit codes; candidate rule path + line within 20; PRE_PR_REVIEW=clean; package pre_pr_review_lib; skill/agent names and count updated in the tasks that create them; dirty = tracked changes only |
+| 2027-01-01 | T1.2 spec review FAIL (Extra: to_dict/from_dict) overridden | The implementer brief asked for data classes T1.4 can build from the state JSON; the reviewer saw only the task text. Moving the serialization to T1.4 would be churn; recorded as a deliberate deviation |
 
 ## Context
 
