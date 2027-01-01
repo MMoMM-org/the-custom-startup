@@ -101,3 +101,5 @@
 - **In the container a child `claude -p` persists transcripts only under this repo's project dir** — `--resume` says "No conversation found"; `/compact` fails with EROFS. → Run the child with the repo root as cwd; delete its transcript after.
 <!-- 2026-12-04 -->
 - **Claude Code reads `autoCompactWindow` from settings files only at session start** — a mid-session edit leaves `/autocompact` on the old value. → Use `/autocompact <value>` to change it live (persists per model in user settings).
+<!-- 2027-01-01 -->
+- **Claude Code treats `.git/` and `.claude/` as protected paths** — every Write/Edit there prompts, even in acceptEdits and auto mode, so a design that writes state under `git rev-parse --git-dir` stalls YOLO runs. → Keep session-written state in a self-ignoring folder at the worktree root (its own `.gitignore` holding `*`).
