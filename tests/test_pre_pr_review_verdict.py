@@ -356,6 +356,42 @@ def test_an_unreviewable_round_stays_changes_until_its_limit_finding_is_rejected
     assert round_verdict(rnd, [Rejection(id="R3-LIMIT", reason="generated file", round=3)]) == "approve"
 
 
+@pytest.mark.parametrize("findings", [[], [made("R2-P1-1", "info")]], ids=["no findings", "only info"])
+def test_a_changes_pass_without_a_finding_above_info_is_changes(findings):
+    # decide.js: any `changes` pass means changes; the reviewer's verdict is never ignored
+    rnd = round_of({"1": valid_pass("approve"), "2": valid_pass("changes", findings)}, pass2=True, n=2)
+    opened = open_findings(rnd, [])
+    assert [(f.id, f.severity, f.path) for f in opened] == [("R2-P2-VERDICT", "medium", "(change)")]
+    assert "the reviewer returned changes without a finding above info" in opened[0].detail
+    assert round_verdict(rnd, []) == "changes"
+
+
+def test_the_verdict_finding_is_settled_only_by_a_rejection_with_a_reason():
+    rnd = round_of({"1": valid_pass("changes")}, n=2)
+    assert round_verdict(rnd, [Rejection(id="R2-P1-VERDICT", reason=" \t\n", round=2)]) == "changes"
+    assert round_verdict(rnd, [Rejection(id="R2-P1-VERDICT", reason="style only", round=2)]) == "approve"
+
+
+def test_a_changes_pass_with_an_open_finding_needs_no_verdict_finding():
+    rnd = round_of({"1": valid_pass("changes", [made("R1-P1-1", "low")])})
+    assert [f.id for f in open_findings(rnd, [])] == ["R1-P1-1"]
+    assert round_verdict(rnd, []) == "changes"
+
+
+def test_a_valid_pass_without_a_known_verdict_is_unreviewed():
+    rnd = round_of({"1": PassResult(valid=True, verdict=None, summary="s")})
+    assert round_verdict(rnd, []) == "unreviewed"
+    rnd = round_of({"1": PassResult.from_dict({"valid": True, "verdict": "approved", "findings": []})})
+    assert round_verdict(rnd, []) == "unreviewed"
+
+
+def test_a_finding_without_an_id_is_never_settled():
+    rnd = round_of({"1": valid_pass(findings=[made(None, "low")])})
+    rejections = [Rejection(id=None, reason="r", round=1)]  # a hand-edited state file
+    assert len(open_findings(rnd, rejections)) == 1
+    assert round_verdict(rnd, rejections) == "changes"
+
+
 def test_a_downgraded_pass_reports_its_finding_as_open():
     parsed = parse_reply(reply(verdict="approve", findings=[finding("medium")]))
     parsed.findings[0].id = "R1-P1-1"

@@ -20,8 +20,9 @@ An invalid reply yields `valid=False` with an `error` naming the failed rule; it
 carries no model text, so it is safe to print and log.
 
 `round_verdict` combines the passes of one round with the recorded rejections:
-an approval can only come from valid passes with nothing open. No I/O here; the
-state module builds these data classes from its JSON file.
+an approval can only come from valid passes with nothing open, and a pass that
+says `changes` without a finding above info carries a synthetic finding. No I/O
+here; the state module builds these data classes from its JSON file.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ __all__ = [
     "open_findings",
     "parse_reply",
     "round_verdict",
+    "verdict_finding",
 ]
 
 VERDICTS = ("approve", "changes")
@@ -292,26 +294,59 @@ def limit_finding(rnd: RoundInput) -> Finding | None:
     )
 
 
+def verdict_finding(rnd: RoundInput, pass_key: str) -> Finding | None:
+    """The synthetic finding a `changes` pass without a finding above info carries.
+
+    The PR reviewer's decide.js treats any `changes` pass as changes, so the
+    reviewer's verdict is never ignored; open until rejected with a reason.
+    """
+    result = rnd.passes.get(pass_key)
+    if result is None or result.verdict != "changes":
+        return None
+    if any(f.severity != "info" for f in result.findings):
+        return None
+    return Finding(
+        id=f"R{rnd.n}-P{pass_key}-VERDICT",
+        severity="medium",
+        path="(change)",
+        title="The reviewer returned changes without a finding",
+        detail="the reviewer returned changes without a finding above info",
+    )
+
+
 def _dispatched(rnd: RoundInput) -> list[str]:
     return ["1", "2"] if rnd.pass2 else ["1"]
+
+
+def _usable(result: PassResult | None) -> bool:
+    """A pass the round can be judged on: valid and with a known verdict (fail closed)."""
+    return result is not None and result.valid is True and result.verdict in VERDICTS
 
 
 def open_findings(rnd: RoundInput, rejections: list[Rejection]) -> list[Finding]:
     """Findings above info that no rejection with a non-empty reason settles.
 
     A carried finding is a rejection too: `carry` records one with the earlier reason.
+    A finding without an id can never be settled.
     """
-    settled = {r.id for r in rejections if r.reason.strip()}
-    candidates = [f for p in _dispatched(rnd) if p in rnd.passes for f in rnd.passes[p].findings]
-    synthetic = limit_finding(rnd)
-    if synthetic is not None:
-        candidates.append(synthetic)
-    return [f for f in candidates if f.severity != "info" and f.id not in settled]
+    settled = {r.id for r in rejections if r.id is not None and r.reason.strip()}
+    candidates: list[Finding] = []
+    for key in _dispatched(rnd):
+        if key not in rnd.passes:
+            continue
+        candidates.extend(rnd.passes[key].findings)
+        synthetic = verdict_finding(rnd, key)
+        if synthetic is not None:
+            candidates.append(synthetic)
+    limit = limit_finding(rnd)
+    if limit is not None:
+        candidates.append(limit)
+    return [f for f in candidates if f.severity != "info" and (f.id is None or f.id not in settled)]
 
 
 def round_verdict(rnd: RoundInput, rejections: list[Rejection]) -> str:
     """`unreviewed` | `changes` | `approve` for one round."""
-    if any(p not in rnd.passes or not rnd.passes[p].valid for p in _dispatched(rnd)):
+    if not all(_usable(rnd.passes.get(p)) for p in _dispatched(rnd)):
         return "unreviewed"
     if open_findings(rnd, rejections):
         return "changes"
