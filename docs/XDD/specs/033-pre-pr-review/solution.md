@@ -397,7 +397,7 @@ Concurrency: one review per worktree is assumed, not enforced (Cross-Component B
 
 #### Internal API Changes
 
-**C3 CLI** — `python3 <plugin>/skills/pre-pr-review/pre_pr_review.py <command> [options]`. Every command prints `key=value` lines, one per fact, and exits 0 on success, 2 on a refusal the skill must act on, 3 when a round is not reviewed, 64 on usage errors. Paths in output are escaped (`\xNN` for control and non-UTF-8 bytes). On lines with several fields (`finding=`, `candidate=`) every value also has `=` escaped as `\x3d`, so a path or title from the reviewer's reply cannot forge another key; a parser splits on ` <known key>=`.
+**C3 CLI** — `python3 <plugin>/skills/pre-pr-review/pre_pr_review.py <command> [options]`. Every command prints `key=value` lines, one per fact, and exits 0 on success, 2 on a refusal the skill must act on, 3 when a round is not reviewed, 64 on usage errors. Every command exits 2 with `reason=git` and `error=<the git command that failed>` when a git call fails. git runs with a list argv, stdin closed, a timeout, `LC_ALL=C`, `GIT_NO_LAZY_FETCH=1`, `GIT_LITERAL_PATHSPECS=1`, `GIT_OPTIONAL_LOCKS=0`, `core.quotePath=true` and stderr discarded, so no repository content reaches the output. Paths in output are escaped (`\xNN` for control characters, format characters, line and paragraph separators, the backslash and non-UTF-8 bytes). On lines with several fields (`finding=`, `candidate=`) every value also has `=` escaped as `\x3d`, so a path or title from the reviewer's reply cannot forge another key; a parser splits on ` <known key>=`.
 
 ```yaml
 init:
@@ -407,28 +407,32 @@ init:
         and its .gitignore; keep state when branch and base match, reset it otherwise;
         load config; record route, base, default, branch.
   prints: [base=<sha40>, default=<branch>, branch=<b>, config=ok|absent|ignored:<reason>, state=new|kept]
-  exit: 0 | 2 (reason=dirty|no_base|empty_diff|state_path — the state folder exists as a symlink or file|git — a git call failed, with error=)
+  exit: 0 | 2 (reason=dirty|no_base — also when run outside a git worktree|empty_diff|state_path — the state folder exists as a symlink or file)
 
 round:
   options: [--title-file F, --body-file F, --tests pass|fail|not_run, --extend]
-  does: require clean worktree; take HEAD; if the last round has no verdict yet (not every dispatched pass recorded valid) it is replaced
-        (same N), otherwise N = rounds+1; refuse N > 3 unless --extend (recorded as owner-requested);
-        compute changed paths and pass-2 trigger; check the pre-gates of the PR reviewer (job/pregates.js:46,
+  does: require clean worktree; take HEAD; read the title and body from --title-file/--body-file, else from
+        title.txt/body.md in the state folder; refuse a missing or empty title (reason=no_title);
+        if the last round has no verdict yet (not every dispatched pass recorded valid) it is replaced
+        (same N; its reply files round-N-pass-P.json and its rejections are deleted, and an --extend it used is given back),
+        otherwise N = rounds+1; refuse N > 3 unless --extend (recorded as owner-requested);
+        compute changed paths and pass-2 trigger (a path `normalise_path` refuses — `..`, a control character — forces pass 2); check the pre-gates of the PR reviewer (job/pregates.js:46,
         :135, :223): more than 1500 diff lines (additions + deletions), more than 50 files, a file over 200 000
         bytes, a binary file or a NUL byte in added lines → unreviewable; record --tests (the result of the last
         test run against the baseline); draw delimiter (UNTRUSTED-<32 hex>, absent from the data, up to 5 draws);
         write round-N.input.md.
   prints: [round=<N>, head=<sha40>, pass2=yes|no, pass2_paths=<count>, unreviewable=no|<which>,
            input=<abs path>, delimiter=<token>, passes=1|1,2]
-  exit: 0 | 2 (reason=limit|dirty|empty_diff — a fix undid the whole change) | 3 (reason=delimiter, all 5 draws collided)
+  exit: 0 | 2 (reason=limit, also printing round=<N>|dirty|no_title|empty_diff — a fix undid the whole change) | 3 (reason=delimiter, all 5 draws collided)
 
 record:
   options: [--round N, --pass 1|2, --file F]
   does: refuse if HEAD moved since `round`; parse and validate F (verdict.js rules); store result or
         {valid:false, error}; assign finding ids R<N>-P<P>-<k>; list as candidates the earlier rejections on
-        the same path whose line is missing on either side or differs by at most 20 (no title comparison); only findings above info get candidates, since an info finding never needs a rejection.
+        the same path whose line is missing on either side or differs by at most 20 (no title comparison); only findings above info get candidates, since an info finding never needs a rejection;
+        the synthetic findings (R<N>-LIMIT, R<N>-P<P>-VERDICT) get none; --pass 2 on a round without pass 2 is a usage error (exit 64).
   prints: [pass=<P>, valid=yes|no, error=<rule>, downgraded=yes|no, findings=<n>,
-           finding=<id> severity=<s> path=<p> line=<l> title=<t>  (one line each),
+           finding=<id> severity=<s> path=<p> line=<l|-> title=<t>  (one line each; `-` for a finding without a line),
            candidate=<id> same_as_maybe=<earlier id>  (one line each)]
   exit: 0 | 2 (reason=head_moved) | 3 (invalid)
 
@@ -436,10 +440,12 @@ reject:
   options: [--id ID, --reason TEXT]
   does: refuse empty/whitespace reason (exit 2, reason=empty_reason); unknown id (exit 64);
         record rejection for the current round.
+  prints: [rejected=<id>]
 carry:
   options: [--id ID, --same-as EARLIER]
-  does: refuse when EARLIER has no recorded reason (exit 2, reason=no_reason); unknown id (exit 64);
-        copy the reason, link the ids.
+  does: refuse when EARLIER has no recorded reason (exit 2, reason=no_reason); unknown id, or an EARLIER from the
+        same or a later round (exit 64); copy the reason, link the ids.
+  prints: [carried=<id>, same_as=<earlier id>]
 
 verdict:
   options: [--round N]   (default: the last round)
@@ -462,20 +468,30 @@ summary:
   prints: the "Pre-PR review" Markdown block for the PR body (see Implementation Examples); when the last
           verdict is unreviewed it says "Self-review did not complete" and why; when HEAD moved after the last
           round it prints only "Self-review did not complete: HEAD moved after round N. The PR reviewer still
-          decides." and the round count; --yolo marks open findings "open, not fixed".
+          decides." and the round count; with no round at all it says "Self-review did not complete: no round was run";
+          with open findings the first line is "Self-review ended with open findings; the PR reviewer still decides."
+          (with and without --yolo); the Rounds line adds "N beyond the limit at the owner's request" after an --extend;
+          further lines "- Tests in the last round: <pass|fail|not run>" and, for an unreviewable round,
+          "- Not reviewable in full: <which>"; --yolo heads the list "Open findings (not fixed):" and marks each
+          entry "(open, not fixed)". "Never approved" holds for the script's own wording; a title or reason the
+          model supplied appears only as quoted text.
   exit: 0 | 64 (no state)
 yolo-log:
-  does: append one entry per open finding to docs/ai/memory/yolo-review.md (memory-add format); run after
-        the PR exists, so the reviewed tree never contains it. The log and its parents must be real directories
-        and a regular file below the repo root (no symlink, opened with O_NOFOLLOW).
+  does: append one entry per open finding to docs/ai/memory/yolo-review.md (memory-add format: `**Target:**` names a
+        memory file, `docs/ai/memory/troubleshooting.md` (memory-add's route for open issues), with model text in quotes; the text carries path:line, id, severity, branch, title and detail);
+        run after the PR exists, so the reviewed tree never contains it. The log and its parents must be real
+        directories and a regular file below the repo root (no symlink, opened with O_NOFOLLOW).
+  prints: [logged=<n>, file=<path>]
   exit: 0 | 2 (reason=state_path — a symlink or non-directory on the way; reason=yolo_log — unreadable or
         non-UTF-8 existing log) | 64 (no state)
 skipped-note:
+  options: [--reason TEXT]   (required: missing or empty → exit 64)
   prints: the one-paragraph "Pre-PR review did not run: <reason>" block for a PR opened without review.
-  exit: 0
+  exit: 0 | 64
 clear:
   does: delete the state folder.
-  exit: 0
+  prints: [cleared=yes|no]
+  exit: 0 | 2 (reason=state_path — the folder is a symlink or a file)
 ```
 
 **C2 agent** — `plugins/tcs-workflow/agents/pre-pr-reviewer.md`
@@ -567,23 +583,24 @@ ENTITY: ReviewState (NEW)  -- state.json
     route: "incremental"|"direct"|"finish-branch"
     branch: string; default: string; base: sha40
     config: {status: "ok"|"absent"|"ignored", reason?: string, add: [glob], remove: [glob]}
-    rounds: [Round]
+    rounds: [Round]   -- a round without a verdict is replaced by `round`
     rejections: [Rejection]
     extended: int               -- rounds granted beyond 3 by the owner
 
 ENTITY: Round (NEW)
   FIELDS:
     n: int; head: sha40; input_sha256: hex
-    pass2: bool; pass2_paths: [string]; unreviewable: null | "lines"|"files"|"file_bytes:<path>"|"binary:<path>"|"nul:<path>"
+    pass2: bool; pass2_paths: [string]; unreviewable: null | "lines"|"files"|"file_bytes:<path>"|"binary:<path>"|"nul:<path>"   -- paths escaped
+    extended: bool              -- this round was granted beyond 3 by the owner
     tests: "pass"|"fail"|"not_run"   -- result of the last test run against the baseline, from round --tests
     passes: {"1": PassResult, "2"?: PassResult}
     verdict: "approve"|"changes"|"unreviewed"|null
 
 ENTITY: PassResult (NEW)
-  FIELDS: valid: bool; error?: string; downgraded: bool; summary: string; findings: [Finding]
+  FIELDS: valid: bool; error?: string; verdict: "approve"|"changes"; downgraded: bool; summary: string; findings: [Finding]
 
 ENTITY: Finding (NEW)  -- same fields as the PR reviewer plus an id
-  FIELDS: id: "R<n>-P<p>-<k>"; severity; path; line?; title; detail
+  FIELDS: id: "R<n>-P<p>-<k>", or the synthetic "R<n>-LIMIT" and "R<n>-P<p>-VERDICT" (computed, never stored); severity; path; line?; title; detail
 
 ENTITY: Rejection (NEW)
   FIELDS: id: finding id; reason: non-empty string; round: int; same_as?: finding id
@@ -634,9 +651,9 @@ def needs_pass2(entries, patterns):
     for e in entries:
         if any(glob_matches(p, e.path) for p in patterns):
             return True
-        # unreadable = the mode field is not six octal digits
-        if e.old_mode == "000000" and (e.new_mode_unreadable or int(e.new_mode, 8) & 0o111):
-            return True          # new file, executable from its first commit
+        # new = the old mode is not a regular file (absent, symlink, gitlink); unreadable = not six octal digits
+        if e.old_mode not in ("100644", "100755") and (e.new_mode_unreadable or int(e.new_mode, 8) & 0o111):
+            return True          # new or replaced file, executable from its first commit
     return False
 
 def effective_patterns(config):
@@ -650,7 +667,7 @@ Traced walkthrough:
 | `M docs/guide.md`, `M README.md` | none (`README.md` is not `CLAUDE.md`/`AGENTS.md`) | no |
 | `M plugins/tcs-helper/skills/git-worktree/SKILL.md` (#394) | `**/skills/**/*.md` | yes |
 | `D scripts/old.sh`, `A tools/new.txt` (rename) | `**/scripts/**` on the old name | yes |
-| `A tools/run` mode `000000 → 100755` | new executable | yes |
+| `A tools/run` mode `000000 → 100755`, or a symlink replaced by an executable file | new executable (old mode not `100644`/`100755`) | yes |
 | `M plugins/x/CHANGELOG.md` | none | no |
 | repo config `pre_pr_review_paths_remove = ["*.py"]`, `M tests/test_a.py` | removed | no |
 
@@ -682,12 +699,13 @@ Traced walkthrough (#378 first round): pass2=yes (`*.py`, `**/scripts/**`); pass
 Self-review before opening; the PR reviewer still decides.
 
 - Rounds: 2 (adversarial pass: yes, 14 executable paths)
+- Tests in the last round: pass
 - Open findings: none
 - Rejected findings:
   - R1-P1-3 `plugins/x/lib.sh:40` — "Message wording differs from the other hooks": kept for consistency with git's own message (round 2: same finding, same reason)
 ```
 
-Under `--yolo` with open findings after the last round: "Open findings (not fixed):" lists each id, severity, path:line and title, and the first line reads "Self-review ended with open findings; the PR reviewer still decides." The block never contains "approved", "approval" or "reviewed and cleared"; the contract test checks that.
+With open findings after the last round (with or without `--yolo`) the first line reads "Self-review ended with open findings; the PR reviewer still decides."; under `--yolo` "Open findings (not fixed):" lists each id, severity, path:line and title, marked "(open, not fixed)". The block also has "- Tests in the last round: …" and, when part of the change could not be reviewed, "- Not reviewable in full: …". The script's own wording never contains "approved", "approval" or "reviewed and cleared"; the contract test checks that. A title or reason supplied by the model appears only as quoted text.
 
 #### Test Examples as Interface Documentation
 
@@ -763,7 +781,7 @@ sequenceDiagram
 - **Agent reply invalid** (`record` exit 3): one re-dispatch of that pass; then the round is `unreviewed` and the owner is asked (YOLO: PR says the review did not complete).
 - **HEAD moved between `round` and `record`** (exit 2): C1 runs `round` again, which replaces the round that has no valid record (it does not use up a round).
 - **Unreviewable** (over 1500 diff lines, 50 files or 200 000 bytes in one file; a binary file; a NUL byte in added lines): `verdict` adds the finding R<N>-LIMIT; the skill asks the owner whether to split the change, reject it with a reason, or open with it listed.
-- **Config unreadable** (TOML error, OSError, Python < 3.11): default list, `config=ignored:<reason>`, said in the report.
+- **Config unreadable** (TOML error, OSError, Python < 3.11, wrong shape, invalid glob): any failure in either file ignores the whole config: default list, `config=ignored:<reason>`, said in the report. Reasons: `no_home`, `unreadable:repo|global`, `tomllib_missing`, `toml_error:<where>`, `not_table:<where>:tcs`, `not_list:<where>:<key>`, `not_string:<where>:<key>`, `invalid_glob:<where>:<key>` (`<where>` = `repo` or `global`).
 - **Test command shows a failure outside the baseline after a fix**: the fix is not committed; C1 keeps fixing, or rejects the finding with a reason other than the test failure.
 - **gh or push fails**: C1 re-runs the failing call once, then asks; the state folder stays and `verdict` returns the stored verdict for the same HEAD, so the PR can be opened without another review.
 
@@ -791,7 +809,7 @@ No runtime deployment. Ships through the marketplace:
 - **tcs-workflow 4.5.0** (minor): new skill, agent, script, evals; route changes in the two implement loops; xdd-sdd/xdd-plan items.
 - **tcs-helper 4.10.3** (patch): finish-branch calls the skill when present.
 - **Order:** independent. tcs-helper without the new tcs-workflow behaves as "not installed" (the skill call fails) and keeps today's behaviour plus the one sentence.
-- **Configuration:** optional `[tcs] pre_pr_review_paths_add` / `pre_pr_review_paths_remove` (TOML arrays of strings) in `.claude/startup.toml` or `~/.claude/startup.toml`. Per key, the repo file's array replaces the global one (no merge); a key absent in the repo file falls back to the global file. The repo file is read **as it is at the base commit** (`git show <base>:.claude/startup.toml`), never from the branch under review: like the script itself (ADR-4), a change must not weaken its own pass 2, so a config change on a branch takes effect after it merges. A new file is also treated as executable when it replaces a non-regular file (status `T`, old mode not `100644`/`100755`).
+- **Configuration:** optional `[tcs] pre_pr_review_paths_add` / `pre_pr_review_paths_remove` (TOML arrays of strings) in `.claude/startup.toml` or `~/.claude/startup.toml`. Per key, the repo file's array replaces the global one (no merge); a key absent in the repo file falls back to the global file. Any failure in either file (unreadable, TOML error, wrong shape, invalid glob) ignores the whole config and the defaults apply (reasons under Error Handling). The repo file is read **as it is at the base commit** (`git show <base>:.claude/startup.toml`), never from the branch under review: like the script itself (ADR-4), a change must not weaken its own pass 2, so a config change on a branch takes effect after it merges. A new file is also treated as executable when it replaces a non-regular file (status `T`, old mode not `100644`/`100755`).
 - **Testing an unpushed change:** copy the skill, the agent and the script into the plugin cache and the marketplace (CLAUDE.md procedure); the project copy is never executed (ADR-4).
 
 ## Cross-Cutting Concepts
@@ -883,7 +901,7 @@ stateDiagram-v2
   - User confirmed: Yes (2027-01-01)
 
 - [x] ADR-7 Globs in the PR reviewer's dialect (glob.js) via a small Python matcher; config keys `pre_pr_review_paths_add` / `pre_pr_review_paths_remove` as TOML arrays read with `tomllib`.
-  - Rationale: the default list means the same as the reviewer's `executablePaths`; `fnmatch` lets `*` cross `/`.
+  - Rationale: the default list means the same as the reviewer's `executablePaths`; `fnmatch` lets `*` cross `/`. As in glob.js, `dir/**` also covers `dir` itself, and matching folds case per character (ß/ss, İ/i̇ are one name).
   - Trade-offs: about 40 lines of matcher plus tests.
   - User confirmed: Yes (2027-01-01)
 
@@ -912,7 +930,7 @@ stateDiagram-v2
 - **Correctness of rules:** every verdict.js rule, every glob.js rule in the reviewer's header and every CLI refusal has a pytest case; `./scripts/dev/test.sh` passes with 0 new failures.
 - **Review quality (evals, by hand, opus):** each of the 4 historic cases returns `changes` with a non-info finding on the reviewer's file and an llm-graded match of the main problem in at least 2 of 3 runs; at least 4 of 5 clean cases return `approve` with no finding above `info` in at least 2 of 3 runs; the ablation (adversarial questions removed) passes at least 1 run fewer of 3 on each of #392, #394 and #375. The loop skill has no eval of its own (recorded exception, ADR-11).
 - **Budget:** each changed `SKILL.md` body ≤ 17,000 bytes; `implement-incremental` stays under it after the one-line change.
-- **Security:** the agent's tools are exactly `Read, Grep, Glob`; no `memory:`; the skill never runs a project copy of the script (contract test on the lookup text); the summary block never contains "approved".
+- **Security:** the agent's tools are exactly `Read, Grep, Glob`; no `memory:`; the skill never runs a project copy of the script (contract test on the lookup text); the script's own summary wording never contains "approved" (a model-supplied title or reason appears only as quoted text).
 - **Cost:** a round costs one opus dispatch, two when pass 2 applies; the eval suite runs under `--max-cost-usd 20`.
 
 ## Acceptance Criteria
@@ -944,7 +962,7 @@ stateDiagram-v2
 - [ ] IF the diff from the base is empty, THEN `init` SHALL refuse with `reason=empty_diff` and the route SHALL report there is nothing to open a PR for (F4 AC7).
 
 **F5 PR description**
-- [ ] THE summary block SHALL state rounds, whether pass 2 ran, rejected findings with reasons, and open findings (F5 AC1), SHALL say the PR reviewer still decides and SHALL never contain "approved" (F5 AC2).
+- [ ] THE summary block SHALL state rounds, whether pass 2 ran, rejected findings with reasons, and open findings (F5 AC1), SHALL say the PR reviewer still decides and its own wording SHALL never contain "approved"; a model-supplied title or reason appears only as quoted text (F5 AC2).
 - [ ] WHERE the review was skipped (skill unavailable, script not found, init refused and the owner chose to open), THE body SHALL say the pre-PR review did not run and why (F5 AC3).
 - [ ] IF the script is not found, THEN the skill SHALL still open the PR in every route (ADR-9).
 

@@ -53,6 +53,8 @@
 | 2027-01-01 | T1.2 spec review FAIL (Extra: to_dict/from_dict) overridden | The implementer brief asked for data classes T1.4 can build from the state JSON; the reviewer saw only the task text. Moving the serialization to T1.4 would be churn; recorded as a deliberate deviation |
 | 2027-01-01 | T1.3 code review FAIL: repo config read from the branch, type change to executable not new | Fixed in f15aa90b: repo config read at the base commit (SDD Deployment View updated, same reasoning as ADR-4); non-regular old mode counts as new |
 | 2027-01-01 | Model escalation: T1.3 opus → opus@max | Trigger: second review FAIL |
+| 2027-01-01 | Phase 1 drift: 4 Contradicts, 8 Extra, 7 Scope Creep, 3 Missing | Owner chose as proposed: code fixed C2 (usable-pass check shared), C4 (yolo Target = troubleshooting.md), S5 (no_title), tests M1-M3, quoted model text in the summary (cf3f2591); spec updated for C1, C3, E1-E8, S1-S7 |
+| 2027-01-01 | Phase 1 complete | Rules script: globs, verdict, paths, state and CLI; suite gate green (6619 pytest at a0685053, full suite again at cf3f2591) |
 
 ## Context
 

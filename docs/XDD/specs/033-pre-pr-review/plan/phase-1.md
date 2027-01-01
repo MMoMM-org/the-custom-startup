@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: The rules script"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 1
 ---
@@ -14,12 +14,12 @@ phase: 1
 **Specification References**:
 - `[ref: SDD/Constraints; lines: 74-80]` — CON-3 dirty = tracked changes only
 - `[ref: SDD/Data Storage Changes; lines: 380-396]` — the self-ignoring state folder and its files
-- `[ref: SDD/Internal API Changes; lines: 400-472]` — C3 CLI: commands, output lines, exit codes
-- `[ref: SDD/Application Data Models; lines: 554-583]` — ReviewState, Round, PassResult, Finding, Rejection
-- `[ref: SDD/Implementation Examples; lines: 606-701]` — path rule and default list with walkthrough, verdict combination, summary block, tests
-- `[ref: SDD/Deployment View; lines: 781-788]` — config semantics (repo array replaces global per key)
-- `[ref: SDD/Error Handling; lines: 753-761]`
-- `[ref: SDD/Implementation Gotchas; lines: 964-976]`
+- `[ref: SDD/Internal API Changes; lines: 400-495]` — C3 CLI: commands, output lines, exit codes
+- `[ref: SDD/Application Data Models; lines: 577-607]` — ReviewState, Round, PassResult, Finding, Rejection
+- `[ref: SDD/Implementation Examples; lines: 630-726]` — path rule and default list with walkthrough, verdict combination, summary block, tests
+- `[ref: SDD/Deployment View; lines: 806-813]` — config semantics (repo array replaces global per key)
+- `[ref: SDD/Error Handling; lines: 778-786]`
+- `[ref: SDD/Implementation Gotchas; lines: 989-1001]`
 - `[ref: research.md/§2, §6]`
 - Mirrored code (read-only): `~/Kouzou/pr-reviewer/job/verdict.js`, `job/secondpass.js`, `job/glob.js`, `job/pregates.js` (L5, L46, L135, L223), `runner/runner.js` (L53-98)
 - Repo patterns: `plugins/tcs-git-helpers/templates/githooks/lib-harness.sh` (L205-262), `plugins/tcs-helper/scripts/lib/checkpoint.py` (L41-53), `plugins/tcs-workflow/skills/xdd-meta/spec.py`, `tests/test_spec_tier.py`
@@ -60,11 +60,11 @@ Delivers `plugins/tcs-workflow/skills/pre-pr-review/pre_pr_review.py` with `pre_
 
   1. Prime: `lib-harness.sh` L205-262 (diff-tree records), `secondpass.js`, `pregates.js` (L46, L135, L223), `checkpoint.py` L41-53 (bytes, surrogateescape, timeout); SDD default list and walkthrough table; Deployment View config semantics.
   2. Test: `tests/test_pre_pr_review_paths.py` with temp git repos (`git -C`, `GIT_CONFIG_GLOBAL=/dev/null`, `XDG_CONFIG_HOME` to a missing dir): every row of the SDD walkthrough table; a rename checked under both names; a new file with mode 100755 outside the list → pass 2; a mode field that is not six octal digits → executable; a mode change on an existing file only → by path; a path with a newline or non-UTF-8 byte parsed and escaped on output; pre-gates: 1501 diff lines (additions + deletions), 51 files, a 200 001-byte file, a binary file, a NUL byte in an added line → unreviewable with the right `<which>`; config: repo file adds a pattern, global file removes one, the repo array replaces the global one per key, a key missing in the repo falls back to global; TOML error, unreadable file, non-list value, `tomllib` missing (monkeypatched ImportError) → default list and `config=ignored:<reason>`; a removed pattern that is not in the default is ignored.
-  3. Implement: `pre_pr_review_lib/paths.py` with `changed_entries(root, base, head)`, `DEFAULT_PATTERNS`, `load_config(root)`, `effective_patterns(config)`, `needs_pass2(entries, patterns)`, `unreviewable(root, base, head, entries)`.
+  3. Implement: `pre_pr_review_lib/paths.py` with `changed_entries(root, base, head)`, `DEFAULT_PATTERNS`, `load_config(root, base, home=None)`, `effective_patterns(config)`, `pass2_paths(entries, patterns)`, `needs_pass2(entries, patterns)`, `unreviewable(root, base, head, entries)`.
   4. Validate: tests pass; git runs with `LC_ALL=C`, `GIT_NO_LAZY_FETCH=1`, list argv, a timeout and stdin closed.
-  5. Success: `[ref: PRD/F2 AC1-AC6]`; `[ref: SDD/Implementation Examples; lines: 608-648]`
+  5. Success: `[ref: PRD/F2 AC1-AC6]`; `[ref: SDD/Implementation Examples; lines: 632-672]`
 
-- [ ] **T1.4 State and the command-line interface** `[activity: backend-api]`
+- [x] **T1.4 State and the command-line interface** `[activity: backend-api]`
 
   1. Prime: SDD C3 CLI, data models, summary block example, test examples, Error Handling; `tests/test_dispatch_detection.py` L321-335 and `tests/test_agents_md_tree.py` L62-69 (skill count and names).
   2. Test: `tests/test_pre_pr_review_cli.py` runs the script as a subprocess against temp repos with an `origin` remote:
@@ -77,8 +77,8 @@ Delivers `plugins/tcs-workflow/skills/pre-pr-review/pre_pr_review.py` with `pre_
      - `yolo-log` appends one memory-add entry per open finding; `clear` removes the folder; usage errors and missing state exit 64; state survives between processes.
   3. Implement: `pre_pr_review_lib/state.py` and `pre_pr_review.py` (shebang, mode 755, plugin root from `__file__`), commands and exit codes as in the SDD. In the same task, name the new skill in `AGENTS.md` and raise the skill count 23 → 24 in `AGENTS.md`, `docs/reference/skills.md` and `docs/reference/plugins.md` (as an internal skill called by three routes), so the suite gate holds.
   4. Validate: tests pass; `./scripts/dev/test.sh` shows no regression against the baseline.
-  5. Success: `[ref: PRD/F1 AC6, AC8; F3 AC3-AC6; F4 AC7; F5 AC1-AC3; F6 AC3]`; `[ref: SDD/Internal API Changes; lines: 400-472]`
+  5. Success: `[ref: PRD/F1 AC6, AC8; F3 AC3-AC6; F4 AC7; F5 AC1-AC3; F6 AC3]`; `[ref: SDD/Internal API Changes; lines: 400-495]`
 
-- [ ] **T1.5 Phase Validation** `[activity: validate]`
+- [x] **T1.5 Phase Validation** `[activity: validate]`
 
   - Run all Phase 1 tests and the suite gate. Check the script against the SDD CLI, data models and error handling; every refusal has a test; nothing outside the standard library.
