@@ -119,7 +119,7 @@ The session can do what the PR reviewer cannot: reproduce a finding with a faili
 #### Feature 2: A path rule decides the adversarial pass
 - **User Story:** As a plugin user, I want a fixed rule, not the model, to decide when the adversarial pass runs, with a default I can adjust per repo, so that executable changes are never waved through and docs changes never pay for it.
 - **Acceptance Criteria:**
-  - [ ] Given a changed path that matches the default list (shell and Python scripts, hook and script directories, CI workflows, and skill, agent and command Markdown that tells an agent to run commands), When the rule is applied, Then the adversarial pass runs
+  - [ ] Given a changed path that matches the default list (shell and Python scripts, hook and script directories, CI workflows, and all Markdown under `skills/`, `agents/` and `commands/`, since skill text tells an agent what to run), When the rule is applied, Then the adversarial pass runs
   - [ ] Given a change whose paths all fall outside the list (for example only `docs/**` and root-level Markdown), When the rule is applied, Then the adversarial pass does not run
   - [ ] Given a renamed file, When the rule is applied, Then both the old and the new path are checked
   - [ ] Given a new file that is executable from its first commit, When the rule is applied, Then the adversarial pass runs even if its path is not on the list
@@ -157,10 +157,10 @@ The session can do what the PR reviewer cannot: reproduce a finding with a faili
 #### Feature 6: Eval cases prove the review finds what the PR reviewer found
 - **User Story:** As the repo owner, I want evals built from real reviewer findings, so that I can see the review catches them and does not reject good changes.
 - **Acceptance Criteria:**
-  - [ ] Given the first reviewed diffs of #392, #375, #378 and #394, When the review runs on each, Then it returns `changes` and reports the PR reviewer's main finding (same file and the same problem)
-  - [ ] Given the diffs of PRs the PR reviewer approved at once (#380, #391, #360, #362, #396), When the review runs on each, Then it returns `approve` in most runs
+  - [ ] Given the first reviewed diffs of #392, #375, #378 and #394, When the review runs on each, Then it returns `changes` and reports the PR reviewer's main finding (same file and the same problem) in at least 2 of 3 runs
+  - [ ] Given the diffs of PRs the PR reviewer approved at once (#380, #391, #360, #362, #396), When the review runs on each, Then at least 4 of the 5 return `approve` with no finding above `info` in at least 2 of 3 runs
   - [ ] Given the eval suite, When the round limit and a rejected finding are exercised, Then tests or evals show the loop stops after the third round and a rejected finding reaches the PR description
-  - [ ] Given a weakened review (the adversarial questions removed), When the evals are re-run, Then the score drops, proving the cases measure the review
+  - [ ] Given a weakened review (the adversarial questions removed), When the evals are re-run, Then it passes at least 1 run fewer of 3 on each of #392, #394 and #375, proving the cases measure the review
 
 ### Should Have Features
 
@@ -196,7 +196,7 @@ The session can do what the PR reviewer cannot: reproduce a finding with a faili
 **Business Rules:**
 - Rule 1: A round always reviews the whole diff from the base, never just the fix.
 - Rule 2: A rejected finding counts as settled for the verdict only when its reason is recorded; it is listed in the PR description.
-- Rule 3: A rejected finding that the next round reports again, with no new argument, stays rejected and is not re-fixed.
+- Rule 3: A rejected finding that the next round reports again, with no new argument (no new file, line or input beyond the rejected one), stays rejected and is not re-fixed; the session records that judgement explicitly.
 - Rule 4: Three rounds is the limit; a round is one review of the whole diff.
 - Rule 5: A pre-PR result is never called an approval anywhere.
 
