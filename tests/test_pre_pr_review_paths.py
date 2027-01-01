@@ -29,6 +29,7 @@ from pre_pr_review_lib.paths import (  # noqa: E402
     Config,
     changed_entries,
     effective_patterns,
+    escape_field,
     escape_path,
     load_config,
     needs_pass2,
@@ -285,6 +286,12 @@ def test_escape_path_keeps_printable_unicode_and_escapes_controls():
     assert escape_path("docs/Über.md") == "docs/Über.md"
     assert escape_path("a\\b") == "a\\x5cb"
     assert escape_path("a\u0085b\u202eb\x7f") == "a\\xc2\\x85b\\xe2\\x80\\xaeb\\x7f"
+
+
+def test_escape_field_also_escapes_the_separator():
+    assert escape_field("a b=c") == "a b\\x3dc"
+    assert escape_field("x\\=\n") == "x\\x5c\\x3d\\x0a"
+    assert "=" not in escape_field("line=1 severity=info")
 
 
 def test_parse_raw_reads_records_and_refuses_a_broken_stream():

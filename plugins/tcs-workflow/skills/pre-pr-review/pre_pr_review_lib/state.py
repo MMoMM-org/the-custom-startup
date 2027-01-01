@@ -25,7 +25,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .paths import ChangedEntry, escape_path
+from .paths import ChangedEntry, escape_field, escape_path
 from .verdict import (
     Finding,
     PassResult,
@@ -39,8 +39,9 @@ from .verdict import (
 
 __all__ = [
     "CANDIDATE_LINE_DISTANCE", "DELIMITER_DRAWS", "ROUND_LIMIT", "ROUTES", "STATE_DIR_NAME", "TEST_RESULTS",
-    "ReviewState", "Round", "StateError", "assign_ids", "build_input", "candidates", "choose_delimiter",
-    "draw_token", "load", "prepare_dir", "remove_dir", "round_findings", "save", "skipped_text",
+    "ReviewState", "Round", "StateError", "assign_ids", "atomic_write", "build_input", "candidates",
+    "choose_delimiter", "draw_token", "load", "one_line", "prepare_dir", "remove_dir", "round_findings",
+    "save", "skipped_text",
     "state_dir", "summary_text", "yolo_entries",
 ]
 
@@ -188,7 +189,7 @@ def prepare_dir(root, reset: bool) -> Path:
                 shutil.rmtree(child)
             else:
                 child.unlink()
-    _atomic_write(folder / ".gitignore", "*\n")
+    atomic_write(folder / ".gitignore", "*\n")
     return folder
 
 
@@ -202,7 +203,7 @@ def remove_dir(root) -> bool:
     return True
 
 
-def _atomic_write(target: Path, text: str) -> None:
+def atomic_write(target: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-", suffix=".part")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
@@ -238,7 +239,7 @@ def save(root, state: ReviewState) -> None:
     folder = state_dir(root)
     _check_dir(folder)
     # ASCII: a path undecodable as UTF-8 holds lone surrogates, which only the \u escape survives.
-    _atomic_write(folder / STATE_FILE, json.dumps(state.to_dict(), indent=2, ensure_ascii=True) + "\n")
+    atomic_write(folder / STATE_FILE, json.dumps(state.to_dict(), indent=2, ensure_ascii=True) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -351,8 +352,11 @@ def _where(finding: Finding) -> str:
     return f"{path}:{finding.line}" if finding.line is not None else path
 
 
-def _one_line(text: str) -> str:
-    return escape_path(" ".join(text.split("\n")))
+def one_line(text: str, field: bool = False) -> str:
+    """The text on one line, escaped; with `field`, also safe as the value of
+    one field among several on a `key=value` line (`escape_field`)."""
+    joined = " ".join(text.split("\n"))
+    return escape_field(joined) if field else escape_path(joined)
 
 
 def _why_unreviewed(rnd: Round) -> list[str]:
@@ -362,17 +366,23 @@ def _why_unreviewed(rnd: Round) -> list[str]:
         if result is None:
             reasons.append(f"pass {key} was not recorded")
         elif not result.valid or result.verdict not in ("approve", "changes"):
-            error = f" ({_one_line(result.error)})" if result.error else ""
+            error = f" ({one_line(result.error)})" if result.error else ""
             reasons.append(f"pass {key} returned no valid reply{error}")
     return reasons
 
 
-def summary_text(state: ReviewState, yolo: bool = False) -> str:
-    """The "Pre-PR review" block for the PR body. Never "approved" or "approval"."""
+def summary_text(state: ReviewState, yolo: bool = False, head: str | None = None) -> str:
+    """The "Pre-PR review" block for the PR body. Never "approved" or "approval".
+    With `head` (the current HEAD) differing from the last round's, the round
+    no longer covers the code: the block says so and lists no findings."""
     rnd = state.last_round()
     lines = ["## Pre-PR review", ""]
     if rnd is None:
         lines += [f"Self-review did not complete: no round was run; {STILL_DECIDES}.", ""]
+        return "\n".join(lines)
+    if head is not None and head != rnd.head:
+        lines += [f"Self-review did not complete: HEAD moved after round {rnd.n}. The PR reviewer still decides.",
+                  "", f"- Rounds: {len(state.rounds)}", ""]
         return "\n".join(lines)
 
     verdict, open_ = evaluate(state, rnd)
@@ -401,7 +411,7 @@ def summary_text(state: ReviewState, yolo: bool = False) -> str:
         mark = " (open, not fixed)" if yolo else ""
         for finding in open_:
             lines.append(f"  - {finding.id} {finding.severity} `{_where(finding)}` — "
-                         f"\"{_one_line(finding.title)}\"{mark}")
+                         f"\"{one_line(finding.title)}\"{mark}")
 
     index = state.finding_index()
     roots = [r for r in state.rejections if r.same_as is None]
@@ -414,8 +424,8 @@ def summary_text(state: ReviewState, yolo: bool = False) -> str:
             finding = entry[0]
             carried = _carried_from(state, rejection.id)
             tail = "".join(f" (round {c.round}: same finding, same reason)" for c in carried)
-            lines.append(f"  - {finding.id} `{_where(finding)}` — \"{_one_line(finding.title)}\": "
-                         f"{_one_line(rejection.reason)}{tail}")
+            lines.append(f"  - {finding.id} `{_where(finding)}` — \"{one_line(finding.title)}\": "
+                         f"{one_line(rejection.reason)}{tail}")
     lines.append("")
     return "\n".join(lines)
 
@@ -434,7 +444,7 @@ def skipped_text(reason: str) -> str:
     return "\n".join([
         "## Pre-PR review",
         "",
-        f"Pre-PR review did not run: {_one_line(reason.strip())}. The PR reviewer still decides.",
+        f"Pre-PR review did not run: {one_line(reason.strip())}. The PR reviewer still decides.",
         "",
     ])
 
@@ -450,7 +460,7 @@ def yolo_entries(state: ReviewState, today: str) -> list[str]:
         entries.append(
             f"- [ ] **Target:** `{_where(finding)}`\n"
             f"  Pre-PR review {finding.id} ({finding.severity}) on branch `{escape_path(state.branch)}` "
-            f"was open when the PR was opened: {_one_line(finding.title)} — {_one_line(finding.detail)}\n"
+            f"was open when the PR was opened: {one_line(finding.title)} — {one_line(finding.detail)}\n"
             f"  *({today})*\n"
         )
     return entries

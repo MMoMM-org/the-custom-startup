@@ -8,7 +8,9 @@ skipped-note, clear. Every command prints `key=value` lines, one per fact
 (summary and skipped-note print a Markdown block), and exits 0 on success,
 2 on a refusal the skill must act on (with `reason=`), 3 when a round is not
 reviewed, 64 on a usage error or missing state. Paths and model text in the
-output are escaped (`\\xNN` for control and non-UTF-8 bytes).
+output are escaped (`\\xNN` for control and non-UTF-8 bytes); on a line with
+several fields (`finding=`, `candidate=`) a free-text value also has `=` as
+`\\x3d`, so every `=` on such a line is a separator.
 
 Run from the installed plugin, never from the checkout under review (ADR-4).
 Standard library only; Python 3.11+.
@@ -26,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 from pre_pr_review_lib import paths, state  # noqa: E402
-from pre_pr_review_lib.paths import GitError, escape_path  # noqa: E402
+from pre_pr_review_lib.paths import GitError, escape_field, escape_path  # noqa: E402
 from pre_pr_review_lib.verdict import PassResult, Rejection, parse_reply  # noqa: E402
 
 EXIT_OK = 0
@@ -231,7 +233,7 @@ def cmd_round(args) -> int:
     text = state.build_input(token, title, body, st.base, head, files, diff)
     data = text.encode("utf-8", "surrogateescape")
     input_path = folder / f"round-{n}.input.md"
-    state._atomic_write(input_path, text)
+    state.atomic_write(input_path, text)
     if replace:
         for key in ("1", "2"):
             stale = folder / f"round-{n}-pass-{key}.json"
@@ -291,10 +293,10 @@ def cmd_record(args) -> int:
     out("findings", len(result.findings))
     for f in result.findings:
         line = f.line if f.line is not None else "-"
-        print(f"finding={f.id} severity={f.severity} path={escape_path(f.path)} line={line} "
-              f"title={state._one_line(f.title)}")
+        print(f"finding={escape_field(f.id)} severity={escape_field(f.severity)} path={escape_field(f.path)} "
+              f"line={line} title={state.one_line(f.title, field=True)}")
     for new_id, earlier in state.candidates(st, rnd.n, result.findings):
-        print(f"candidate={new_id} same_as_maybe={earlier}")
+        print(f"candidate={escape_field(new_id)} same_as_maybe={escape_field(earlier)}")
     return EXIT_OK
 
 
@@ -362,8 +364,52 @@ def cmd_verdict(args) -> int:
 def cmd_summary(args) -> int:
     root = need_root()
     st = need_state(root)
-    sys.stdout.write(state.summary_text(st, yolo=args.yolo))
+    sys.stdout.write(state.summary_text(st, yolo=args.yolo, head=head_of(root)))
     return EXIT_OK
+
+
+def _log_target(root: Path) -> Path:
+    """The YOLO log under `root`, its missing folders created as real ones.
+    A branch can commit `docs`, a folder below it or the log itself as a
+    symlink (or as a file where a folder belongs): refuse, never follow it."""
+    current = Path(root)
+    parts = YOLO_LOG.parts
+    try:
+        for depth, part in enumerate(parts, start=1):
+            current = current / part
+            last = depth == len(parts)
+            if current.is_symlink():
+                raise Refused("state_path")
+            if not current.exists():
+                if not last:
+                    current.mkdir()
+                continue
+            if (last and not current.is_file()) or (not last and not current.is_dir()):
+                raise Refused("state_path")
+        if not current.resolve().is_relative_to(Path(root).resolve()):
+            raise Refused("state_path")
+    except OSError:
+        raise Refused("yolo_log") from None
+    return current
+
+
+def _append_log(target: Path, text: str) -> None:
+    try:
+        fd = os.open(target, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    except OSError:
+        raise Refused("yolo_log") from None
+    with os.fdopen(fd, "r+b") as handle:
+        try:
+            existing = handle.read().decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused("yolo_log") from None
+        except OSError:
+            raise Refused("yolo_log") from None
+        prefix = "\n" if existing and not existing.endswith("\n") else ""
+        try:
+            handle.write((prefix + text).encode("utf-8"))
+        except OSError:
+            raise Refused("yolo_log") from None
 
 
 def cmd_yolo_log(args) -> int:
@@ -371,12 +417,7 @@ def cmd_yolo_log(args) -> int:
     st = need_state(root)
     entries = state.yolo_entries(st, datetime.date.today().isoformat())
     if entries:
-        target = root / YOLO_LOG
-        target.parent.mkdir(parents=True, exist_ok=True)
-        existing = target.read_text(encoding="utf-8") if target.is_file() else ""
-        prefix = "\n" if existing and not existing.endswith("\n") else ""
-        with open(target, "a", encoding="utf-8") as handle:
-            handle.write(prefix + "".join(entries))
+        _append_log(_log_target(root), "".join(entries))
     out("logged", len(entries))
     out("file", escape_path(str(YOLO_LOG)))
     return EXIT_OK

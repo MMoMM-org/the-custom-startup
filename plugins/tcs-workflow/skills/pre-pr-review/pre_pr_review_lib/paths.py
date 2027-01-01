@@ -40,7 +40,7 @@ from .globs import compile_glob, normalise_path
 
 __all__ = [
     "ChangedEntry", "Config", "DEFAULT_PATTERNS", "GitError",
-    "changed_entries", "effective_patterns", "escape_path", "load_config",
+    "changed_entries", "effective_patterns", "escape_field", "escape_path", "load_config",
     "needs_pass2", "parse_raw", "pass2_paths", "unreviewable",
 ]
 
@@ -165,6 +165,13 @@ def escape_path(path: str) -> str:
         else:
             out.append(char)
     return "".join(out)
+
+
+def escape_field(text: str) -> str:
+    """`escape_path`, and `=` as `\\x3d`: the value safe inside a line that
+    holds several `key=value` fields, where every `=` left is a separator. Text
+    from the reviewer's reply can then never forge another key."""
+    return escape_path(text).replace("=", "\\x3d")
 
 
 # ---------------------------------------------------------------------------
