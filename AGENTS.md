@@ -17,6 +17,8 @@ the-custom-startup/
 │   │   ├── .claude-plugin/       # Plugin manifest (plugin.json)
 │   │   ├── agents/               # Review and TDD gates the implement loop dispatches:
 │   │   │                         #   spec-compliance-reviewer, code-quality-reviewer, tdd-guardian
+│   │   │                         # pre-pr-reviewer: dispatched by pre-pr-review, one
+│   │   │                         #   JSON verdict per pass
 │   │   ├── skills/               # 24 skills (user-invocable + autonomous)
 │   │   │                         # Core: analyze, brainstorm, constitution, debug,
 │   │   │                         #   document, guide, implement, parallel-agents, pickup,
