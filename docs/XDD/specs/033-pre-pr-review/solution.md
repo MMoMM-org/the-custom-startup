@@ -397,7 +397,7 @@ Concurrency: one review per worktree is assumed, not enforced (Cross-Component B
 
 #### Internal API Changes
 
-**C3 CLI** — `python3 <plugin>/skills/pre-pr-review/pre_pr_review.py <command> [options]`. Every command prints `key=value` lines, one per fact, and exits 0 on success, 2 on a refusal the skill must act on, 3 when a round is not reviewed, 64 on usage errors. Paths in output are escaped (`\xNN` for control and non-UTF-8 bytes).
+**C3 CLI** — `python3 <plugin>/skills/pre-pr-review/pre_pr_review.py <command> [options]`. Every command prints `key=value` lines, one per fact, and exits 0 on success, 2 on a refusal the skill must act on, 3 when a round is not reviewed, 64 on usage errors. Paths in output are escaped (`\xNN` for control and non-UTF-8 bytes). On lines with several fields (`finding=`, `candidate=`) every value also has `=` escaped as `\x3d`, so a path or title from the reviewer's reply cannot forge another key; a parser splits on ` <known key>=`.
 
 ```yaml
 init:
@@ -442,7 +442,6 @@ carry:
         copy the reason, link the ids.
 
 verdict:
-  options: [--round N]
   options: [--round N]   (default: the last round)
   prints: [verdict=approve|changes|unreviewed, round=<N>, head=<sha40>, open=<n>, rejected=<n>, pass2=yes|no]
   rules: unreviewed if any dispatched pass is missing or invalid, or pass 2 required and not recorded;
@@ -461,13 +460,16 @@ verdict:
 summary:
   options: [--yolo]
   prints: the "Pre-PR review" Markdown block for the PR body (see Implementation Examples); when the last
-          verdict is unreviewed it says "Self-review did not complete" and why; --yolo marks open findings
-          "open, not fixed".
+          verdict is unreviewed it says "Self-review did not complete" and why; when HEAD moved after the last
+          round it prints only "Self-review did not complete: HEAD moved after round N. The PR reviewer still
+          decides." and the round count; --yolo marks open findings "open, not fixed".
   exit: 0 | 64 (no state)
 yolo-log:
   does: append one entry per open finding to docs/ai/memory/yolo-review.md (memory-add format); run after
-        the PR exists, so the reviewed tree never contains it.
-  exit: 0 | 64 (no state)
+        the PR exists, so the reviewed tree never contains it. The log and its parents must be real directories
+        and a regular file below the repo root (no symlink, opened with O_NOFOLLOW).
+  exit: 0 | 2 (reason=state_path — a symlink or non-directory on the way; reason=yolo_log — unreadable or
+        non-UTF-8 existing log) | 64 (no state)
 skipped-note:
   prints: the one-paragraph "Pre-PR review did not run: <reason>" block for a PR opened without review.
   exit: 0
