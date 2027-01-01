@@ -788,7 +788,7 @@ No runtime deployment. Ships through the marketplace:
 - **tcs-workflow 4.5.0** (minor): new skill, agent, script, evals; route changes in the two implement loops; xdd-sdd/xdd-plan items.
 - **tcs-helper 4.10.3** (patch): finish-branch calls the skill when present.
 - **Order:** independent. tcs-helper without the new tcs-workflow behaves as "not installed" (the skill call fails) and keeps today's behaviour plus the one sentence.
-- **Configuration:** optional `[tcs] pre_pr_review_paths_add` / `pre_pr_review_paths_remove` (TOML arrays of strings) in `.claude/startup.toml` or `~/.claude/startup.toml`. Per key, the repo file's array replaces the global one (no merge); a key absent in the repo file falls back to the global file.
+- **Configuration:** optional `[tcs] pre_pr_review_paths_add` / `pre_pr_review_paths_remove` (TOML arrays of strings) in `.claude/startup.toml` or `~/.claude/startup.toml`. Per key, the repo file's array replaces the global one (no merge); a key absent in the repo file falls back to the global file. The repo file is read **as it is at the base commit** (`git show <base>:.claude/startup.toml`), never from the branch under review: like the script itself (ADR-4), a change must not weaken its own pass 2, so a config change on a branch takes effect after it merges. A new file is also treated as executable when it replaces a non-regular file (status `T`, old mode not `100644`/`100755`).
 - **Testing an unpushed change:** copy the skill, the agent and the script into the plugin cache and the marketplace (CLAUDE.md procedure); the project copy is never executed (ADR-4).
 
 ## Cross-Cutting Concepts

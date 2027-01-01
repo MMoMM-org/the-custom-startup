@@ -56,7 +56,7 @@ Delivers `plugins/tcs-workflow/skills/pre-pr-review/pre_pr_review.py` with `pre_
   4. Validate: tests pass; each verdict.js rule has a named test.
   5. Success: `[ref: PRD/F1 AC4, AC5, AC8]`; an approval can only come from valid passes with nothing open `[ref: SDD/ADR-3]`
 
-- [ ] **T1.3 Changed paths, pre-gates, the pass-2 rule and the config** `[activity: backend-api]`
+- [x] **T1.3 Changed paths, pre-gates, the pass-2 rule and the config** `[activity: backend-api]`
 
   1. Prime: `lib-harness.sh` L205-262 (diff-tree records), `secondpass.js`, `pregates.js` (L46, L135, L223), `checkpoint.py` L41-53 (bytes, surrogateescape, timeout); SDD default list and walkthrough table; Deployment View config semantics.
   2. Test: `tests/test_pre_pr_review_paths.py` with temp git repos (`git -C`, `GIT_CONFIG_GLOBAL=/dev/null`, `XDG_CONFIG_HOME` to a missing dir): every row of the SDD walkthrough table; a rename checked under both names; a new file with mode 100755 outside the list → pass 2; a mode field that is not six octal digits → executable; a mode change on an existing file only → by path; a path with a newline or non-UTF-8 byte parsed and escaped on output; pre-gates: 1501 diff lines (additions + deletions), 51 files, a 200 001-byte file, a binary file, a NUL byte in an added line → unreviewable with the right `<which>`; config: repo file adds a pattern, global file removes one, the repo array replaces the global one per key, a key missing in the repo falls back to global; TOML error, unreadable file, non-list value, `tomllib` missing (monkeypatched ImportError) → default list and `config=ignored:<reason>`; a removed pattern that is not in the default is ignored.
