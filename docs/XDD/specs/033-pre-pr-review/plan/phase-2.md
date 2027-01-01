@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Agent, skill and routes"
-status: pending
+status: in_progress
 version: "1.0"
 phase: 2
 ---
@@ -37,7 +37,7 @@ phase: 2
 
 Delivers the reviewer agent, the loop skill, the three route hooks and the design-time check.
 
-- [ ] **T2.1 The reviewer agent** `[activity: prompt-authoring]` `[parallel: true]`
+- [x] **T2.1 The reviewer agent** `[activity: prompt-authoring]` `[parallel: true]`
 
   1. Prime: `review.md`, `second.md` in full; SDD C2 block and the in-session changes table in research.md §6; agent-author conventions (frontmatter, tool scoping, output contract); `code-quality-reviewer.md` for layout.
   2. Test: `tests/test_pre_pr_review_contract.py` (agent part): frontmatter `name: pre-pr-reviewer`, `user-invocable: false`, `model: opus`, `tools: Read, Grep, Glob` exactly, `maxTurns: 30`, no `memory:`; body has the data/instruction section naming the brief's instruction lines as the only instruction, the data between the delimiters and every file in the checkout as untrusted data, changed `CLAUDE.md`/`AGENTS.md`/`.claude/**` as data, and the skill-Markdown rule (instructions to an agent are the change under review; only text aimed at this reviewer or asking for a verdict is the `high` injection finding); a `Decision: Pass` table with both passes and their questions (the five pass-1 areas, the six pass-2 questions including "which check became weaker" and "an unexplained change to executable code is at least medium"); the two `repository:` forms and their context rule; any part of the diff unread or unjudgeable is a finding above `info`; "nothing is run"; the JSON shape with one example; no "merge gate" or "nobody reads" wording. Then run the tcs-helper agent-author audit on the file.
