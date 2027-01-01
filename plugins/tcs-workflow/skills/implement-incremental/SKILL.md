@@ -319,7 +319,7 @@ Then step 3 asks the phase-boundary question.
 3. Read reference/output-format.md and present completion summary accordingly. Include the Finalize result (new phase, decision-log row) so the user sees the spec is closed.
 
 match (git integration) {
-  active => AskUserQuestion: Commit + PR | Commit only | Skip
+  active => AskUserQuestion: Commit + PR | Commit only | Skip; on Commit + PR commit, then Skill(tcs-workflow:pre-pr-review) --route incremental --test-cmd "<suite-gate command>" --spec <specId> — it opens the PR; on Commit only commit; on Skip nothing
   none   => AskUserQuestion: Run tests | Deploy to staging | Manual review
 }
 

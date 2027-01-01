@@ -816,3 +816,151 @@ def test_fence_check_fails_without_its_rule():
 
 def test_description_does_not_say_the_brief_starts_with_delimiter():
     assert 'starts with "delimiter:"' not in _split()[0]
+
+
+# --- the three routes (spec 033, C4) ----------------------------------------------------
+
+PLUGINS = REPO_ROOT / "plugins"
+INCREMENTAL = PLUGINS / "tcs-workflow" / "skills" / "implement-incremental" / "SKILL.md"
+DIRECT = PLUGINS / "tcs-workflow" / "skills" / "implement-direct" / "SKILL.md"
+FINISH = PLUGINS / "tcs-helper" / "skills" / "finish-branch" / "SKILL.md"
+CALL = "Skill(tcs-workflow:pre-pr-review)"
+SKIPPED = "pre-PR review skipped: the pre-PR review skill is not available"
+
+
+def _route_body(path: Path) -> str:
+    return _split(path)[1]
+
+
+def _arms(body: str, step: int) -> list[str]:
+    """The `active =>` line of a workflow step, split into its arms (`; on <option> …`)."""
+    line = next((l for l in _step(step, body).splitlines() if l.strip().startswith("active =>")), "")
+    assert line, f"no active arm in step {step}"
+    return [a.strip() for a in line.split("; on ")]
+
+
+def check_pr_arm_calls_the_review(body: str, step: int, route: str) -> None:
+    arms = _arms(body, step)
+    assert "Commit + PR | Commit only | Skip" in arms[0]
+    pr = next((a for a in arms[1:] if a.startswith("Commit + PR")), "")
+    assert CALL in pr and f"--route {route}" in pr and "--test-cmd" in pr
+    assert "opens the PR" in pr
+    assert pr.index("commit") < pr.index(CALL), "commit before the review"
+    for other in ("Commit only", "Skip"):
+        arm = next((a for a in arms[1:] if a.startswith(other)), "")
+        assert arm and CALL not in arm, other
+    assert _step(step, body).count(CALL) == 1, "the review is called from the PR arm only"
+
+
+ROUTE_ARMS = [(INCREMENTAL, 7, "incremental"), (DIRECT, 5, "direct")]
+ROUTE_IDS = ["incremental", "direct"]
+
+
+@pytest.mark.parametrize(("path", "step", "route"), ROUTE_ARMS, ids=ROUTE_IDS)
+def test_commit_and_pr_calls_the_review(path, step, route):
+    check_pr_arm_calls_the_review(_route_body(path), step, route)
+
+
+@pytest.mark.parametrize(("path", "step", "route"), ROUTE_ARMS, ids=ROUTE_IDS)
+def test_pr_arm_check_fails_without_the_call(path, step, route):
+    mutated = _without_lines(_route_body(path), CALL)
+    with pytest.raises(AssertionError):
+        check_pr_arm_calls_the_review(mutated, step, route)
+
+
+@pytest.mark.parametrize(("path", "step", "route"), ROUTE_ARMS, ids=ROUTE_IDS)
+def test_no_git_arm_does_not_call_the_review(path, step, route):
+    none = next(l for l in _step(step, _route_body(path)).splitlines() if l.strip().startswith("none"))
+    assert CALL not in none
+
+
+def check_direct_never_names_only_the_per_task_chain(body: str) -> None:
+    never = _section("Constraints", body).split("**Never:**")[1]
+    item = _flat(next((l for l in never.splitlines() if "review chain" in l), ""))
+    assert "per-task review chain" in item
+    assert "single whole-diff pre-pr review" in item and "step 5" in item and "not that chain" in item
+
+
+def test_direct_never_list_keeps_the_per_task_chain_out():
+    check_direct_never_names_only_the_per_task_chain(_route_body(DIRECT))
+
+
+def test_direct_never_check_fails_without_its_rule():
+    mutated = _without_lines(_route_body(DIRECT), "review chain")
+    with pytest.raises(AssertionError):
+        check_direct_never_names_only_the_per_task_chain(mutated)
+
+
+def test_finish_branch_may_call_a_skill():
+    assert _frontmatter(FINISH).get("allowed-tools") == "Bash, AskUserQuestion, Skill"
+
+
+def _option(number: int, body: str) -> str:
+    m = re.search(rf"^#### Option {number} [^\n]*\n(.*?)(?=^#{{1,4}} )", body, re.S | re.M)
+    assert m, f"no option {number}"
+    return m.group(1)
+
+
+def check_option_2_reviews_first(body: str) -> None:
+    option = _option(2, body)
+    assert CALL in option and option.index(CALL) < option.find("git push"), "the review comes first"
+    call = next((l for l in option.splitlines() if "--route" in l), "")
+    assert "--route finish-branch" in call and "--test-cmd" in call
+    flat = _flat(option)
+    assert "yolo" in flat and "menu" in flat
+
+
+def check_option_2_takes_the_url_from_the_report(body: str) -> None:
+    flat = _flat(_option(2, body))
+    rule = next((s for s in flat.split("- ") if "pr=<url>" in s), "")
+    assert "pre_pr_review=" in flat and "keep the worktree" in flat
+    assert "pr created: {url}" in rule
+
+
+def check_option_2_pr_none_claims_no_pr(body: str) -> None:
+    flat = _flat(_option(2, body))
+    rule = next((s for s in flat.split("- ") if "pr=none" in s), "")
+    assert "never" in rule and "pr created" in rule and "what the skill reported" in rule
+
+
+def check_option_2_unavailable_skill(body: str) -> None:
+    option = _option(2, body)
+    assert f'"{SKIPPED}"' in option
+    flat = _flat(option)
+    rule = next((s for s in flat.split(". ") if "not available" in s and "say" in s), "")
+    assert "continue" in rule
+    create = next((l for l in option.splitlines() if "gh pr create" in l and "--body-file" in l), "")
+    assert "--fill" in create
+    append = next((l for l in option.splitlines() if SKIPPED in l and "printf" in l), "")
+    assert ">>" in append
+
+
+FINISH_CHECKS = [
+    (check_option_2_reviews_first, "--route finish-branch"),
+    (check_option_2_takes_the_url_from_the_report, "pr=<url>"),
+    (check_option_2_pr_none_claims_no_pr, "pr=none"),
+    (check_option_2_unavailable_skill, "printf"),
+]
+FINISH_IDS = [c.__name__ for c, _ in FINISH_CHECKS]
+
+
+@pytest.mark.parametrize(("check", "marker"), FINISH_CHECKS, ids=FINISH_IDS)
+def test_finish_branch_rule_holds(check, marker):
+    check(_route_body(FINISH))
+
+
+@pytest.mark.parametrize(("check", "marker"), FINISH_CHECKS, ids=FINISH_IDS)
+def test_finish_branch_check_fails_without_its_rule(check, marker):
+    mutated = _without_lines(_route_body(FINISH), marker)
+    with pytest.raises(AssertionError):
+        check(mutated)
+
+
+def test_the_yolo_jump_reaches_option_2():
+    yolo = _step(4, _route_body(FINISH))
+    assert "`YOLO_FINISH=pr`" in yolo and "jump to Option 2" in yolo
+
+
+@pytest.mark.parametrize("number", [1, 3])
+def test_merge_and_keep_do_not_call_the_review(number):
+    assert "pre-pr-review" not in _option(number, _route_body(FINISH))
