@@ -45,7 +45,7 @@ Delivers the reviewer agent, the loop skill, the three route hooks and the desig
   4. Validate: contract tests pass; `tests/test_agents_md_tree.py` passes; agent-author audit has no FAIL.
   5. Success: `[ref: PRD/F1 AC2, AC3, AC6, AC7]`; `[ref: SDD/Internal API Changes; lines: 474-512]`
 
-- [ ] **T2.2 The loop skill** `[activity: prompt-authoring]`
+- [x] **T2.2 The loop skill** `[activity: prompt-authoring]`
 
   1. Prime: SDD C1 block with the fallback table, Primary Flow, Error Handling, Complex Logic, UI guide; `security-baseline` L99-113 (cache lookup); suite-gate.md; PR template; git-skill forms for push and `gh pr create`; `memory-add` yolo-review format.
   2. Test: `tests/test_pre_pr_review_contract.py` (skill part):
