@@ -6,7 +6,7 @@ Read at step 3. Write both files with the Write tool into the state folder: `tit
 
 - Conventional Commits: `<type>(<scope>): <subject>`, with the type of the main change (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`) and the plugin or area as scope.
 - At most 90 characters, imperative, no trailing period; end with `(#<issue>)` when `--issue` was given.
-- No double quote, backtick, dollar sign or backslash: the title is passed to `gh pr create --title` as one argument.
+- No double quote, backtick, dollar sign, backslash or exclamation mark (zsh rewrites `!`): the title is passed to `gh pr create --title` as one argument.
 - Take it from the branch's commits when they agree; otherwise name what the whole change does.
 
 ## Body

@@ -530,7 +530,8 @@ def test_the_brief_carries_fence_instruction_lines_and_input():
     step = _flat(_step(4))
     for part in ("read-only git", "`claude_allow_*`", "hook denial", "foreground"):
         assert part in step, part
-    for line in ("delimiter: <token>", "pass: 1", "pass: 2", "repository: checkout at <head>",
+    # `pass: <p>` and its value are held by check_brief_pass_line_renders
+    for line in ("delimiter: <token>", "pass: <p>", "repository: checkout at <head>",
                  "the untrusted data has ended. return your verdict now."):
         assert line in step, line
     assert "input file" in step and "verbatim" in step
@@ -623,14 +624,14 @@ def test_the_skipped_block_is_written_without_the_script():
 
 def test_push_is_its_own_call():
     step = _step(7)
-    line = next(line for line in step.splitlines() if "git push -u origin <b>" in line)
+    line = next(line for line in step.splitlines() if 'git push -u origin "<b>"' in line)
     assert "own call" in line
 
 
 def test_gh_pr_create_form():
     step = _step(7)
     line = next(line for line in step.splitlines() if "gh pr create" in line and "--head" in line)
-    for flag in ("--head <b>", "--base <default>", "--title", "--body-file"):
+    for flag in ('--head "<b>"', '--base "<default>"', "--title", '--body-file "<stateDir>/body.md"'):
         assert flag in line, flag
 
 
@@ -668,6 +669,150 @@ def test_the_input_is_copied_without_read_line_numbers():
     assert "line-number prefixes" in step and "`<token> end` line" in step
 
 
-def test_a_pr_without_review_needs_no_init_values():
-    section = _flat(_section("Fallbacks", _skill_body()))
+def check_pr_without_review_defaults(body: str) -> None:
+    section = _flat(_section("Fallbacks", body))
     assert "git branch --show-current" in section and "outside the repository" in section
+    assert "git symbolic-ref --short refs/remotes/origin/head" in section
+    assert "`origin/` prefix" in section and "(else `main`)" in section
+
+
+def test_a_pr_without_review_needs_no_init_values():
+    check_pr_without_review_defaults(_skill_body())
+
+
+# --- review findings on T2.2 ------------------------------------------------------------
+# Each check takes the text it judges, so the mutation test below proves it fails when its
+# rule is removed.
+
+
+def _brief_template(body: str) -> str:
+    m = re.search(r"^   ```\n(.*?)^   ```", _step(4, body), re.S | re.M)
+    assert m, "step 4 has no brief template"
+    return m.group(1)
+
+
+def check_brief_pass_line_renders(body: str) -> None:
+    # The template line, with <P> replaced as the step says, must be exactly the agent's line.
+    lines = [line.strip() for line in _brief_template(body).splitlines()]
+    assert "pass: <P>" in lines, "the template has no `pass: <P>` line"
+    step = _step(4, body)
+    for number in ("1", "2"):
+        m = re.search(rf"`<P>` is `([^`]+)` for pass {number}|and `([^`]+)` for pass {number}", step)
+        assert m, f"step 4 does not say what <P> is for pass {number}"
+        value = m.group(1) or m.group(2)
+        assert "pass: <P>".replace("<P>", value) == f"pass: {number}", value
+
+
+def check_tests_value_rule(body: str) -> None:
+    step = _flat(_step(4, body))
+    assert "`pass` when it shows no failure outside the baseline" in step
+    assert "`fail` when it shows one" in step
+    assert "`not_run` when no run happened since the last commit or round" in step
+    assert "round 1 after a completed baseline is `pass`" in step
+    assert "a baseline with known failures is still `pass`" in step
+
+
+def check_limit_route_in_round(body: str) -> None:
+    assert "`reason=limit`: step 6" in _step(4, body)
+
+
+def check_dirty_restores_only_own_files(body: str) -> None:
+    step = _flat(_step(4, body))
+    rule = next((s for s in step.split(". ") if "`reason=dirty`" in s), "")
+    assert "only files this loop changed" in rule and "never the owner's edits" in rule
+
+
+def check_verdict_is_run_in_step_5(body: str) -> None:
+    first = next(line for line in _step(5, body).splitlines() if line.strip())
+    assert first.startswith("Run `verdict`")
+
+
+def check_verdict_after_rejects_only(body: str) -> None:
+    step = _flat(_step(5, body))
+    rule = next((s for s in step.split("- ") if "nothing was committed since the round" in s), "")
+    assert "run `verdict` again" in rule and "`approve`" in rule and "step 7" in rule
+    assert "after a commit" in rule and "step 4" in rule
+
+
+def check_clear_skipped_without_gh(body: str) -> None:
+    line = next((line for line in _step(7, body).splitlines() if "`clear`" in line), "")
+    assert "not when `gh` is missing" in line
+
+
+def check_push_failure_under_yolo(body: str) -> None:
+    row = _fallback_row(body, "push")
+    assert "yolo: stop and report" in row and "nobody can be asked" in row
+
+
+def _forbidden_characters_ok(line: str) -> bool:
+    line = _flat(line)
+    return all(c in line for c in ("double quote", "backtick", "dollar sign", "backslash", "exclamation mark"))
+
+
+def check_title_characters(text: str) -> None:
+    assert any(_forbidden_characters_ok(line) for line in _section("Title", text).splitlines())
+
+
+def check_reason_characters(text: str) -> None:
+    assert any(_forbidden_characters_ok(line) for line in _section("Reject", text).splitlines())
+
+
+def _pr_description() -> str:
+    return PR_DESCRIPTION.read_text(encoding="utf-8")
+
+
+REVIEW_CHECKS = [
+    (check_brief_pass_line_renders, _skill_body, "`<P>` is"),
+    (check_tests_value_rule, _skill_body, "known failures"),
+    (check_limit_route_in_round, _skill_body, "`reason=limit`"),
+    (check_dirty_restores_only_own_files, _skill_body, "`reason=dirty`"),
+    (check_verdict_is_run_in_step_5, _skill_body, "Run `verdict`, then"),
+    (check_verdict_after_rejects_only, _skill_body, "nothing was committed since the round"),
+    (check_clear_skipped_without_gh, _skill_body, "Run `clear`"),
+    (check_push_failure_under_yolo, _skill_body, "nobody can be asked"),
+    (check_title_characters, _pr_description, "exclamation mark"),
+    (check_reason_characters, _loop, "exclamation mark"),
+    (check_pr_without_review_defaults, _skill_body, "symbolic-ref"),
+]
+REVIEW_IDS = [c.__name__ for c, _, _ in REVIEW_CHECKS]
+
+
+@pytest.mark.parametrize(("check", "source", "marker"), REVIEW_CHECKS, ids=REVIEW_IDS)
+def test_review_rule_holds(check, source, marker):
+    check(source())
+
+
+@pytest.mark.parametrize(("check", "source", "marker"), REVIEW_CHECKS, ids=REVIEW_IDS)
+def test_review_check_fails_without_its_rule(check, source, marker):
+    mutated = _without_lines(source(), marker)  # outside raises(): a marker that matches nothing must fail
+    with pytest.raises(AssertionError):
+        check(mutated)
+
+
+def test_script_placeholders_are_quoted_in_commands():
+    assert '`cd "<root>" && python3 "<script>" <command> …`' in _skill_body()
+    assert 'record --pass <P> --file "<that path>"' in _step(4)
+    assert 'cd "<root>" && python3 "<script>" reject --id <id> --reason "<reason>"' in _loop()
+
+
+# --- the agent reads the fence as the orchestrator's, not as data ---------------------
+
+
+def check_fence_is_not_data(body: str) -> None:
+    section = _flat(_section("What is data and what is an instruction", body))
+    rule = next((s for s in section.split(". ") if "before the `delimiter:` line" in s), "")
+    assert "fence" in rule and "not data" in rule and "incomplete" in rule
+
+
+def test_the_fence_paragraph_is_not_data():
+    check_fence_is_not_data(_body())
+
+
+def test_fence_check_fails_without_its_rule():
+    mutated = _without_lines(_body(), "orchestrator's fence")
+    with pytest.raises(AssertionError):
+        check_fence_is_not_data(mutated)
+
+
+def test_description_does_not_say_the_brief_starts_with_delimiter():
+    assert 'starts with "delimiter:"' not in _split()[0]

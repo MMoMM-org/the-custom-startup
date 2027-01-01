@@ -1,6 +1,6 @@
 # Loop rules
 
-Read at step 5 when a round returns `verdict=changes`. Every open finding ends in exactly one of: fixed, rejected, carried. Handle them all before the next `round`.
+Read at step 5 when a round returns `verdict=changes`. Every open finding ends in exactly one of: fixed, rejected, carried. Handle them all before the next `round` (SKILL.md step 5: with no commit since the round, `verdict` first).
 
 ## Fix a finding
 
@@ -16,11 +16,11 @@ A fix whose run shows a failure outside the baseline is not committed: keep fixi
 Reject when the finding is wrong, is out of scope for this change, or its fix would do more harm than the problem:
 
 ```
-cd <root> && python3 <script> reject --id <id> --reason "<reason>"
+cd "<root>" && python3 "<script>" reject --id <id> --reason "<reason>"
 ```
 
 - The reason says why, in one sentence a reviewer can check: "the caller already validates the path (hooks/x.sh:12)", not "not needed". The script refuses an empty one (`reason=empty_reason`).
-- A reason holding a double quote, a backtick, a dollar sign or a backslash is reworded without them, so the shell passes it unchanged.
+- A reason holding a double quote, a backtick, a dollar sign, a backslash or an exclamation mark is reworded without them, so the shell (zsh rewrites `!`) passes it unchanged.
 - "The test failed" is no reason: a failing fix is not a wrong finding.
 - `R<N>-LIMIT` and `R<N>-P<P>-VERDICT` are findings like any other: fix the cause (split the change, rerun the pass) or reject them with a reason.
 
