@@ -40,6 +40,7 @@ __all__ = [
     "PassResult",
     "Rejection",
     "RoundInput",
+    "is_usable",
     "limit_finding",
     "open_findings",
     "parse_reply",
@@ -318,7 +319,7 @@ def _dispatched(rnd: RoundInput) -> list[str]:
     return ["1", "2"] if rnd.pass2 else ["1"]
 
 
-def _usable(result: PassResult | None) -> bool:
+def is_usable(result: PassResult | None) -> bool:
     """A pass the round can be judged on: valid and with a known verdict (fail closed)."""
     return result is not None and result.valid is True and result.verdict in VERDICTS
 
@@ -346,7 +347,7 @@ def open_findings(rnd: RoundInput, rejections: list[Rejection]) -> list[Finding]
 
 def round_verdict(rnd: RoundInput, rejections: list[Rejection]) -> str:
     """`unreviewed` | `changes` | `approve` for one round."""
-    if not all(_usable(rnd.passes.get(p)) for p in _dispatched(rnd)):
+    if not all(is_usable(rnd.passes.get(p)) for p in _dispatched(rnd)):
         return "unreviewed"
     if open_findings(rnd, rejections):
         return "changes"

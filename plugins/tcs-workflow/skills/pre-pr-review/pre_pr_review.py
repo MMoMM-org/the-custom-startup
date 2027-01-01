@@ -220,6 +220,8 @@ def cmd_round(args) -> int:
     blocked = paths.unreviewable(root, st.base, head, entries)
 
     title = _optional_text(args.title_file, folder / "title.txt", "title file")
+    if not title.strip():
+        raise Refused("no_title")  # the body may be empty; a change without a title is not reviewable
     body = _optional_text(args.body_file, folder / "body.md", "body file")
     files = state.file_list(entries)
     diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",

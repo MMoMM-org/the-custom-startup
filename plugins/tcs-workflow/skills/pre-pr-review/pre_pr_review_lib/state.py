@@ -31,6 +31,7 @@ from .verdict import (
     PassResult,
     Rejection,
     RoundInput,
+    is_usable,
     limit_finding,
     open_findings,
     round_verdict,
@@ -39,9 +40,10 @@ from .verdict import (
 
 __all__ = [
     "CANDIDATE_LINE_DISTANCE", "DELIMITER_DRAWS", "ROUND_LIMIT", "ROUTES", "STATE_DIR_NAME", "TEST_RESULTS",
+    "YOLO_TARGET",
     "ReviewState", "Round", "StateError", "assign_ids", "atomic_write", "build_input", "candidates",
     "choose_delimiter", "draw_token", "load", "one_line", "prepare_dir", "remove_dir", "round_findings",
-    "save", "skipped_text",
+    "quoted", "save", "skipped_text",
     "state_dir", "summary_text", "yolo_entries",
 ]
 
@@ -85,8 +87,9 @@ class Round:
         return ["1", "2"] if self.pass2 else ["1"]
 
     def is_complete(self) -> bool:
-        """Every dispatched pass is recorded valid: the round can reach a verdict."""
-        return all(key in self.passes and self.passes[key].valid for key in self.dispatched())
+        """Every dispatched pass is usable (valid, with a known verdict): the
+        round can reach a verdict, so it counts toward the limit."""
+        return all(is_usable(self.passes.get(key)) for key in self.dispatched())
 
     def to_dict(self) -> dict:
         return {
@@ -352,6 +355,12 @@ def _where(finding: Finding) -> str:
     return f"{path}:{finding.line}" if finding.line is not None else path
 
 
+def quoted(text: str) -> str:
+    """Model-supplied text (a title, a reason) on one line in double quotes, a
+    quote inside it as `\\"`: its words never read as the block's own."""
+    return '"' + one_line(text).replace('"', '\\"') + '"'
+
+
 def one_line(text: str, field: bool = False) -> str:
     """The text on one line, escaped; with `field`, also safe as the value of
     one field among several on a `key=value` line (`escape_field`)."""
@@ -365,7 +374,7 @@ def _why_unreviewed(rnd: Round) -> list[str]:
         result = rnd.passes.get(key)
         if result is None:
             reasons.append(f"pass {key} was not recorded")
-        elif not result.valid or result.verdict not in ("approve", "changes"):
+        elif not is_usable(result):
             error = f" ({one_line(result.error)})" if result.error else ""
             reasons.append(f"pass {key} returned no valid reply{error}")
     return reasons
@@ -411,7 +420,7 @@ def summary_text(state: ReviewState, yolo: bool = False, head: str | None = None
         mark = " (open, not fixed)" if yolo else ""
         for finding in open_:
             lines.append(f"  - {finding.id} {finding.severity} `{_where(finding)}` — "
-                         f"\"{one_line(finding.title)}\"{mark}")
+                         f"{quoted(finding.title)}{mark}")
 
     index = state.finding_index()
     roots = [r for r in state.rejections if r.same_as is None]
@@ -424,8 +433,8 @@ def summary_text(state: ReviewState, yolo: bool = False, head: str | None = None
             finding = entry[0]
             carried = _carried_from(state, rejection.id)
             tail = "".join(f" (round {c.round}: same finding, same reason)" for c in carried)
-            lines.append(f"  - {finding.id} `{_where(finding)}` — \"{one_line(finding.title)}\": "
-                         f"{one_line(rejection.reason)}{tail}")
+            lines.append(f"  - {finding.id} `{_where(finding)}` — {quoted(finding.title)}: "
+                         f"{quoted(rejection.reason)}{tail}")
     lines.append("")
     return "\n".join(lines)
 
@@ -449,8 +458,14 @@ def skipped_text(reason: str) -> str:
     ])
 
 
+YOLO_TARGET = "docs/ai/memory/troubleshooting.md"
+
+
 def yolo_entries(state: ReviewState, today: str) -> list[str]:
-    """One memory-add YOLO entry per open finding of the last round."""
+    """One memory-add YOLO entry per open finding of the last round. Its
+    Target is the memory file `memory-add --review-yolo` writes an accepted
+    entry to (an open issue routes to troubleshooting); where the finding is
+    goes in the entry text."""
     rnd = state.last_round()
     if rnd is None:
         return []
@@ -458,9 +473,10 @@ def yolo_entries(state: ReviewState, today: str) -> list[str]:
     entries = []
     for finding in open_:
         entries.append(
-            f"- [ ] **Target:** `{_where(finding)}`\n"
-            f"  Pre-PR review {finding.id} ({finding.severity}) on branch `{escape_path(state.branch)}` "
-            f"was open when the PR was opened: {one_line(finding.title)} — {one_line(finding.detail)}\n"
+            f"- [ ] **Target:** `{YOLO_TARGET}`\n"
+            f"  Pre-PR review {finding.id} ({finding.severity}) at `{_where(finding)}` on branch "
+            f"`{escape_path(state.branch)}` was open when the PR was opened: "
+            f"{quoted(finding.title)} — {one_line(finding.detail)}\n"
             f"  *({today})*\n"
         )
     return entries

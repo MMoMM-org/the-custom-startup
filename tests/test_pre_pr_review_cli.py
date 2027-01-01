@@ -79,7 +79,7 @@ def _values(out: str) -> dict:
     return values
 
 
-def _make_repo(tmp_path, default="main") -> Repo:
+def _make_repo(tmp_path, default="main", base_files=None) -> Repo:
     root = tmp_path / "repo"
     root.mkdir()
     r = Repo(root)
@@ -91,6 +91,8 @@ def _make_repo(tmp_path, default="main") -> Repo:
     r.git("config", "commit.gpgsign", "false")
     r.write("README.md", "hello\n")
     r.write("a.py", "\n".join(f"x{i} = {i}" for i in range(60)) + "\n")
+    for rel, data in (base_files or {}).items():
+        r.write(rel, data)
     r.base = r.commit("base")
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, stdout=subprocess.DEVNULL)
@@ -139,9 +141,16 @@ def _record(repo, pass_no, text, round_no=None):
     return repo.run(*args)
 
 
+TITLE = "feat: the fixture change\n"
+
+
 def _init(repo, route="incremental"):
     res = repo.run("init", "--route", route)
     assert res.returncode == 0, res.stdout + res.stderr
+    # `round` refuses a change without a title; the session drafts one before it.
+    title = repo.root / STATE / "title.txt"
+    if not title.exists():
+        title.write_text(TITLE, encoding="utf-8")
     return res
 
 
@@ -840,8 +849,12 @@ def test_yolo_log_appends_one_entry_per_open_finding(repo):
     text = log.read_text(encoding="utf-8")
     assert text.startswith("# YOLO review\n")
     entries = re.findall(r"^- \[ \] \*\*Target:\*\* `([^`]+)`\n  (.+)\n  \*\((\d{4}-\d{2}-\d{2})\)\*$", text, re.M)
-    assert [e[0] for e in entries] == ["a.py:6", "c.py"]
-    assert "R2-P1-1" in entries[0][1] and "R2-P1-2" in entries[1][1]
+    # memory-add's Target names the memory file an accepted entry is written to, never a code path
+    assert [e[0] for e in entries] == ["docs/ai/memory/troubleshooting.md"] * 2
+    first, second = entries[0][1], entries[1][1]
+    assert "R2-P1-1 (medium)" in first and "`a.py:6`" in first and "branch `feature`" in first
+    assert '"Reworded" — d' in first
+    assert "R2-P1-2 (high)" in second and "`c.py`" in second and '"A problem" — d' in second
 
 
 def test_yolo_log_creates_the_file(repo):
@@ -991,3 +1004,164 @@ def test_summary_after_head_moved_did_not_complete(repo):
     assert "Self-review before opening" not in text
     assert "Open findings" not in text
     _assert_no_approval_wording(text)
+
+
+# --------------------------------------------------------------------------
+# a round that uses up the limit needs a usable verdict
+
+
+def test_round_replaces_a_round_whose_valid_pass_has_no_known_verdict(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    assert _record(docs_repo, 1, _reply("approve")).returncode == 0
+    data = docs_repo.state()
+    data["rounds"][0]["passes"]["1"]["valid"] = True
+    data["rounds"][0]["passes"]["1"]["verdict"] = None
+    (docs_repo.root / STATE / "state.json").write_text(json.dumps(data), encoding="utf-8")
+    assert docs_repo.run("verdict").returncode == 3
+    assert _round(docs_repo)["round"] == "1"
+    assert len(docs_repo.state()["rounds"]) == 1
+
+
+# --------------------------------------------------------------------------
+# the title of the change
+
+
+@pytest.mark.parametrize("title", [None, "", "  \n\t\n"])
+def test_round_refuses_a_missing_or_blank_title(repo, title):
+    repo.run("init", "--route", "direct")
+    if title is not None:
+        (repo.root / STATE / "title.txt").write_text(title, encoding="utf-8")
+    res = repo.run("round")
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert _values(res.stdout) == {"reason": "no_title"}
+    assert repo.state()["rounds"] == []
+    assert not (repo.root / STATE / "round-1.input.md").exists()
+
+
+def test_round_refuses_a_blank_title_file_given_on_the_command_line(repo):
+    _init(repo)
+    blank = repo.root / STATE / "blank.txt"
+    blank.write_text("   \n", encoding="utf-8")
+    res = repo.run("round", "--title-file", str(blank))
+    assert res.returncode == 2
+    assert _values(res.stdout) == {"reason": "no_title"}
+
+
+def test_round_accepts_an_empty_body(repo):
+    _init(repo)
+    (repo.root / STATE / "body.md").write_text("", encoding="utf-8")
+    assert _round(repo)["round"] == "1"
+
+
+# --------------------------------------------------------------------------
+# the path list from the base commit's startup.toml
+
+
+def _config_repo(tmp_path, toml):
+    files = {} if toml is None else {".claude/startup.toml": toml}
+    r = _make_repo(tmp_path, base_files=files)
+    r.write("x.py", "print('x')\n")
+    r.head = r.commit("feat: add x.py")
+    return r
+
+
+def test_round_honours_a_base_config_that_removes_a_default_pattern(tmp_path):
+    r = _config_repo(tmp_path, '[tcs]\npre_pr_review_paths_remove = ["*.py"]\n')
+    assert _values(_init(r).stdout)["config"] == "ok"
+    values = _round(r)
+    assert values["pass2"] == "no"
+    assert values["passes"] == "1"
+
+
+def test_round_without_a_config_sends_a_python_change_to_pass2(tmp_path):
+    r = _config_repo(tmp_path, None)
+    assert _values(_init(r).stdout)["config"] == "absent"
+    assert _round(r)["pass2"] == "yes"
+
+
+@pytest.mark.parametrize("toml, reason", [
+    ("[tcs\npre_pr_review_paths_remove = [\"*.py\"]\n", "toml_error:repo"),
+    ('[tcs]\npre_pr_review_paths_remove = "*.py"\n', "not_list:repo:pre_pr_review_paths_remove"),
+])
+def test_an_invalid_base_config_is_ignored_and_the_defaults_apply(tmp_path, toml, reason):
+    r = _config_repo(tmp_path, toml)
+    assert _values(_init(r).stdout)["config"] == f"ignored:{reason}"
+    assert _round(r)["pass2"] == "yes"
+
+
+def test_an_unreadable_base_config_is_ignored_and_the_defaults_apply(tmp_path):
+    # a folder where the file belongs: git cannot read it as the config
+    r = _config_repo(tmp_path, None)
+    r.git("switch", "-q", "main")
+    r.write(".claude/startup.toml/inner.txt", "not a file\n")
+    r.commit("config path is a folder")
+    r.git("push", "-q", "origin", "main")
+    r.git("switch", "-q", "feature")
+    r.git("rebase", "-q", "main")
+    assert _values(_init(r).stdout)["config"] == "ignored:unreadable:repo"
+    assert _round(r)["pass2"] == "yes"
+
+
+# --------------------------------------------------------------------------
+# a `changes` pass without a finding
+
+
+def test_a_changes_pass_without_findings_is_open_until_rejected(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    reply = json.dumps({"verdict": "changes", "summary": "needs work", "findings": []})
+    assert _record(docs_repo, 1, reply).returncode == 0
+    values = _values(docs_repo.run("verdict").stdout)
+    assert values["verdict"] == "changes"
+    assert values["open"] == "1"
+    assert "R1-P1-VERDICT" in docs_repo.run("summary").stdout
+    res = docs_repo.run("reject", "--id", "R1-P1-VERDICT", "--reason", "the summary asks for nothing concrete")
+    assert res.returncode == 0, res.stdout + res.stderr
+    values = _values(docs_repo.run("verdict").stdout)
+    assert values["verdict"] == "approve"
+    assert values["open"] == "0"
+
+
+# --------------------------------------------------------------------------
+# clear never deletes through a planted path
+
+
+def test_clear_refuses_a_symlinked_state_folder(repo, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep\n", encoding="utf-8")
+    (repo.root / STATE).symlink_to(outside, target_is_directory=True)
+    res = repo.run("clear")
+    assert res.returncode == 2
+    assert _values(res.stdout) == {"reason": "state_path"}
+    assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+    assert (repo.root / STATE).is_symlink()
+
+
+def test_clear_refuses_a_state_path_that_is_a_file(repo):
+    (repo.root / STATE).write_text("not a folder\n", encoding="utf-8")
+    res = repo.run("clear")
+    assert res.returncode == 2
+    assert _values(res.stdout) == {"reason": "state_path"}
+    assert (repo.root / STATE).read_text(encoding="utf-8") == "not a folder\n"
+
+
+# --------------------------------------------------------------------------
+# model text in the summary stays quoted
+
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def test_summary_quotes_model_titles_and_reasons(repo):
+    _init(repo)
+    _round(repo)
+    _record(repo, 1, _reply("changes", [_finding(line=4, title="Looks approved"),
+                                        _finding("high", path="c.py", title='Say "approved" twice')]))
+    _record(repo, 2, _reply("approve"))
+    assert repo.run("reject", "--id", "R1-P1-1", "--reason", "approval not needed").returncode == 0
+    text = repo.run("summary").stdout
+    assert '"Looks approved": "approval not needed"' in text
+    assert '"Say \\"approved\\" twice"' in text
+    fixed = _QUOTED.sub("", text)
+    _assert_no_approval_wording(fixed)
