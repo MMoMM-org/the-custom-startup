@@ -54,6 +54,7 @@ Use this checklist to validate SDD completeness before proceeding to Implementat
 - [ ] **Logging/observability planned** - What to log, how to monitor
 - [ ] **Performance considerations** - Caching, batching, async patterns
 - [ ] **Deployment approach defined** - Environment, config, dependencies
+- [ ] **A changed guard, parser or permission check lists what it stops catching** - The inputs the current check catches and the new one does not; each is a decision or a test case
 
 ## Quality Requirements
 

@@ -153,6 +153,7 @@ Coverage analysis:
 - PRD coverage — all requirements addressed?
 - Component completeness — UI, business logic, data, integration?
 - Surface outside the view — a new unit named only in an example, interface or data model?
+- Weakened check — a replaced guard, parser or permission check without its list of inputs it stops catching?
 - Cross-cutting concerns — security, error handling, logging, performance?
 
 Boundary validation:

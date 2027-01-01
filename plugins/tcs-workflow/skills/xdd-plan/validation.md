@@ -48,6 +48,7 @@ Use this checklist to validate Implementation Plan completeness before execution
 - [ ] **Every test references PRD criteria** - `[ref: PRD/Section Y]`
 - [ ] **All PRD requirements covered** - Nothing from PRD is missing
 - [ ] **All SDD components covered** - Nothing from architecture is skipped
+- [ ] **Every input a changed check stops catching is either a recorded decision or a test case** - From the list the SDD gives for a changed guard, parser or permission check
 
 ## Validation Steps
 
