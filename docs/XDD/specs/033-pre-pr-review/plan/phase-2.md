@@ -73,7 +73,7 @@ Delivers the reviewer agent, the loop skill, the three route hooks and the desig
   4. Validate: contract tests and the existing suites pass; implement-incremental body ≤ 17,000 bytes.
   5. Success: `[ref: PRD/F4 AC1-AC6; F5 AC3]`; `[ref: SDD/Internal API Changes; lines: 526-540]`
 
-- [ ] **T2.4 The design-time check** `[activity: prompt-authoring]` `[parallel: true]`
+- [x] **T2.4 The design-time check** `[activity: prompt-authoring]` `[parallel: true]`
 
   1. Prime: SDD C5 block; `xdd-sdd/validation.md` L50-56, `xdd-sdd/SKILL.md` step 5 (L143-166), `xdd-plan/validation.md` L45-50; `tests/test_xdd_sdd_validation.py` L12-20.
   2. Test: extend `tests/test_xdd_sdd_validation.py`: the new item in validation.md Cross-Cutting Concerns and the matching line in SKILL.md step 5 Coverage analysis move in lockstep; the xdd-plan validation item exists.
