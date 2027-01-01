@@ -407,11 +407,11 @@ init:
         and its .gitignore; keep state when branch and base match, reset it otherwise;
         load config; record route, base, default, branch.
   prints: [base=<sha40>, default=<branch>, branch=<b>, config=ok|absent|ignored:<reason>, state=new|kept]
-  exit: 0 | 2 (reason=dirty|no_base|empty_diff)
+  exit: 0 | 2 (reason=dirty|no_base|empty_diff|state_path — the state folder exists as a symlink or file|git — a git call failed, with error=)
 
 round:
   options: [--title-file F, --body-file F, --tests pass|fail|not_run, --extend]
-  does: require clean worktree; take HEAD; if the last round has no valid record yet it is replaced
+  does: require clean worktree; take HEAD; if the last round has no verdict yet (not every dispatched pass recorded valid) it is replaced
         (same N), otherwise N = rounds+1; refuse N > 3 unless --extend (recorded as owner-requested);
         compute changed paths and pass-2 trigger; check the pre-gates of the PR reviewer (job/pregates.js:46,
         :135, :223): more than 1500 diff lines (additions + deletions), more than 50 files, a file over 200 000
@@ -697,7 +697,7 @@ def test_fourth_round_is_refused_without_extend(repo):
 
 def test_reject_needs_a_reason(repo):
     run("round"); record_pass(1, findings=[medium("a.py", 3)])
-    assert run("reject", "--id", "R1-P1-1", "--reason", "  ").returncode == 64
+    assert run("reject", "--id", "R1-P1-1", "--reason", "  ").returncode == 2  # reason=empty_reason
 
 def test_approve_with_low_finding_is_downgraded(repo):
     out = record_pass(1, verdict="approve", findings=[low("a.py", 1)])
