@@ -255,6 +255,37 @@ def test_init_requires_a_known_route(repo):
     assert repo.run("init", "--route", "sideways").returncode == 64
 
 
+def test_init_refuses_a_symlinked_state_folder(repo, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo.root / STATE).symlink_to(outside, target_is_directory=True)
+    res = repo.run("init", "--route", "direct")
+    assert res.returncode == 2
+    assert _values(res.stdout)["reason"] == "state_path"
+    assert list(outside.iterdir()) == []
+
+
+def test_init_refuses_a_state_path_that_is_a_file(repo):
+    (repo.root / STATE).write_text("not a folder\n", encoding="utf-8")
+    res = repo.run("init", "--route", "direct")
+    assert res.returncode == 2
+    assert _values(res.stdout)["reason"] == "state_path"
+    assert (repo.root / STATE).read_text(encoding="utf-8") == "not a folder\n"
+
+
+def test_a_failing_git_is_refused_without_raw_paths(repo, tmp_path):
+    _init(repo)
+    # The changed blob is gone from the object store: `git diff` cannot run.
+    blob = repo.git("rev-parse", "HEAD:a.py")
+    (repo.root / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    res = repo.run("round")
+    assert res.returncode == 2, res.stdout + res.stderr
+    values = _values(res.stdout)
+    assert values["reason"] == "git"
+    assert values["error"].startswith("git ")
+    assert str(tmp_path) not in res.stdout and str(tmp_path.resolve()) not in res.stdout
+
+
 # --------------------------------------------------------------------------
 # round
 
@@ -322,6 +353,16 @@ def test_round_refuses_a_dirty_tree(repo):
     res = repo.run("round")
     assert res.returncode == 2
     assert "reason=dirty" in res.stdout
+
+
+def test_round_refuses_a_diff_that_a_fix_undid(repo):
+    _init(repo)
+    repo.git("checkout", "-q", repo.base, "--", "a.py")
+    repo.commit("revert the change")
+    res = repo.run("round")
+    assert res.returncode == 2
+    assert _values(res.stdout)["reason"] == "empty_diff"
+    assert repo.state()["rounds"] == []
 
 
 def test_round_before_init_is_a_usage_error(repo):
@@ -563,6 +604,19 @@ def test_record_candidate_when_the_earlier_finding_had_no_line(repo):
     assert "candidate=R2-P1-1 same_as_maybe=R1-P1-1" in res.stdout
 
 
+def test_record_gives_an_info_finding_no_candidate(repo):
+    _init(repo)
+    _round(repo)
+    _record(repo, 1, _reply("changes", [_finding(line=10)]))
+    _record(repo, 2, _reply("approve"))
+    repo.run("reject", "--id", "R1-P1-1", "--reason", "kept")
+    _round(repo)
+    res = _record(repo, 1, _reply("approve", [_finding("info", line=10), _finding("low", line=10)]))
+    assert res.returncode == 0, res.stdout + res.stderr
+    candidates = [line for line in res.stdout.splitlines() if line.startswith("candidate=")]
+    assert candidates == ["candidate=R2-P1-2 same_as_maybe=R1-P1-1"]
+
+
 # --------------------------------------------------------------------------
 # reject / carry
 
@@ -680,6 +734,19 @@ def test_verdict_rerun_returns_the_stored_verdict(repo):
     assert repo.state()["rounds"][0]["verdict"] == "changes"
     second = repo.run("verdict")
     assert first.stdout == second.stdout and second.returncode == first.returncode
+
+
+def test_verdict_refuses_when_head_moved_since_the_round(repo):
+    _init(repo)
+    _round(repo)
+    _record(repo, 1, _reply("approve"))
+    _record(repo, 2, _reply("approve"))
+    assert _values(repo.run("verdict").stdout)["verdict"] == "approve"
+    repo.write("a.py", "new code, never reviewed\n")
+    repo.commit("fix: after the round")
+    res = repo.run("verdict")
+    assert res.returncode == 2
+    assert _values(res.stdout) == {"reason": "head_moved"}
 
 
 def test_verdict_without_a_round_is_a_usage_error(repo):

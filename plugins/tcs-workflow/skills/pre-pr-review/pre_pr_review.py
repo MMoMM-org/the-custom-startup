@@ -341,6 +341,9 @@ def cmd_verdict(args) -> int:
     root = need_root()
     st = need_state(root)
     rnd = need_round(st, args.round)
+    # A verdict covers the round's head only: new code needs a new round.
+    if head_of(root) != rnd.head:
+        raise Refused("head_moved")
     # Computed from the stored passes and rejections only, so a re-run without a
     # new round returns the stored verdict; `record`, `reject` and `carry` reset it.
     verdict, open_ = state.evaluate(st, rnd)
