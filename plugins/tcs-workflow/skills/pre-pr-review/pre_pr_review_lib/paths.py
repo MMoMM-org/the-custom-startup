@@ -6,15 +6,20 @@ reports, as the PR reviewer's `job/secondpass.js` decides it:
 - the changed paths come from `git diff-tree -r -z --no-renames --raw`, so a
   rename arrives as D(old) + A(new) and both names are checked;
 - a changed path that the effective pattern list covers needs pass 2;
-- a file that did not exist before and is executable from its first commit
-  needs pass 2 whatever its name; a mode that is not six octal digits counts
-  as executable (the doubt costs one more pass, never a skipped one);
+- a file that did not exist before, or replaces what was no regular file (a
+  symlink, a gitlink), and is executable needs pass 2 whatever its name; a
+  mode that is not six octal digits counts as executable and an old mode that
+  is not six octal digits as no regular file (the doubt costs one more pass,
+  never a skipped one);
 - a path that `globs.normalise_path` refuses (`..`, control characters)
   needs pass 2: the PR reviewer counts an unusable path as a hit.
 
 The pre-gates follow `job/pregates.js`: more than 1500 diff lines (additions
 plus deletions), more than 50 files, a file over 200 000 bytes, a binary file
 or a NUL byte in an added line make the change unreviewable.
+
+The repo's `.claude/startup.toml` is read as it is at the base commit, never
+from the worktree: a branch must not be able to turn off its own pass 2.
 
 Paths are read as bytes and decoded with `surrogateescape`, so a non-UTF-8
 name survives the round trip; `escape_path` makes any path safe to print.
@@ -56,7 +61,8 @@ MAX_FILE_BYTES = 200_000
 GIT_TIMEOUT_SECONDS = 60
 CONFIG_KEYS = ("pre_pr_review_paths_add", "pre_pr_review_paths_remove")
 
-_NO_FILE_MODE = "000000"
+_REGULAR_FILE_MODES = ("100644", "100755")
+_GITLINK_MODE = "160000"
 _MODE = re.compile(r"[0-7]{6}")
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _EXECUTABLE_BITS = 0o111
@@ -166,7 +172,9 @@ def escape_path(path: str) -> str:
 
 
 def _is_new_executable(entry: ChangedEntry) -> bool:
-    if entry.old_mode != _NO_FILE_MODE:
+    """New: it did not exist, or it replaces what was no regular file. A chmod
+    of an existing regular file is left to the path rule."""
+    if entry.old_mode in _REGULAR_FILE_MODES:
         return False
     if not _MODE.fullmatch(entry.new_mode):
         return True  # unreadable mode: executable
@@ -214,11 +222,14 @@ def _numstat(root, base: str, head: str) -> list[tuple[int | None, int | None, s
     return rows
 
 
-def _blob_sizes(root, head: str, paths: list[str]) -> dict[str, int]:
-    if not paths:
+def _blob_sizes(root, head: str, present) -> dict[str, int]:
+    """The size at head of every present entry but a gitlink, which has none.
+    A path git does not report, or reports without a size, raises: a missing
+    size must never pass as a small file."""
+    if not present:
         return {}
-    out = _git(root, ["ls-tree", "-r", "-l", "-z", "--full-tree", "--end-of-options", head, "--", *paths],
-               "ls-tree")
+    out = _git(root, ["ls-tree", "-r", "-l", "-z", "--full-tree", "--end-of-options", head, "--",
+                      *(e.path for e in present)], "ls-tree")
     sizes = {}
     for record in out.split(b"\0"):
         if not record:
@@ -227,8 +238,13 @@ def _blob_sizes(root, head: str, paths: list[str]) -> dict[str, int]:
         parts = meta.split()
         if not sep or len(parts) != 4:
             raise GitError("git ls-tree: malformed record")
-        if parts[3].isdigit():  # "-" for a gitlink
+        if parts[3].isdigit():
             sizes[_decode(raw_path)] = int(parts[3])
+        elif parts[0] != _GITLINK_MODE.encode():
+            raise GitError("git ls-tree: missing size")
+    for entry in present:
+        if entry.new_mode != _GITLINK_MODE and entry.path not in sizes:
+            raise GitError("git ls-tree: missing size")
     return sizes
 
 
@@ -296,11 +312,11 @@ def unreviewable(root, base: str, head: str, entries) -> str | None:
         return "lines"
     if len(entries) > MAX_FILES:
         return "files"
-    present = [e.path for e in entries if e.status != "D"]
+    present = [e for e in entries if e.status != "D"]
     sizes = _blob_sizes(root, head, present)
-    for path in present:
-        if sizes.get(path, 0) > MAX_FILE_BYTES:
-            return f"file_bytes:{escape_path(path)}"
+    for entry in present:
+        if sizes.get(entry.path, 0) > MAX_FILE_BYTES:  # only a gitlink has no size
+            return f"file_bytes:{escape_path(entry.path)}"
     for added, _, path in numstat:
         if added is None:
             return f"binary:{escape_path(path)}"
@@ -331,24 +347,52 @@ def _ignored(reason: str) -> Config:
     return Config(status="ignored", reason=reason)
 
 
-def load_config(root, home=None) -> Config:
-    """`[tcs] pre_pr_review_paths_add` / `_remove` from `<root>/.claude/startup.toml`
-    and `<home>/.claude/startup.toml`. Per key the repo file's array replaces
-    the global one; a key absent in the repo falls back to the global file.
+REPO_CONFIG_PATH = ".claude/startup.toml"
+
+
+def _repo_config_at(root, base: str) -> bytes | None:
+    """The repo config as it is at the base commit, None when it has none.
+    Never read from the worktree: the branch under review must not weaken its
+    own pass 2, so a config change takes effect once it has merged."""
+    out = _git(root, ["ls-tree", "-z", "--full-tree", "--end-of-options", base, "--", REPO_CONFIG_PATH],
+               "ls-tree config")
+    records = [r for r in out.split(b"\0") if r]
+    if not records:
+        return None
+    meta, sep, raw_path = records[0].partition(b"\t")
+    parts = meta.split()
+    if (len(records) != 1 or not sep or raw_path != REPO_CONFIG_PATH.encode() or len(parts) != 3
+            or parts[0].decode("ascii", "replace") not in _REGULAR_FILE_MODES or parts[1] != b"blob"
+            or not _OBJECT_ID.fullmatch(parts[2].decode("ascii", "replace"))):
+        raise GitError("git ls-tree config: not a file")
+    return _git(root, ["cat-file", "blob", parts[2].decode("ascii")], "cat-file config")
+
+
+def load_config(root, base: str, home=None) -> Config:
+    """`[tcs] pre_pr_review_paths_add` / `_remove` from `.claude/startup.toml`
+    as it is at `base` (read with git, never from the worktree) and from
+    `<home>/.claude/startup.toml`. Per key the repo file's array replaces the
+    global one; a key absent in the repo falls back to the global file.
     Anything that cannot be read or is out of shape ignores the whole config
     (status `ignored`, a reason naming the rule, file and key, never content)."""
-    home = Path.home() if home is None else Path(home)
-    sources = (("repo", Path(root) / ".claude" / "startup.toml"),
-               ("global", home / ".claude" / "startup.toml"))
+    try:
+        home = Path.home() if home is None else Path(home)
+    except (RuntimeError, KeyError):  # HOME unset and no passwd entry
+        return _ignored("no_home")
     texts: list[tuple[str, bytes]] = []
-    for where, path in sources:
-        try:
-            with open(path, "rb") as handle:
-                texts.append((where, handle.read()))
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return _ignored(f"unreadable:{where}")
+    try:
+        repo_text = _repo_config_at(root, base)
+    except GitError:
+        return _ignored("unreadable:repo")
+    if repo_text is not None:
+        texts.append(("repo", repo_text))
+    try:
+        with open(home / ".claude" / "startup.toml", "rb") as handle:
+            texts.append(("global", handle.read()))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return _ignored("unreadable:global")
     if not texts:
         return Config()
     try:

@@ -7,8 +7,9 @@ names are checked), treats a file that is new and executable as code whatever
 its name, and fails closed: an unusable path or an unreadable mode forces the
 pass. The pre-gates mirror the PR reviewer's (job/pregates.js): a change too
 big or opaque to review is marked unreviewable with the gate that tripped. The
-config may add and remove patterns; a config that cannot be read is ignored
-as a whole and said so, never half-applied.
+config may add and remove patterns; the repo's file counts as it is at the
+base commit, so a branch cannot turn off its own pass 2. A config that cannot
+be read is ignored as a whole and said so, never half-applied.
 """
 
 import os
@@ -158,7 +159,7 @@ def test_walkthrough_removed_py_pattern_needs_no_pass2(repo):
     repo.base = repo.git("rev-parse", "HEAD")
     repo.write("tests/test_a.py", "x = 2\n")
     head = repo.commit()
-    config = load_config(repo.root)
+    config = load_config(repo.root, repo.base)
     assert config.status == "ok"
     patterns = effective_patterns(config)
     assert "*.py" not in patterns
@@ -206,6 +207,48 @@ def test_modified_file_with_an_unreadable_mode_is_decided_by_path():
 
 def test_new_symlink_and_gitlink_are_not_executable():
     assert needs_pass2([_entry(new_mode="120000"), _entry(new_mode="160000")], DEFAULT_PATTERNS) is False
+
+
+@pytest.mark.parametrize("old_mode", ["120000", "160000"])
+def test_executable_replacing_a_non_regular_file_counts_as_new(old_mode):
+    entry = _entry(old_mode=old_mode, new_mode="100755", status="T")
+    assert needs_pass2([entry], DEFAULT_PATTERNS) is True
+
+
+def test_executable_replacing_an_unreadable_mode_counts_as_new():
+    assert needs_pass2([_entry(old_mode="zzz", new_mode="100755", status="T")], DEFAULT_PATTERNS) is True
+
+
+def test_regular_file_replacing_a_symlink_is_decided_by_path():
+    entry = _entry(old_mode="120000", new_mode="100644", status="T")
+    assert needs_pass2([entry], DEFAULT_PATTERNS) is False
+    assert needs_pass2([entry], ["tools/**"]) is True
+
+
+def test_chmod_of_an_existing_file_is_decided_by_path():
+    entry = _entry(old_mode="100644", new_mode="100755", status="M")
+    assert needs_pass2([entry], DEFAULT_PATTERNS) is False
+    assert needs_pass2([entry], ["tools/**"]) is True
+
+
+def test_symlink_replaced_by_an_executable_in_git_needs_pass2(repo):
+    os.symlink("keep.txt", repo.root / "tools/link")
+    repo.base = repo.commit("symlink")
+    (repo.root / "tools/link").unlink()
+    repo.write("tools/link", "#!/bin/sh\n", mode=0o755)
+    head = repo.commit()
+    (entry,) = changed_entries(repo.root, repo.base, head)
+    assert (entry.status, entry.old_mode, entry.new_mode) == ("T", "120000", "100755")
+    assert needs_pass2([entry], DEFAULT_PATTERNS) is True
+
+
+def test_new_gitlink_in_git_is_not_a_new_executable(repo):
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{repo.base},tools/sub")
+    repo.git("commit", "-q", "-m", "gitlink")
+    head = repo.git("rev-parse", "HEAD")
+    (entry,) = changed_entries(repo.root, repo.base, head)
+    assert (entry.status, entry.old_mode, entry.new_mode) == ("A", "000000", "160000")
+    assert needs_pass2([entry], DEFAULT_PATTERNS) is False
 
 
 @pytest.mark.parametrize("path", ["a/../b", "tools/line\nbreak", "tools/tab\there", "tools/\u2028x", ""])
@@ -325,6 +368,26 @@ def test_file_over_200000_bytes_is_unreviewable(repo):
     assert _gate(repo, repo.commit()) == "file_bytes:docs/ok.md"
 
 
+def test_present_path_without_a_size_is_an_error(repo, monkeypatch):
+    repo.write("docs/guide.md", "guide 2\n")
+    head = repo.commit()
+    entries = changed_entries(repo.root, repo.base, head)
+    real_git = paths._git
+
+    def git_without_ls_tree_rows(root, args, what):
+        return b"" if args[0] == "ls-tree" else real_git(root, args, what)
+
+    monkeypatch.setattr(paths, "_git", git_without_ls_tree_rows)
+    with pytest.raises(paths.GitError):
+        unreviewable(repo.root, repo.base, head, entries)
+
+
+def test_gitlink_needs_no_size(repo):
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{repo.base},tools/sub")
+    repo.git("commit", "-q", "-m", "gitlink")
+    assert _gate(repo, repo.git("rev-parse", "HEAD")) is None
+
+
 def test_binary_file_is_unreviewable(repo):
     repo.write("assets/logo.bin", b"\x89PNG\x00\x01\x02")
     assert _gate(repo, repo.commit()) == "binary:assets/logo.bin"
@@ -363,27 +426,33 @@ def _write(path: Path, text):
     path.write_bytes(text.encode() if isinstance(text, str) else text)
 
 
+def _base_config(repo, text, rel=".claude/startup.toml"):
+    """Commit the repo config and make that commit the base."""
+    _write(repo.root / rel, text)
+    repo.base = repo.commit("config")
+
+
 @pytest.fixture
 def home(tmp_path):
     return tmp_path / "home"
 
 
 def test_no_config_files_is_absent(repo, home):
-    config = load_config(repo.root, home=home)
+    config = load_config(repo.root, repo.base, home=home)
     assert (config.status, config.add, config.remove) == ("absent", [], [])
     assert effective_patterns(config) == SDD_DEFAULT_PATTERNS
 
 
 def test_repo_file_adds_a_pattern(repo, home):
-    _write(repo.root / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_add = ["docs/**"]\n')
-    config = load_config(repo.root, home=home)
+    _base_config(repo, '[tcs]\npre_pr_review_paths_add = ["docs/**"]\n')
+    config = load_config(repo.root, repo.base, home=home)
     assert config.status == "ok"
     assert effective_patterns(config) == SDD_DEFAULT_PATTERNS + ["docs/**"]
 
 
 def test_global_file_removes_a_pattern(repo, home):
     _write(home / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = ["CLAUDE.md"]\n')
-    config = load_config(repo.root, home=home)
+    config = load_config(repo.root, repo.base, home=home)
     assert config.status == "ok"
     assert effective_patterns(config) == [p for p in SDD_DEFAULT_PATTERNS if p != "CLAUDE.md"]
 
@@ -391,8 +460,8 @@ def test_global_file_removes_a_pattern(repo, home):
 def test_repo_array_replaces_the_global_one_per_key(repo, home):
     _write(home / ".claude/startup.toml",
            '[tcs]\npre_pr_review_paths_add = ["a/**"]\npre_pr_review_paths_remove = ["*.sh"]\n')
-    _write(repo.root / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_add = ["b/**"]\n')
-    config = load_config(repo.root, home=home)
+    _base_config(repo, '[tcs]\npre_pr_review_paths_add = ["b/**"]\n')
+    config = load_config(repo.root, repo.base, home=home)
     assert config.add == ["b/**"]          # replaced, not merged
     assert config.remove == ["*.sh"]       # absent in the repo: global applies
     patterns = effective_patterns(config)
@@ -401,26 +470,25 @@ def test_repo_array_replaces_the_global_one_per_key(repo, home):
 
 def test_empty_repo_array_replaces_the_global_one(repo, home):
     _write(home / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = ["*.sh"]\n')
-    _write(repo.root / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = []\n')
-    assert effective_patterns(load_config(repo.root, home=home)) == SDD_DEFAULT_PATTERNS
+    _base_config(repo, '[tcs]\npre_pr_review_paths_remove = []\n')
+    assert effective_patterns(load_config(repo.root, repo.base, home=home)) == SDD_DEFAULT_PATTERNS
 
 
 def test_removed_pattern_not_in_the_default_is_ignored(repo, home):
-    _write(repo.root / ".claude/startup.toml",
-           '[tcs]\npre_pr_review_paths_remove = ["nope/**", "**/SCRIPTS/**"]\n')
-    config = load_config(repo.root, home=home)
+    _base_config(repo, '[tcs]\npre_pr_review_paths_remove = ["nope/**", "**/SCRIPTS/**"]\n')
+    config = load_config(repo.root, repo.base, home=home)
     assert config.status == "ok"
     assert effective_patterns(config) == SDD_DEFAULT_PATTERNS
 
 
 def test_added_pattern_already_listed_is_not_doubled(repo, home):
-    _write(repo.root / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_add = ["*.py", "x/**", "x/**"]\n')
-    assert effective_patterns(load_config(repo.root, home=home)) == SDD_DEFAULT_PATTERNS + ["x/**"]
+    _base_config(repo, '[tcs]\npre_pr_review_paths_add = ["*.py", "x/**", "x/**"]\n')
+    assert effective_patterns(load_config(repo.root, repo.base, home=home)) == SDD_DEFAULT_PATTERNS + ["x/**"]
 
 
 def test_file_without_the_keys_is_ok(repo, home):
-    _write(repo.root / ".claude/startup.toml", '[tcs]\ndocs_base = "docs/XDD"\n')
-    config = load_config(repo.root, home=home)
+    _base_config(repo, '[tcs]\ndocs_base = "docs/XDD"\n')
+    config = load_config(repo.root, repo.base, home=home)
     assert config.status == "ok"
     assert effective_patterns(config) == SDD_DEFAULT_PATTERNS
 
@@ -442,11 +510,13 @@ SECRET = "s3cr3t-content"
 )
 def test_broken_config_is_ignored_with_a_reason(repo, home, where, text, reason_start):
     good = '[tcs]\npre_pr_review_paths_remove = ["*.py"]\n'
-    bad_file = repo.root / ".claude/startup.toml" if where == "repo" else home / ".claude/startup.toml"
-    good_file = home / ".claude/startup.toml" if where == "repo" else repo.root / ".claude/startup.toml"
-    _write(bad_file, text)
-    _write(good_file, good)
-    config = load_config(repo.root, home=home)
+    if where == "repo":
+        _base_config(repo, text)
+        _write(home / ".claude/startup.toml", good)
+    else:
+        _write(home / ".claude/startup.toml", text)
+        _base_config(repo, good)
+    config = load_config(repo.root, repo.base, home=home)
     assert config.status == "ignored"
     assert config.reason.startswith(reason_start)
     assert where in config.reason
@@ -455,24 +525,111 @@ def test_broken_config_is_ignored_with_a_reason(repo, home, where, text, reason_
     assert config.status_line() == f"config=ignored:{config.reason}"
 
 
-def test_unreadable_file_is_ignored(repo, home):
-    (repo.root / ".claude/startup.toml").mkdir(parents=True)   # a directory: open() fails
-    config = load_config(repo.root, home=home)
+def test_repo_path_that_is_no_file_at_base_is_ignored(repo, home):
+    _base_config(repo, "x", rel=".claude/startup.toml/inner")   # a tree at base, not a blob
+    config = load_config(repo.root, repo.base, home=home)
     assert (config.status, config.reason) == ("ignored", "unreadable:repo")
     assert effective_patterns(config) == SDD_DEFAULT_PATTERNS
 
 
-def test_missing_tomllib_is_ignored(repo, home, monkeypatch):
+def test_unreadable_global_file_is_ignored(repo, home):
+    (home / ".claude/startup.toml").mkdir(parents=True)   # a directory: open() fails
+    config = load_config(repo.root, repo.base, home=home)
+    assert (config.status, config.reason) == ("ignored", "unreadable:global")
+    assert effective_patterns(config) == SDD_DEFAULT_PATTERNS
+
+
+def test_unknown_base_ignores_the_config(repo, home):
+    config = load_config(repo.root, "0" * 40, home=home)
+    assert (config.status, config.reason) == ("ignored", "unreadable:repo")
+
+
+# The branch under review must not weaken its own pass 2: the repo file is
+# read as it is at the base commit, never from the worktree or the branch.
+
+
+def test_worktree_config_is_not_read(repo, home):
+    repo.write(".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = ["**/.claude/**", "*.py"]\n')
+    repo.write("tests/test_a.py", "x = 2\n")
+    head = repo.commit("branch weakens its own review")
+    config = load_config(repo.root, repo.base, home=home)
+    assert config.status == "absent"
+    patterns = effective_patterns(config)
+    assert patterns == SDD_DEFAULT_PATTERNS
+    assert _pass2(repo, head, patterns) is True
+
+
+def test_uncommitted_worktree_config_is_not_read(repo, home):
     _write(repo.root / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = ["*.py"]\n')
+    assert load_config(repo.root, repo.base, home=home).status == "absent"
+
+
+def test_base_config_removes_a_pattern_whatever_the_branch_says(repo, home):
+    _base_config(repo, '[tcs]\npre_pr_review_paths_remove = ["*.py"]\n')
+    repo.write(".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = []\n')
+    repo.commit("branch changes the config")
+    config = load_config(repo.root, repo.base, home=home)
+    assert (config.status, config.remove) == ("ok", ["*.py"])
+    assert "*.py" not in effective_patterns(config)
+
+
+def test_broken_base_config_is_ignored_even_when_the_branch_fixes_it(repo, home):
+    _base_config(repo, '[tcs]\npre_pr_review_paths_add = [\n')
+    repo.write(".claude/startup.toml", '[tcs]\npre_pr_review_paths_add = ["x/**"]\n')
+    repo.commit("branch fixes the config")
+    config = load_config(repo.root, repo.base, home=home)
+    assert (config.status, config.reason) == ("ignored", "toml_error:repo")
+
+
+def test_config_missing_at_base_falls_back_to_global(repo, home):
+    _write(home / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = ["*.sh"]\n')
+    repo.write(".claude/startup.toml", '[tcs]\npre_pr_review_paths_remove = []\n')
+    repo.commit("added on the branch only")
+    config = load_config(repo.root, repo.base, home=home)
+    assert (config.status, config.remove) == ("ok", ["*.sh"])
+
+
+def test_repo_config_is_read_through_the_fixed_git_runner(repo, home, monkeypatch):
+    _base_config(repo, '[tcs]\npre_pr_review_paths_add = ["x/**"]\n')
+    seen = []
+    real_run = subprocess.run
+
+    def spy(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(paths.subprocess, "run", spy)
+    assert load_config(repo.root, repo.base, home=home).add == ["x/**"]
+    assert seen
+    for argv, kwargs in seen:
+        assert isinstance(argv, list) and argv[0] == "git"
+        assert kwargs["stdin"] is subprocess.DEVNULL
+        assert kwargs["timeout"] > 0
+        assert kwargs["env"]["LC_ALL"] == "C"
+        assert kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
+
+
+def test_no_home_ignores_the_config(repo, monkeypatch):
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(paths.Path, "home", staticmethod(no_home))
+    config = load_config(repo.root, repo.base)
+    assert (config.status, config.reason) == ("ignored", "no_home")
+    assert config.status_line() == "config=ignored:no_home"
+
+
+def test_missing_tomllib_is_ignored(repo, home, monkeypatch):
+    _base_config(repo, '[tcs]\npre_pr_review_paths_remove = ["*.py"]\n')
     monkeypatch.setitem(sys.modules, "tomllib", None)   # import tomllib -> ImportError
-    config = load_config(repo.root, home=home)
+    config = load_config(repo.root, repo.base, home=home)
     assert (config.status, config.reason) == ("ignored", "tomllib_missing")
     assert effective_patterns(config) == SDD_DEFAULT_PATTERNS
 
 
 def test_missing_tomllib_without_files_is_still_absent(repo, home, monkeypatch):
     monkeypatch.setitem(sys.modules, "tomllib", None)
-    assert load_config(repo.root, home=home).status == "absent"
+    assert load_config(repo.root, repo.base, home=home).status == "absent"
 
 
 def test_status_lines():
@@ -482,4 +639,4 @@ def test_status_lines():
 
 def test_home_defaults_to_the_user_home(repo, tmp_path):
     _write(tmp_path / "home" / ".claude/startup.toml", '[tcs]\npre_pr_review_paths_add = ["g/**"]\n')
-    assert load_config(repo.root).add == ["g/**"]
+    assert load_config(repo.root, repo.base).add == ["g/**"]
