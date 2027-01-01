@@ -65,7 +65,7 @@ Delivers the reviewer agent, the loop skill, the three route hooks and the desig
   4. Validate: contract tests and `tests/test_skill_body_size.py`, `tests/test_skill_dollar_substitution.py` pass; skill-author audit has no FAIL (the missing skill eval is ADR-11); the walkthrough notes are in the Decisions Log.
   5. Success: `[ref: PRD/F1 AC1, AC8; F2 AC6; F3 AC1-AC6; F4 AC7; F5 AC1-AC3]`; `[ref: SDD/Runtime View; lines: 705-779]`
 
-- [ ] **T2.3 The three route hooks** `[activity: prompt-authoring]`
+- [x] **T2.3 The three route hooks** `[activity: prompt-authoring]`
 
   1. Prime: SDD C4 block; implement-incremental Step 7 (L311-326) and its body budget (342 bytes left); implement-direct Step 5 (L168-176) and Never L61; finish-branch frontmatter, §4 YOLO shortcut (L115-128), Option 2 (L179-201); `tests/test_dispatch_detection.py` L265-273; `test_implement_direct_ladder.py` L96-100.
   2. Test: `tests/test_pre_pr_review_contract.py` (routes part): implement-incremental Step 7 calls the skill only on "Commit + PR" with `--route incremental` and `--test-cmd`; implement-direct Step 5 the same with `--route direct`, and its Never list still forbids the per-task chain while naming the single pre-PR review as not that chain; "Commit only" and "Skip" arms do not call it; finish-branch has `Skill` in `allowed-tools`, calls the skill at the start of Option 2 (reached by both the menu and the YOLO jump) with `--test-cmd`, takes the URL from `PRE_PR_REVIEW=`, reports "PR created" and keeps the worktree; on an unavailable skill it says "pre-PR review skipped: the pre-PR review skill is not available" and appends that sentence to the body; options 1 and 3 do not call it. Existing tests stay green (body size, dispatch detection, ladder).
