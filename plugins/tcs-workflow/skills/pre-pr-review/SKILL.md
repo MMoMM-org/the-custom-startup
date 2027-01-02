@@ -117,7 +117,7 @@ Read `reference/pr-description.md`, then write `<stateDir>/title.txt` and `<stat
 4. Write each reply to `<stateDir>/round-<N>-pass-<P>.json`: only the agent's JSON object (optionally inside one ```json fence), with any harness frame or indentation around it removed; nothing inside the object is changed, and `record` validates it. Then run `record --pass <P> --file "<that path>"`.
    - `valid=no` (exit 3): dispatch that pass once more, write and record again — with the same brief, or the brief rebuilt from item 2 when `error=` says the brief is incomplete. A finding titled "The brief is incomplete" is never fixed or rejected as a code finding.
    - `reason=head_moved`: HEAD changed since `round`, so run `round` again (it replaces the unrecorded round without using one up) and dispatch anew.
-   - `reason=recorded` (exit 2): every pass of this round is already recorded; go on to step 5 — re-run `round` only when a pass is invalid or missing.
+   - `reason=recorded` (exit 2): that pass is already recorded; dispatch only a missing or invalid pass, else go on to step 5.
    - Keep the `finding=` and `candidate=` lines for step 5.
 
 ### 5. Act on the verdict

@@ -22,7 +22,7 @@ cd "<root>" && python3 "<script>" reject --id <id> --reason "<reason>"
 - The reason says why, in one sentence a reviewer can check: "the caller already validates the path (hooks/x.sh:12)", not "not needed". The script refuses an empty one (`reason=empty_reason`).
 - A reason holding a double quote, a backtick, a dollar sign, a backslash or an exclamation mark is reworded without them, so the shell (zsh rewrites `!`) passes it unchanged.
 - "The test failed" is no reason: a failing fix is not a wrong finding.
-- `R<N>-LIMIT` and `R<N>-P<P>-VERDICT` are findings like any other: fix the cause (split the change) or reject them with a reason. A recorded pass is never run again for them: `record` refuses a finished round (`reason=recorded`), and the next round reviews anew.
+- `R<N>-LIMIT` and `R<N>-P<P>-VERDICT` are findings like any other: fix the cause (split the change) or reject them with a reason; `R<N>-LIMIT` may also open with it listed (SKILL step 5). A recorded pass is never run again for them: `record` refuses a pass already recorded (`reason=recorded`), and the next round reviews anew.
 
 ## Both passes report the same finding
 

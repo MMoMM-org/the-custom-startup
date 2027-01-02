@@ -214,13 +214,15 @@ Then open the pull request with the forge's own tooling — `gh pr create` where
 GitHub CLI is available, otherwise the creation URL most forges print in the
 `git push` output. Follow the repo's PR template and conventions if present.
 `--fill` still sets the title; the explicit `--body-file` wins over its body, so the body
-is the commit list with the skipped sentence appended (`<base>` from Step 1, written out):
+is the commit list with the path's sentence appended (`<base>` from Step 1, written out).
+`<sentence>` is that sentence, written out in the same call: "pre-PR review skipped: the pre-PR review skill is not available" for a missing skill, "pre-PR review did not finish" for Open without review.
 
 ```bash
 if command -v gh >/dev/null 2>&1; then
+  NOTE="<sentence>"
   BODY_FILE=$(mktemp)
   git log --reverse --format='- %s' "origin/<base>..HEAD" > "$BODY_FILE"
-  printf '\n%s\n' "pre-PR review skipped: the pre-PR review skill is not available" >> "$BODY_FILE"
+  printf '\n%s\n' "$NOTE" >> "$BODY_FILE"
   gh pr create --fill --body-file "$BODY_FILE"
   rm -f "$BODY_FILE"
 else

@@ -10,12 +10,13 @@ skipped-note, clear. Every command prints `key=value` lines, one per fact
 reviewed, 64 on a usage error or missing state. The refusals (`reason=`):
 init `dirty`, `no_base`, `empty_diff`, `state_path`; round `dirty`, `limit`,
 `empty_diff`, `no_title` (and exit 3 `delimiter`); record `head_moved`,
-`recorded` (every dispatched pass of the round already holds a valid reply);
-reject `empty_reason`; carry `no_reason`; verdict `head_moved`; yolo-log
-`state_path`, `yolo_log`; clear `state_path`; any command `git`. Paths and
-model text in the output are escaped (`\\xNN` for control and non-UTF-8
-bytes); on a line with several fields (`finding=`, `candidate=`) a free-text
-value also has `=` as `\\x3d`, so every `=` on such a line is a separator.
+`recorded` (that pass already holds a valid reply; an invalid or missing
+pass is recorded again); reject `empty_reason`; carry `no_reason`; verdict
+`head_moved`; yolo-log `state_path`, `yolo_log`; clear `state_path`; any
+command `git`. Paths and model text in the output are escaped (`\\xNN` for
+control and non-UTF-8 bytes); on a line with several fields (`finding=`,
+`candidate=`) a free-text value also has `=` as `\\x3d`, so every `=` on such
+a line is a separator.
 
 Run from the installed plugin, never from the checkout under review (ADR-4).
 Standard library only; Python 3.11+.
@@ -34,7 +35,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 from pre_pr_review_lib import paths, state  # noqa: E402
 from pre_pr_review_lib.paths import GitError, escape_field, escape_path  # noqa: E402
-from pre_pr_review_lib.verdict import PassResult, Rejection, is_brief_incomplete, parse_reply  # noqa: E402
+from pre_pr_review_lib.verdict import (  # noqa: E402
+    PassResult, Rejection, is_brief_incomplete, is_usable, parse_reply,
+)
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -211,7 +214,8 @@ def cmd_round(args) -> int:
     head = head_of(root)
 
     last = st.last_round()
-    # A round without a verdict yet is replaced (same N); only complete rounds use up the limit.
+    # An incomplete round (a dispatched pass not recorded valid) is replaced (same N);
+    # only complete rounds use up the limit.
     replace = last is not None and not last.is_complete()
     n = last.n if replace else len(st.rounds) + 1
     beyond = n > state.ROUND_LIMIT
@@ -278,11 +282,11 @@ def cmd_record(args) -> int:
         raise Usage(f"round {rnd.n} does not dispatch pass {key}")
     if head_of(root) != rnd.head:
         raise Refused("head_moved")
-    if rnd.is_complete():
-        # A finished round keeps its replies: recording over one would renumber
-        # findings the session may already have rejected. Only an invalid or
-        # missing pass is recorded again.
-        raise Refused("recorded", round=str(rnd.n))
+    if is_usable(rnd.passes.get(key)):
+        # A valid reply is kept: recording over it would renumber findings the
+        # session may already have rejected. Only an invalid or missing pass is
+        # recorded again.
+        raise Refused("recorded", round=str(rnd.n), **{"pass": key})
     try:
         raw = Path(args.file).read_bytes()
     except OSError:

@@ -476,7 +476,7 @@ def yolo_entries(state: ReviewState, today: str) -> list[str]:
             f"- [ ] **Target:** `{YOLO_TARGET}`\n"
             f"  Pre-PR review {finding.id} ({finding.severity}) at `{_where(finding)}` on branch "
             f"`{escape_path(state.branch)}` was open when the PR was opened: "
-            f"{quoted(finding.title)} — {one_line(finding.detail)}\n"
+            f"{quoted(finding.title)} — {quoted(finding.detail)}\n"
             f"  *({today})*\n"
         )
     return entries

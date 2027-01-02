@@ -334,7 +334,7 @@ def test_the_limit_under_yolo_opens_with_the_findings_listed_and_logs_them(yolo_
     assert re.fullmatch(
         r"- \[ \] \*\*Target:\*\* `docs/ai/memory/troubleshooting\.md`\n"
         r"  Pre-PR review R3-P2-1 \(high\) at `src/tool\.py:3` on branch `feature` was open when the PR was "
-        r"opened: \"retry loops forever \(round 3\)\" — No attempt cap in round 3\. Cap the attempts\.\n"
+        r"opened: \"retry loops forever \(round 3\)\" — \"No attempt cap in round 3\. Cap the attempts\.\"\n"
         rf"  \*\({today}\)\*\n", log), log
     _assert_no_approval_wording(log)
     # The log is the only file outside the state folder, and it is not in the pushed branch

@@ -965,8 +965,51 @@ def check_option_2_unavailable_skill(body: str) -> None:
     assert "continue" in rule
     create = next((l for l in option.splitlines() if "gh pr create" in l and "--body-file" in l), "")
     assert "--fill" in create
-    append = next((l for l in option.splitlines() if SKIPPED in l and "printf" in l), "")
+    append = next((l for l in option.splitlines() if "printf" in l and "$BODY_FILE" in l), "")
     assert ">>" in append
+
+
+DID_NOT_FINISH = "pre-PR review did not finish"
+
+
+def _pr_block(option: str) -> str:
+    blocks = re.findall(r"```bash\n(.*?)```", option, re.S)
+    block = next((b for b in blocks if "gh pr create" in b), "")
+    assert block, "no block opens the PR"
+    return block
+
+
+def check_option_2_body_sentence_per_path(body: str) -> None:
+    # Final drift (#397): a missing skill and an Open without review append different
+    # sentences, so the block takes the path's sentence instead of hard-coding one.
+    option = _option(2, body)
+    block = _pr_block(option)
+    lines = [line.strip() for line in block.splitlines()]
+    assert 'NOTE="<sentence>"' in lines, "the block sets no per-path sentence"
+    append = next((l for l in lines if l.startswith("printf") and "$BODY_FILE" in l), "")
+    assert append == "printf '\\n%s\\n' \"$NOTE\" >> \"$BODY_FILE\"", append
+    assert lines.index('NOTE="<sentence>"') < lines.index(append), "set before it is used"
+    assert SKIPPED not in block and DID_NOT_FINISH not in block, "a hard-coded sentence"
+    rule = _flat(next((l for l in option.splitlines() if "`<sentence>`" in l), ""))
+    assert "same call" in rule
+    assert f'"{_flat(SKIPPED)}" for a missing skill' in rule
+    assert f'"{_flat(DID_NOT_FINISH)}" for open without review' in rule
+
+
+def test_finish_branch_body_sentence_rule_holds():
+    check_option_2_body_sentence_per_path(_route_body(FINISH))
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda b: _replaced(b, '"$NOTE"', f'"{SKIPPED}"'),
+    lambda b: _without_lines(b, 'NOTE="<sentence>"'),
+    lambda b: _replaced(b, f', "{DID_NOT_FINISH}" for Open without review'),
+    lambda b: _replaced(b, " in the same call"),
+], ids=["hard-coded", "no-assignment", "no-did-not-finish", "not-same-call"])
+def test_finish_branch_body_sentence_check_fails_without_its_rule(mutate):
+    mutated = mutate(_route_body(FINISH))
+    with pytest.raises(AssertionError):
+        check_option_2_body_sentence_per_path(mutated)
 
 
 FINISH_CHECKS = [
@@ -1068,8 +1111,12 @@ def check_round_three_reject_only_asks_again(body: str) -> None:
 
 
 def check_recorded_round_is_not_recorded_again(body: str) -> None:
+    # Final drift (#397): `record` refuses a pass already recorded valid, so the
+    # refusal can fire for one pass while the other is still missing.
     rule = next((line for line in _step(4, body).splitlines() if "`reason=recorded`" in line), "")
-    assert "re-run `round` only when a pass is invalid or missing" in rule
+    assert "that pass is already recorded" in rule
+    assert "dispatch only a missing or invalid pass, else go on to step 5" in rule
+    assert "re-run `round`" not in rule, "a dead clause: `round` never follows a refused record"
 
 
 def check_delimiter_collision_skips_the_review(body: str) -> None:
@@ -1110,6 +1157,13 @@ def check_brief_incomplete_is_redispatched(body: str) -> None:
 def check_loop_never_reruns_a_recorded_pass(text: str) -> None:
     rule = _flat(next((line for line in _section("Reject", text).splitlines() if "`R<N>-LIMIT`" in line), ""))
     assert "rerun the pass" not in rule and "`reason=recorded`" in rule
+
+
+def check_loop_limit_has_three_ways(text: str) -> None:
+    rule = _flat(next((line for line in _section("Reject", text).splitlines() if "`R<N>-LIMIT`" in line), ""))
+    assert "fix the cause (split the change)" in rule and "reject them with a reason" in rule
+    assert "`r<n>-limit` may also open with it listed (skill step 5)" in rule
+    assert "refuses a pass already recorded" in rule and "finished round" not in rule
 
 
 # --- the agent -------------------------------------------------------------------------
@@ -1195,6 +1249,11 @@ DRIFT_CHECKS = [
     (check_round_three_reject_only_asks_again, _skill_body, lambda b: _replaced(b, " (round 3 or later: step 6)")),
     (check_round_three_reject_only_asks_again, _skill_body, lambda b: _replaced(b, "a finding left open asks this question again")),
     (check_recorded_round_is_not_recorded_again, _skill_body, lambda b: _without_lines(b, "`reason=recorded`")),
+    (check_recorded_round_is_not_recorded_again, _skill_body,
+     lambda b: _replaced(b, "dispatch only a missing or invalid pass, else go on to step 5",
+                         "dispatch only a missing or invalid pass, else go on to step 5 — re-run `round` only when a pass is invalid or missing")),
+    (check_loop_limit_has_three_ways, _loop, lambda b: _replaced(b, "; `R<N>-LIMIT` may also open with it listed (SKILL step 5)")),
+    (check_loop_limit_has_three_ways, _loop, lambda b: _replaced(b, "refuses a pass already recorded", "refuses a finished round")),
     (check_delimiter_collision_skips_the_review, _skill_body, lambda b: _replaced(b, "no round exists")),
     (check_synthetic_findings_have_the_scripts_text, _skill_body, lambda b: _without_lines(b, "R<N>-LIMIT medium")),
     (check_synthetic_findings_have_the_scripts_text, _skill_body, lambda b: _without_lines(b, "R<N>-P<P>-VERDICT medium")),

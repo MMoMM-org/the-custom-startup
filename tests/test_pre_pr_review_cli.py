@@ -853,8 +853,8 @@ def test_yolo_log_appends_one_entry_per_open_finding(repo):
     assert [e[0] for e in entries] == ["docs/ai/memory/troubleshooting.md"] * 2
     first, second = entries[0][1], entries[1][1]
     assert "R2-P1-1 (medium)" in first and "`a.py:6`" in first and "branch `feature`" in first
-    assert '"Reworded" — d' in first
-    assert "R2-P1-2 (high)" in second and "`c.py`" in second and '"A problem" — d' in second
+    assert '"Reworded" — "d"' in first
+    assert "R2-P1-2 (high)" in second and "`c.py`" in second and '"A problem" — "d"' in second
 
 
 def test_yolo_log_creates_the_file(repo):
@@ -1177,7 +1177,7 @@ def test_record_refuses_a_one_pass_round_already_recorded(docs_repo):
     assert _record(docs_repo, 1, _reply("changes", [_finding()])).returncode == 0
     res = _record(docs_repo, 1, _reply("approve"))
     assert res.returncode == 2
-    assert _values(res.stdout) == {"reason": "recorded", "round": "1"}
+    assert _values(res.stdout) == {"reason": "recorded", "round": "1", "pass": "1"}
     stored = docs_repo.state()["rounds"][0]["passes"]["1"]
     assert stored["verdict"] == "changes", "the refused reply must not replace the stored one"
 
@@ -1237,3 +1237,71 @@ def test_record_keeps_a_code_finding_that_only_mentions_the_brief(docs_repo):
     _round(docs_repo)
     res = _record(docs_repo, 1, _reply("changes", [_finding(path="a.py", title="The brief is incomplete")]))
     assert res.returncode == 0, res.stdout
+
+
+# --------------------------------------------------------------------------
+# Final drift: a pass already recorded valid is not recorded again (#397)
+
+
+def _stored_pass(repo, pass_no, round_index=0):
+    return repo.state()["rounds"][round_index]["passes"][str(pass_no)]
+
+
+def test_record_refuses_a_valid_pass_again_while_the_other_is_missing(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, _reply("changes", [_finding(), _finding("high", path="c.py")])).returncode == 0
+    res = _record(repo, 1, _reply("changes", [_finding(path="b.py")]))
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert _values(res.stdout) == {"reason": "recorded", "round": "1", "pass": "1"}
+
+
+def test_record_refusal_of_a_valid_pass_keeps_its_ids(repo):
+    _init(repo)
+    _round(repo)
+    _record(repo, 1, _reply("changes", [_finding(), _finding("high", path="c.py")]))
+    before = _stored_pass(repo, 1)
+    assert _record(repo, 1, _reply("changes", [_finding(path="b.py")])).returncode == 2
+    after = _stored_pass(repo, 1)
+    assert after == before
+    assert [f["id"] for f in after["findings"]] == ["R1-P1-1", "R1-P1-2"]
+
+
+def test_record_refusal_of_a_valid_pass_keeps_the_rejections(repo):
+    _init(repo)
+    _round(repo)
+    _record(repo, 1, _reply("changes", [_finding()]))
+    assert repo.run("reject", "--id", "R1-P1-1", "--reason", "kept on purpose").returncode == 0
+    assert _record(repo, 1, _reply("approve")).returncode == 2
+    assert [(r["id"], r["reason"]) for r in repo.state()["rejections"]] == [("R1-P1-1", "kept on purpose")]
+
+
+def test_record_accepts_an_invalid_pass_again_while_the_other_is_missing(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, "not json").returncode == 3
+    res = _record(repo, 1, _reply("changes", [_finding()]))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert [f["id"] for f in _stored_pass(repo, 1)["findings"]] == ["R1-P1-1"]
+
+
+def test_record_accepts_the_missing_pass_after_the_other_was_refused(repo):
+    _init(repo)
+    _round(repo)
+    _record(repo, 1, _reply("changes", [_finding()]))
+    assert _record(repo, 1, _reply("approve")).returncode == 2
+    assert _record(repo, 2, _reply("approve")).returncode == 0
+
+
+# --------------------------------------------------------------------------
+# Final drift: the YOLO log quotes the reviewer's detail as it quotes the title
+
+
+def test_yolo_log_quotes_the_detail(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    finding = {"severity": "high", "path": "a.py", "title": "T", "detail": 'Says "approved" — then stops'}
+    _record(docs_repo, 1, _reply("changes", [finding]))
+    assert docs_repo.run("yolo-log").returncode == 0
+    text = (docs_repo.root / "docs" / "ai" / "memory" / "yolo-review.md").read_text(encoding="utf-8")
+    assert '"T" — "Says \\"approved\\" — then stops"' in text, text

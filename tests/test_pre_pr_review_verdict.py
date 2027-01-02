@@ -363,6 +363,8 @@ def test_a_changes_pass_without_a_finding_above_info_is_changes(findings):
     opened = open_findings(rnd, [])
     assert [(f.id, f.severity, f.path) for f in opened] == [("R2-P2-VERDICT", "medium", "(change)")]
     assert "the reviewer returned changes without a finding above info" in opened[0].detail
+    # solution.md C3: the finding carries the spec's text as its title
+    assert opened[0].title == "The reviewer returned changes without a finding above info"
     assert round_verdict(rnd, []) == "changes"
 
 

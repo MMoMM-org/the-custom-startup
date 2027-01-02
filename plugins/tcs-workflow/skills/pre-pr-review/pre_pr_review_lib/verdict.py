@@ -312,7 +312,7 @@ def verdict_finding(rnd: RoundInput, pass_key: str) -> Finding | None:
         id=f"R{rnd.n}-P{pass_key}-VERDICT",
         severity="medium",
         path="(change)",
-        title="The reviewer returned changes without a finding",
+        title="The reviewer returned changes without a finding above info",
         detail="the reviewer returned changes without a finding above info",
     )
 
