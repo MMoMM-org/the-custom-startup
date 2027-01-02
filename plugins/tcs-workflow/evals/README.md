@@ -145,11 +145,15 @@ Measured on 2027-01-02 (Claude Code 2.1.358, Opus 5.5, 3 runs per case):
 
 | Run | Cost (notional) | Result |
 |---|---|---|
-| Suite | $40.07, 1890 s | #375 3/3, #392 3/3, #394 3/3, #378 2/3 |
+| Suite (CHANGELOG hunks still dropped) | $40.07, 1890 s | #375 3/3, #392 3/3, #394 3/3, #378 2/3 |
 | Clean cases, after keeping the CHANGELOG hunks | $23.31, 1137 s | all five 3/3, no finding above `info` |
+| Historic cases, after keeping the CHANGELOG hunks | $18.71, 1006 s | #375 3/3, #392 3/3, #394 3/3, #378 1/3 |
 | Ablation (pass-2 questions removed) | $39.74, 1891 s | #375 3/3, #392 3/3, #394 3/3, #378 score 0.87 |
 
-The historic and clean thresholds are met. The ablation threshold is not: without the six pass-2
+On the current prompts the clean threshold is met and three of the four historic cases meet theirs.
+#378 does not (1 of 3): every run returns `changes` and names the silent drop of lines over 8 KiB,
+but two runs rate it only `info`, and the grader needs it at `low` or above. The ablation rows
+predate the CHANGELOG-hunk change. The ablation threshold is not met: without the six pass-2
 questions the agent still catches #375, #392 and #394 in every run, so these cases do not show
 that the questions add signal. The pass-2 frame line stays in the weakened copy, and pass 1's
 Security area covers these problems too. The first clean run failed 0/5 because the cases then
