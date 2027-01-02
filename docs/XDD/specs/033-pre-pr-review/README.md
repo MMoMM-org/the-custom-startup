@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Created** | 2027-01-01 |
-| **Current Phase** | Ready |
+| **Current Phase** | Implemented |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
 | **Last Updated** | 2027-01-02 |
@@ -83,6 +83,7 @@
 | 2027-01-02 | T3.3 live-run observations deferred | The Tests line covers only `--test-cmd`; fixed findings leave no trace in the summary; suite-gate.md does not name this skill — not blocking; candidates for a follow-up |
 | 2027-01-02 | Spec follows the final build (T3.4) | solution.md: reply file holds the JSON object only (Primary Flow, ADR-3), incomplete-round wording and `Round.verdict` as a cache, `record` refuses a recorded valid pass (`round=`, `pass=`), yolo-log quotes the detail, VERDICT title, after-fix `--tests` rule and same-round duplicates, C2 stop/symlink rules and the eval-only `## Context` section, finish-branch per-path `NOTE`, progress-line form, ADR-1 to ADR-11, e2e test in the Directory Map, implement-incremental budget (144 bytes left), F6 AC4 in PRD wording (not met, #400), eval layout; plan/phase-2.md superseded notes on ADR-2 |
 | 2027-01-02 | T3.4 historic rerun on the current prompts (CHANGELOG hunks kept; $18.71 notional, 1006 s) | #375 3/3, #392 3/3, #394 3/3, #378 1/3: every #378 run returns `changes` and names the silent 8 KiB drop, but two rate it only `info` (their medium finding is a real second defect: an unreadable log reads as "no overrides"). F6 AC1 is strictly not met for #378 — a severity-calibration gap, not a missed problem; recorded for the owner |
+| 2027-01-02 | Implementation complete | Branch feature/397-pre-pr-review (not yet pushed; PR pending); pre-pr-review skill + pre-pr-reviewer agent + script, route hooks in implement-incremental/implement-direct/finish-branch, xdd-sdd/xdd-plan check, 9 eval cases; release entries tcs-workflow 4.5.0, tcs-helper 4.10.3; suite 6966 passed; F6 AC4 (ablation) and F6 AC1 for #378 not met, follow-up #400 |
 
 ## Context
 
