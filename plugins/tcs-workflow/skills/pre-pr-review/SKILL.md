@@ -97,7 +97,8 @@ Read `reference/pr-description.md`, then write `<stateDir>/title.txt` and `<stat
 
 ### 4. Run a round
 
-1. Run `round --tests <pass|fail|not_run>`. The value reports the last test run against the baseline (suite-gate.md): `pass` when it shows no failure outside the baseline, `fail` when it shows one, `not_run` when no run happened since the last commit or round, or none could be run. Round 1 after a completed baseline is `pass`: a baseline with known failures is still `pass`, since only failures outside it count. Keep `round=`, `head=`, `pass2=`, `input=`, `delimiter=`, `passes=`.
+1. Run `round --tests <pass|fail|not_run>`. The value reports the last test run against the baseline (suite-gate.md): `pass` when it shows no failure outside the baseline, `fail` when it shows one, `not_run` only when no test run covers the current HEAD, or none could be run. Round 1 after a completed baseline is `pass`: a baseline with known failures is still `pass`, since only failures outside it count. Keep `round=`, `head=`, `pass2=`, `input=`, `delimiter=`, `passes=`.
+   - After a fix (loop.md, Fix): the test run that made the fix committable counts for the next round — `pass` when it showed no failure outside the baseline and nothing changed between that run and the commit. A change after that run leaves HEAD uncovered: run the tests again, or report `not_run`.
    - `reason=limit`: step 6. `reason=empty_diff`: the fixes undid the whole change; no PR, report `skipped pr=none`. `reason=dirty`: commit or restore the stray change, then run it again; restore only files this loop changed, never the owner's edits (a change this loop did not make: ask the owner; YOLO: stop). `reason=no_title`: write the title, then run it again.
    - Exit 3 `reason=delimiter`: no round exists, so do not call `verdict`; AskUserQuestion: Open without review (body from `skipped-note --reason "delimiter collision"`) | Stop; YOLO: open; report `skipped`.
 2. Build one brief per pass, in this order; the reviewer reads the input file itself:
@@ -113,7 +114,7 @@ Read `reference/pr-description.md`, then write `<stateDir>/title.txt` and `<stat
 
    `<P>` is `1` for pass 1 and `2` for pass 2; `<token>`, `<head>` and `<input>` are the `delimiter=`, `head=` and `input=` values, `<input>` the absolute path of `round-<N>.input.md` as `round` printed it.
 3. Dispatch the Agent tool with `subagent_type: tcs-workflow:pre-pr-reviewer` once per pass in `passes=`; when `pass2=yes` send both calls in one message, so they run in parallel.
-4. Write each reply verbatim — the agent's final message, nothing added or trimmed — to `<stateDir>/round-<N>-pass-<P>.json`, then run `record --pass <P> --file "<that path>"`.
+4. Write each reply to `<stateDir>/round-<N>-pass-<P>.json`: only the agent's JSON object (optionally inside one ```json fence), with any harness frame or indentation around it removed; nothing inside the object is changed, and `record` validates it. Then run `record --pass <P> --file "<that path>"`.
    - `valid=no` (exit 3): dispatch that pass once more, write and record again — with the same brief, or the brief rebuilt from item 2 when `error=` says the brief is incomplete. A finding titled "The brief is incomplete" is never fixed or rejected as a code finding.
    - `reason=head_moved`: HEAD changed since `round`, so run `round` again (it replaces the unrecorded round without using one up) and dispatch anew.
    - `reason=recorded` (exit 2): every pass of this round is already recorded; go on to step 5 — re-run `round` only when a pass is invalid or missing.

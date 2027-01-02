@@ -544,11 +544,10 @@ def test_both_passes_are_dispatched_in_parallel():
     assert "pass2=yes" in dispatch
 
 
-def test_the_reply_is_written_verbatim_before_record():
+def test_the_reply_is_written_before_record():
     step = _flat(_step(4))
     assert "round-<n>-pass-<p>.json" in step
     assert step.index("round-<n>-pass-<p>.json") < step.index("record --pass")
-    assert "verbatim" in step[step.index("reply") :]
 
 
 def test_invalid_reply_and_head_moved():
@@ -702,9 +701,45 @@ def check_tests_value_rule(body: str) -> None:
     step = _flat(_step(4, body))
     assert "`pass` when it shows no failure outside the baseline" in step
     assert "`fail` when it shows one" in step
-    assert "`not_run` when no run happened since the last commit or round" in step
+    assert "`not_run` only when no test run covers the current head" in step
+    assert "no run happened since the last commit" not in step, "reads every fix round as `not_run`"
     assert "round 1 after a completed baseline is `pass`" in step
     assert "a baseline with known failures is still `pass`" in step
+
+
+def check_fix_run_counts_for_the_next_round(body: str) -> None:
+    # Live run (T3.3): loop.md tests, then commits, so a rule keyed to "since the last
+    # commit" made every fix round `not_run`. The run that made the fix committable counts.
+    step = _flat(_step(4, body))
+    rule = next((s for s in step.split("- ") if "made the fix committable" in s), "")
+    assert "counts for the next round" in rule
+    assert "`pass` when it showed no failure outside the baseline" in rule
+    assert "nothing changed between that run and the commit" in rule
+
+
+def check_loop_fix_run_is_the_next_rounds_run(text: str) -> None:
+    fix = _flat(_section("Fix", text))
+    rule = next((s for s in fix.split(". ") if "next `round --tests`" in s), "")
+    assert "run" in rule and "commit" in rule
+
+
+def check_reply_file_holds_only_the_object(body: str) -> None:
+    # Live run (T3.3): the harness frames and indents the agent's answer, so "verbatim"
+    # was unclear. The file holds the JSON object only; `record` validates it.
+    step = _flat(_step(4, body))
+    assert "verbatim" not in step
+    assert "only the agent's json object" in step
+    assert "one ```json fence" in step
+    assert "harness frame or indentation around it removed" in step
+    assert "nothing inside the object is changed" in step
+    assert "`record` validates it" in step
+
+
+def check_same_round_duplicates(text: str) -> None:
+    section = _flat(_section("Both passes", text))
+    assert "same round" in section and "same path, same problem" in section
+    assert "handled once" in section and "one fix covers both ids" in section
+    assert "same reason" in section and "reject each id" in section
 
 
 def check_limit_route_in_round(body: str) -> None:
@@ -759,6 +794,10 @@ def _pr_description() -> str:
 REVIEW_CHECKS = [
     (check_brief_pass_line_renders, _skill_body, "`<P>` is"),
     (check_tests_value_rule, _skill_body, "known failures"),
+    (check_fix_run_counts_for_the_next_round, _skill_body, "made the fix committable"),
+    (check_loop_fix_run_is_the_next_rounds_run, _loop, "next `round --tests`"),
+    (check_reply_file_holds_only_the_object, _skill_body, "harness frame"),
+    (check_same_round_duplicates, _loop, "handled once"),
     (check_limit_route_in_round, _skill_body, "`reason=limit`"),
     (check_dirty_restores_only_own_files, _skill_body, "`reason=dirty`"),
     (check_verdict_is_run_in_step_5, _skill_body, "Run `verdict`, then"),
