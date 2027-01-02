@@ -44,7 +44,7 @@ Delivers the eval cases, the shipped documentation, and a check of the whole flo
   4. Validate: structural tests pass; with the owner's go, the run meets the thresholds (see Success) or the gap is recorded as a finding for the owner.
   5. Success: `[ref: PRD/F6 AC1, AC2, AC4]`; `[ref: SDD/Quality Requirements]`
 
-- [ ] **T3.2 Documentation and release entries** `[activity: documentation]` `[parallel: true]`
+- [x] **T3.2 Documentation and release entries** `[activity: documentation]` `[parallel: true]`
 
   1. Prime: SDD Directory Map (docs), research.md §6 (shipping); `plugins/tcs-workflow/README.md`, `plugins/tcs-helper/README.md`, `docs/reference/plugins.md` (finish-branch PR option), the three CHANGELOGs. The skill and agent names and the skill count were done in T1.4 and T2.1.
   2. Test: `scripts/ci/check-docs-sync.sh` fails without the root CHANGELOG entry; `check-changelog-version-sync.sh --allow-ahead 1` checks the plugin headings.
