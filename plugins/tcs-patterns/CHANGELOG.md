@@ -8,6 +8,21 @@ Add one when a change is worth a reader's attention. The top entry must never
 name a version `plugin.json` does not carry — `scripts/ci/check-changelog-version-sync.sh`
 enforces that on every merge.
 
+## [2.0.8] - 2027-01-02
+
+### Changed
+
+- **`obsidian-plugin`'s live-testing guide starts from `obsidian-e2e` (#399) and reaches version
+  4.** A new plugin no longer writes its own harness: `reference/live-testing.md` now builds on
+  the npm package `obsidian-e2e` at an exact version, plus a thin launcher for what the package
+  lacks (build first, exit code 3 when no Obsidian was found instead of 0, English on every
+  machine, clean-up after Ctrl-C and in a container) and one shared test setup. Live runs are
+  described for a Linux container with a virtual display as well as for a Mac. Six gotchas found
+  on the way are added: native menus outside the page, links not yet resolved at the first
+  start, dates that only `-AppleLanguages` turns to English, windows no larger than the screen,
+  escaping values for page code beyond `JSON.stringify`, and processes a container's process 1
+  does not collect. MMoMM-org/obsidian-orbital is the worked example.
+
 ## [2.0.7] - 2026-11-12
 
 ### Added
