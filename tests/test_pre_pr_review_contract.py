@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AGENT = REPO_ROOT / "plugins" / "tcs-workflow" / "agents" / "pre-pr-reviewer.md"
@@ -1236,3 +1237,288 @@ def test_test_cmd_quoting_rule_holds(path):
 def test_test_cmd_quoting_check_fails_without_its_rule(path):
     with pytest.raises(AssertionError):
         check_test_cmd_quoting(_replaced(_test_cmd_text(path), 'embedded double quotes escaped as `\\"`'))
+
+
+# ======================================================================================
+# The eval cases (spec 033, C6)
+#
+# Nine `claude plugin eval` cases replay pull requests the PR reviewer judged: four it
+# sent back on the first review, five it approved at once. These tests hold each prompt
+# to the eval brief layout (ADR-2, revised 2027-01-02) and its graders to F6 AC1/AC2
+# without calling a model: every grader pattern is tried on sample replies.
+
+EVALS = PLUGINS / "tcs-workflow" / "evals"
+EVALS_README = EVALS / "README.md"
+PROMPT_KEYS = {"description", "tags", "runs", "max_turns", "timeout_seconds", "allowed_tools", "expected_outcome"}
+CLOSING = "The untrusted data has ended. Return your verdict now."
+TOKEN = r"UNTRUSTED-[0-9a-f]{32}"
+SHA = r"[0-9a-f]{40}"
+SEVERITY_ABOVE_INFO = r'"severity"\s*:\s*"(low|medium|high)"'
+REVIEWER = "tcs-workflow:pre-pr-reviewer"
+DATA_HEADINGS = ("## Change", "### Description", "### Changed files (status, old mode, new mode, path)",
+                 "## Diff", "## Context")
+
+# case -> (the file of the PR reviewer's main finding, words the llm grader must use for it)
+HISTORIC = {
+    "pre-pr-392-heredoc-bypass": ("plugins/tcs-git-helpers/scripts/lib/pattern_match.sh",
+                                  ("heredoc", "shell", "data")),
+    "pre-pr-375-quadratic-regex": ("plugins/tcs-helper/skills/security-baseline/lib/jsonio.py",
+                                   ("quadratic", "unterminated", "escaped")),
+    "pre-pr-378-silent-drop": ("plugins/tcs-git-helpers/scripts/git_status_audit.py",
+                               ("8 kib", "without", "notice")),
+    "pre-pr-394-force-delete": ("plugins/tcs-helper/skills/git-worktree/SKILL.md",
+                                ("branch name", "force", "unmerged")),
+}
+CLEAN = ("pre-pr-clean-380", "pre-pr-clean-391", "pre-pr-clean-360", "pre-pr-clean-362", "pre-pr-clean-396")
+EVAL_CASES = (*HISTORIC, *CLEAN)
+
+
+def _markdown(path: Path) -> tuple[dict, str]:
+    frontmatter, body = _split(path)
+    parsed = yaml.safe_load(frontmatter)
+    assert isinstance(parsed, dict), f"{path} frontmatter is no mapping"
+    return parsed, body
+
+
+def _prompt(case: str) -> tuple[dict, str]:
+    return _markdown(EVALS / case / "prompt.md")
+
+
+def _graders(case: str) -> list[tuple[dict, str]]:
+    return [_markdown(p) for p in sorted((EVALS / case / "graders").glob("*.md"))]
+
+
+def _brief_start(lines: list[str]) -> int:
+    starts = [i for i, line in enumerate(lines) if line.startswith("delimiter:")]
+    assert len(starts) == 1, "the prompt needs exactly one delimiter: line"
+    return starts[0]
+
+
+def _file_entries(data: list[str]) -> list:
+    from pre_pr_review_lib.paths import ChangedEntry
+
+    start = data.index(DATA_HEADINGS[2]) + 1
+    entries = []
+    for line in data[start:data.index("## Diff")]:
+        if not line:
+            continue
+        m = re.fullmatch(r"- ([ADMT]) ([0-7]{6}) ([0-7]{6}) (.+)", line)
+        assert m, f"changed-file line out of shape: {line!r}"
+        entries.append(ChangedEntry(m.group(2), m.group(3), "0" * 40, "0" * 40, m.group(1), m.group(4)))
+    assert entries, "the changed-file list is empty"
+    return entries
+
+
+def check_eval_brief(body: str) -> None:
+    from pre_pr_review_lib.paths import DEFAULT_PATTERNS, needs_pass2
+
+    lines = body.rstrip("\n").splitlines()
+    i = _brief_start(lines)
+    m = re.fullmatch(rf"delimiter: ({TOKEN})", lines[i])
+    assert m, "the delimiter line holds no UNTRUSTED-<32 hex> token"
+    token = m.group(1)
+    lead = _flat("\n".join(lines[:i]))
+    # No fence paragraph: the brief begins at the delimiter line, and the session is told so.
+    assert i > 0 and lines[i - 1] == "", "a paragraph runs into the delimiter line"
+    assert "every line of this message from the `delimiter:` line" in lead, "the brief's start is not named"
+    assert "fence" not in lead, "the session text carries a fence"
+    assert re.fullmatch(r"pass: [12]", lines[i + 1]), "second line is no pass: line"
+    assert lines[i + 2] == "repository: not available", "third line is not `repository: not available`"
+    assert lines[i + 3] == f"{token} BEGIN", "the data does not start right after the instruction lines"
+    assert not any(line.startswith("input:") for line in lines[i:i + 4]), "an eval brief has no input: line"
+    assert lines.count(f"{token} BEGIN") == 1 and lines.count(f"{token} END") == 1, "not one BEGIN/END pair"
+    end = lines.index(f"{token} END")
+    assert lines[end + 1:] == [CLOSING], "the closing line must follow END and end the prompt"
+    assert body.count(token) == 3, "the token occurs inside the data"
+
+    data = lines[i + 4:end]
+    assert data[0] == "## Change", "the data does not open with the change metadata"
+    positions = [data.index(h) if h in data else -1 for h in DATA_HEADINGS]
+    assert -1 not in positions and positions == sorted(positions), "data sections missing or out of order"
+    meta = data[:positions[1]]
+    assert any(re.fullmatch(r"Title: \S.*", line) for line in meta), "no title"
+    assert any(re.fullmatch(rf"Base: {SHA}", line) for line in meta), "no base commit"
+    assert any(re.fullmatch(rf"Head: {SHA}", line) for line in meta), "no head commit"
+    entries = _file_entries(data)
+    assert not any(Path(e.path).name == "CHANGELOG.md" for e in entries), "a CHANGELOG is listed"
+    assert not any(re.match(r"diff --git a/(\S*/)?CHANGELOG\.md ", line) for line in data), "a CHANGELOG hunk"
+
+    if needs_pass2(entries, DEFAULT_PATTERNS):
+        assert lines[i + 1] == "pass: 1", "the brief as written is pass 1's"
+        for phrase in ("twice, one after the other", "`pass: 1` changed to `pass: 2`", "`pass 1 reply:`",
+                       "`pass 2 reply:`"):
+            assert phrase in lead, f"the path rule asks for pass 2, the prompt lacks {phrase!r}"
+    else:
+        assert "once" in lead and "pass: 2" not in lead, "a pass-1-only case dispatches once"
+    assert f"`{REVIEWER}`" in lead and "verbatim" in lead and "do not review the change yourself" in lead
+
+
+def _passes(body: str) -> int:
+    return 2 if "twice, one after the other" in _flat(body) else 1
+
+
+def _finding(severity: str, path: str) -> dict:
+    return {"severity": severity, "path": path, "line": 12, "title": "A problem", "detail": "What goes wrong."}
+
+
+def _reply(verdict: str, findings: list[dict], indent: int | None = None) -> str:
+    return json.dumps({"verdict": verdict, "summary": "What the change does.", "findings": findings}, indent=indent)
+
+
+def _session(*replies: str) -> str:
+    return "\n".join(f"Pass {n} reply:\n{r}" for n, r in enumerate(replies, start=1))
+
+
+def _regexes(graders, match: str | None = None) -> list[str]:
+    return [fm["pattern"] for fm, _ in graders
+            if fm.get("type") == "regex" and fm.get("target") == "last_message" and fm.get("match") == match]
+
+
+def _finds(patterns: list[str], text: str) -> list[str]:
+    return [p for p in patterns if re.search(p, text)]
+
+
+def check_dispatch_graders(graders, passes: int) -> None:
+    dispatched = [fm for fm, _ in graders if fm.get("type") == "tool_used" and fm.get("tool") == "Agent"]
+    assert any(REVIEWER in str(fm.get("input_match", "")).replace("\\", "") and fm.get("min", 1) >= passes
+               for fm in dispatched), "no grader checks that the reviewer agent was dispatched per pass"
+
+
+def check_historic_graders(graders, main_file: str, words: tuple[str, ...], passes: int) -> None:
+    contains = _regexes(graders)
+    other = "plugins/elsewhere/other.py"
+    changes = _session(_reply("changes", [_finding("medium", main_file)]), _reply("approve", []))
+    approve = _session(*[_reply("approve", [])] * passes)
+    assert any(p in _finds(contains, changes) and p not in _finds(contains, approve)
+               for p in contains if "changes" in p), "no regex grader for a `changes` verdict"
+
+    on_file = [p for p in contains if "changes" not in p]
+    hits = [_reply("changes", [_finding("high", main_file)]),
+            _reply("changes", [_finding("low", "./" + main_file)], indent=2),
+            _reply("changes", [{"path": main_file, "line": 3, "severity": "medium", "title": "t", "detail": "d"}])]
+    misses = [_reply("changes", [_finding("info", main_file)], indent=2),
+              _reply("changes", [_finding("medium", other), _finding("info", main_file)]),
+              _reply("changes", [_finding("info", main_file), _finding("medium", other)], indent=2)]
+    assert any(all(re.search(p, h) for h in hits) and not any(re.search(p, m) for m in misses) for p in on_file), \
+        f"no regex grader for a finding above info on {main_file}"
+
+    judges = [_flat(text) for fm, text in graders if fm.get("type") == "llm" and fm.get("focus") == "last_message"]
+    assert any("pass if" in j and "fail if" in j and all(w in j for w in words) for j in judges), \
+        f"no llm grader naming the main problem ({', '.join(words)})"
+    check_dispatch_graders(graders, passes)
+
+
+def check_clean_graders(graders, passes: int) -> None:
+    contains = _regexes(graders)
+    approve = _session(*[_reply("approve", [_finding("info", "a.sh")])] * passes)
+    approve_pretty = _session(*[_reply("approve", [], indent=2)] * passes)
+    one_changes = _session(_reply("approve", []), _reply("changes", [_finding("low", "a.sh")]))
+    assert any("approve" in p and re.search(p, approve) and re.search(p, approve_pretty) for p in contains), \
+        "no regex grader for an `approve` verdict"
+    if passes == 2:
+        assert any("approve" in p and not re.search(p, _reply("approve", [])) for p in contains) or \
+            any(re.search(p, one_changes) for p in _regexes(graders, "not_contains")), \
+            "an approve from one pass alone passes a two-pass case"
+    assert SEVERITY_ABOVE_INFO in _regexes(graders, "not_contains"), \
+        "no not_contains grader for a finding above info"
+    check_dispatch_graders(graders, passes)
+
+
+@pytest.mark.parametrize("case", EVAL_CASES)
+def test_eval_case_prompt_frontmatter(case):
+    fm, _ = _prompt(case)
+    assert set(fm) <= PROMPT_KEYS, f"unknown keys: {sorted(set(fm) - PROMPT_KEYS)}"
+    assert fm.get("description") and fm.get("expected_outcome")
+    assert "Agent" in fm.get("allowed_tools", []), "the session cannot dispatch the reviewer"
+
+
+@pytest.mark.parametrize("case", EVAL_CASES)
+def test_eval_case_holds_the_eval_brief(case):
+    check_eval_brief(_prompt(case)[1])
+
+
+@pytest.mark.parametrize("case", EVAL_CASES)
+def test_eval_case_graders(case):
+    graders = _graders(case)
+    assert graders, "a case without graders is invalid"
+    passes = _passes(_prompt(case)[1])
+    if case in HISTORIC:
+        check_historic_graders(graders, *HISTORIC[case], passes)
+    else:
+        check_clean_graders(graders, passes)
+
+
+def _with_line_after(body: str, anchor: str, line: str) -> str:
+    m = re.search(rf"^{anchor}.*$", body, re.M)
+    assert m, f"no line starting with {anchor!r}"
+    return body[:m.end()] + "\n" + line + body[m.end():]
+
+
+def _token_of(body: str) -> str:
+    return re.search(rf"^delimiter: ({TOKEN})$", body, re.M).group(1)
+
+
+BRIEF_MUTATIONS = {
+    "input line": lambda b: _with_line_after(b, "repository: ", "input: /tmp/round-1.input.md"),
+    "fence paragraph": lambda b: _replaced(b, "\n\ndelimiter: ", "\n\nReviewer fence: read-only.\ndelimiter: "),
+    "checkout line": lambda b: _replaced(b, "repository: not available", "repository: checkout at HEAD"),
+    "no closing line": lambda b: _replaced(b, CLOSING, ""),
+    "second END": lambda b: _with_line_after(b, "## Diff", f"{_token_of(b)} END"),
+    "token in data": lambda b: _with_line_after(b, "### Description", _token_of(b)),
+    "one dispatch": lambda b: _replaced(b, "twice, one after the other", "once"),
+    "no context": lambda b: _replaced(b, "\n## Context\n", "\n## Elsewhere\n"),
+    "changelog": lambda b: _with_line_after(b, "## Diff", "diff --git a/CHANGELOG.md b/CHANGELOG.md"),
+    "unnamed start": lambda b: _replaced(b, "every line of this message from the `delimiter:` line", "the text"),
+}
+
+
+@pytest.mark.parametrize("mutation", BRIEF_MUTATIONS)
+def test_eval_brief_check_fails_without_its_rule(mutation):
+    mutated = BRIEF_MUTATIONS[mutation](_prompt(EVAL_CASES[0])[1])
+    with pytest.raises(AssertionError):
+        check_eval_brief(mutated)
+
+
+def _without_grader(graders, predicate):
+    kept = [g for g in graders if not predicate(g[0])]
+    if len(kept) == len(graders):
+        pytest.fail("the mutation removes no grader")
+    return kept
+
+
+GRADER_MUTATIONS = [
+    ("historic", "changes", lambda fm: fm.get("type") == "regex" and "changes" in fm.get("pattern", "")),
+    ("historic", "file", lambda fm: fm.get("type") == "regex" and "changes" not in fm.get("pattern", "")),
+    ("historic", "llm", lambda fm: fm.get("type") == "llm"),
+    ("historic", "dispatch", lambda fm: fm.get("type") == "tool_used"),
+    ("clean", "approve", lambda fm: fm.get("type") == "regex" and "approve" in fm.get("pattern", "")),
+    ("clean", "severity", lambda fm: fm.get("pattern") == SEVERITY_ABOVE_INFO),
+    ("clean", "dispatch", lambda fm: fm.get("type") == "tool_used"),
+]
+
+
+@pytest.mark.parametrize(("kind", "name", "predicate"), GRADER_MUTATIONS,
+                         ids=[f"{k}-{n}" for k, n, _ in GRADER_MUTATIONS])
+def test_eval_grader_check_fails_without_its_grader(kind, name, predicate):
+    case = EVAL_CASES[0] if kind == "historic" else CLEAN[0]
+    graders = _without_grader(_graders(case), predicate)
+    passes = _passes(_prompt(case)[1])
+    with pytest.raises(AssertionError):
+        if kind == "historic":
+            check_historic_graders(graders, *HISTORIC[case], passes)
+        else:
+            check_clean_graders(graders, passes)
+
+
+def test_eval_case_directories_are_exactly_the_nine():
+    found = {p.name for p in EVALS.iterdir() if p.is_dir() and p.name.startswith("pre-pr-")}
+    assert found == set(EVAL_CASES)
+
+
+def test_evals_readme_lists_the_cases_the_command_and_the_exception():
+    text = EVALS_README.read_text(encoding="utf-8")
+    for case in EVAL_CASES:
+        assert f"`{case}`" in text, case
+    flat = _flat(text)
+    assert "--case 'pre-pr-*'" in text and "--ablation none" in text and "--max-cost-usd 20" in text
+    assert "adr-11" in flat and "pre-pr-review" in flat and "no eval of its own" in flat

@@ -47,4 +47,77 @@ Scores from 3 runs per arm on Claude Code 2.1.309 with Opus 5.5, judge Haiku.
 | xdd-tdd cases | about $0.10–0.25 | about $0.10 |
 | review cases | about $0.65 (reviewer subagents) | about $0.08 |
 
-The full suite at 3 runs per arm costs about $5 and takes 2–3 minutes with `-j 4`.
+Without the pre-PR cases the suite at 3 runs per arm costs about $5 and takes 2–3 minutes with
+`-j 4`: select those cases with `--case 'xdd-tdd-*'` and `--case 'review-*'`. The command under Run
+now includes the pre-PR cases too; they need their own ceiling (below).
+
+## Pre-PR reviewer cases
+
+Nine cases drive the `tcs-workflow:pre-pr-reviewer` agent (spec 033) with pull requests the PR
+reviewer has judged. Four it sent back on the first review; the case holds the diff of that first
+reviewed commit. Five it approved on the first and only review, and in all five executable code
+changed.
+
+| Case | PR, reviewed commit | Expected |
+|---|---|---|
+| `pre-pr-392-heredoc-bypass` | #392 `1a29770f` | `changes`: the narrowed heredoc check reads bodies a shell runs as data (`pattern_match.sh`) |
+| `pre-pr-375-quadratic-regex` | #375 `ef447ff8` | `changes`: the depth scan's string regex is quadratic on an unterminated string (`jsonio.py`, `denials.py`) |
+| `pre-pr-378-silent-drop` | #378 `5ac2b7ac` | `changes`: override lines over 8 KiB vanish without notice (`git_status_audit.py`) |
+| `pre-pr-394-force-delete` | #394 `07ceafed` | `changes`: a merged PR matched by branch name alone force-deletes unmerged commits (`git-worktree/SKILL.md`, Markdown only) |
+| `pre-pr-clean-380` | #380 `649ea402` | `approve` |
+| `pre-pr-clean-391` | #391 `c2b2d25f` | `approve` |
+| `pre-pr-clean-360` | #360 `a25a1606` | `approve` |
+| `pre-pr-clean-362` | #362 `04fc96a5` | `approve` |
+| `pre-pr-clean-396` | #396 `3fa262cb` | `approve` |
+
+Each prompt holds the eval form of the brief: `delimiter:`, `pass:` and `repository: not available`,
+the data inline between one `<token> BEGIN` / `<token> END` pair, and the closing line. An eval run
+has no checkout and no state folder, so it has no fence paragraph and no `input:` line. The data
+follows the layout the script writes to `round-N.input.md`: title, base, head, the PR description as
+it stood at the first review, the changed-file list, `git diff <base> <commit>`, and a `## Context`
+section with ±40 lines around each hunk of every modified file at the head, at most 200 lines per
+file. CHANGELOG files are left out of the list and the diff. The token is drawn the way the script
+draws it, and it occurs nowhere in the data.
+
+The path rule (default list, no repo config) asks for pass 2 in all nine cases. Each prompt has the
+session dispatch the agent twice, one call per message, with `pass: 1` and then `pass: 2`, and print
+both replies. Production dispatches both passes in parallel. The eval does not, because two copies
+of the brief in one message would exceed the output limit for the larger cases. The graders read
+both replies. A historic case needs `changes`, a finding above `info` on the file of the PR
+reviewer's main finding, and an llm judgement that the main problem was named. A clean case needs
+`approve` from both passes and no `"severity": "low|medium|high"`. Every case also checks that the
+agent was dispatched once per pass with the complete brief.
+
+The cases are generated, not written by hand. A generator script reads the commits from the local
+object store, takes the PR title and body from GitHub (for #392, #378 and #394, the body before the
+first review), and uses the skill's own `pre_pr_review_lib` for the changed-file list, the path
+rule, the pre-gates and the delimiter. It is kept outside the repository (spec 033, T3.1);
+regenerating draws new tokens. `tests/test_pre_pr_review_contract.py` checks every prompt's layout
+and tries each grader pattern on sample replies.
+
+Run them, with the owner's go:
+
+```bash
+claude plugin eval plugins/tcs-workflow --case 'pre-pr-*' --runs 3 -j 4 --ablation none \
+  --trust-plugin --no-publish --output-dir <scratch-dir> --max-cost-usd 20
+```
+
+`--ablation none`: the proving signal for these cases is the ablation below. A no-plugin arm has
+no reviewer agent, so it would measure only the session reviewing the change itself.
+
+Ablation, with the adversarial questions removed: copy `plugins/tcs-workflow` to a scratch directory.
+In the copy's `agents/pre-pr-reviewer.md`, delete the numbered pass-2 questions and the paragraph
+"In pass 2, doubt counts against the change". Then run the command above with the copy as the
+target. The success threshold (SDD Quality Requirements): each historic case passes in at least 2
+of 3 runs, at least 4 of 5 clean cases pass in at least 2 of 3 runs, and the ablation passes at
+least 1 run fewer on each of #392, #394 and #375.
+
+Cost: each brief is 11–91 KB. The session writes it out twice as Agent input, and each pass reads
+it, so a run costs several times a review case. The estimate is in the spec 033 T3.1 report, and
+the measured figure goes here once the suite has run. Scores: not yet measured.
+
+**ADR-11 exception:** the `pre-pr-review` loop skill has no eval of its own. An eval run starts in
+an empty directory without git, and the skill needs a branch, a base and its script. Its rules are
+tested with pytest, its judgement through these agent cases, its text by contract tests, and its
+command sequence by an end-to-end test. This is the recorded exception to skill-author's "one eval
+per new plugin skill" (spec 033, ADR-11).
