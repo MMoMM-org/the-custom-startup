@@ -135,7 +135,7 @@ Each phase is defined in a separate file. Tasks follow red-green-refactor: **Pri
 
 - [x] [Phase 1: The rules script](phase-1.md)
 - [x] [Phase 2: Agent, skill and routes](phase-2.md)
-- [ ] [Phase 3: Evals, docs and end-to-end](phase-3.md)
+- [x] [Phase 3: Evals, docs and end-to-end](phase-3.md)
 
 ---
 

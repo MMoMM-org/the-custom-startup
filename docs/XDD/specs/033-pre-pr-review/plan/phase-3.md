@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Evals, docs and end-to-end"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 3
 ---
@@ -60,6 +60,6 @@ Delivers the eval cases, the shipped documentation, and a check of the whole flo
   4. Validate: e2e tests pass; the live run's report is in the Decisions Log.
   5. Success: the three routes' shared path works end to end `[ref: SDD/Runtime View]`
 
-- [ ] **T3.4 Phase Validation** `[activity: validate]`
+- [x] **T3.4 Phase Validation** `[activity: validate]`
 
   - Run the suite gate. Check every SDD acceptance criterion (SDD Acceptance Criteria section) against a test, an eval or a recorded live result. Final drift check of the spec against the implementation.
