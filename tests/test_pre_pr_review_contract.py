@@ -1313,6 +1313,17 @@ HISTORIC = {
 }
 CLEAN = ("pre-pr-clean-380", "pre-pr-clean-391", "pre-pr-clean-360", "pre-pr-clean-362", "pre-pr-clean-396")
 EVAL_CASES = (*HISTORIC, *CLEAN)
+# case -> the CHANGELOG files the real PR changed (`git diff --name-only <base> <head>`). The PR
+# reviewer saw their hunks, and the PR descriptions name the entries: a case without them gets
+# "changelog entries not in the diff" in every reply (Decisions Log, 2027-01-02).
+CHANGELOGS = {
+    "pre-pr-392-heredoc-bypass": ("CHANGELOG.md", "plugins/tcs-git-helpers/CHANGELOG.md",
+                                  "plugins/tcs-helper/CHANGELOG.md"),
+    "pre-pr-375-quadratic-regex": ("CHANGELOG.md", "plugins/tcs-helper/CHANGELOG.md"),
+    "pre-pr-378-silent-drop": ("CHANGELOG.md", "plugins/tcs-git-helpers/CHANGELOG.md"),
+    "pre-pr-394-force-delete": ("CHANGELOG.md", "plugins/tcs-helper/CHANGELOG.md"),
+    **{case: ("CHANGELOG.md", "plugins/tcs-git-helpers/CHANGELOG.md") for case in CLEAN},
+}
 
 
 def _markdown(path: Path) -> tuple[dict, str]:
@@ -1382,8 +1393,10 @@ def check_eval_brief(body: str, case: str) -> None:
     assert any(re.fullmatch(rf"Base: {SHA}", line) for line in meta), "no base commit"
     assert any(re.fullmatch(rf"Head: {SHA}", line) for line in meta), "no head commit"
     entries = _file_entries(data)
-    assert not any(Path(e.path).name == "CHANGELOG.md" for e in entries), "a CHANGELOG is listed"
-    assert not any(re.match(r"diff --git a/(\S*/)?CHANGELOG\.md ", line) for line in data), "a CHANGELOG hunk"
+    listed = {e.path for e in entries if Path(e.path).name == "CHANGELOG.md"}
+    assert listed == set(CHANGELOGS[case]), f"CHANGELOGs listed {sorted(listed)}, the PR changed {CHANGELOGS[case]}"
+    for path in CHANGELOGS[case]:
+        assert f"diff --git a/{path} b/{path}" in data, f"no diff hunk for {path}"
 
     if needs_pass2(entries, DEFAULT_PATTERNS):
         assert lines[i + 1] == "pass: 1", "the brief as written is pass 1's"
@@ -1505,6 +1518,14 @@ def _with_line_after(body: str, anchor: str, line: str) -> str:
     return body[:m.end()] + "\n" + line + body[m.end():]
 
 
+def _without_changelog_hunk(body: str) -> str:
+    """The root CHANGELOG's hunk cut out of the diff, up to the next file's header."""
+    pattern = r"^diff --git a/CHANGELOG\.md b/CHANGELOG\.md\n(?:(?!diff --git ).*\n)*?(?=diff --git )"
+    mutated, n = re.subn(pattern, "", body, count=1, flags=re.M)
+    assert n == 1, "no root CHANGELOG hunk to remove"
+    return mutated
+
+
 def _token_of(body: str) -> str:
     return re.search(rf"^delimiter: ({TOKEN})$", body, re.M).group(1)
 
@@ -1518,7 +1539,8 @@ BRIEF_MUTATIONS = {
     "token in data": lambda b: _with_line_after(b, "### Description", _token_of(b)),
     "one dispatch": lambda b: _replaced(b, "twice, one after the other", "once"),
     "no context": lambda b: _replaced(b, "\n## Context\n", "\n## Elsewhere\n"),
-    "changelog": lambda b: _with_line_after(b, "## Diff", "diff --git a/CHANGELOG.md b/CHANGELOG.md"),
+    "changelog hunk dropped": lambda b: _without_changelog_hunk(b),
+    "changelog unlisted": lambda b: _replaced(b, "\n- M 100644 100644 CHANGELOG.md\n", "\n"),
     "unnamed start": lambda b: _replaced(b, "every line of this message from the `delimiter:` line", "the text"),
     "partial brief allowed": lambda b: _replaced_words(b, "Send the brief in full or not at all.", "Send what fits."),
     "shortened dispatch allowed": lambda b: _replaced_words(b, "do not dispatch a shortened brief", "dispatch it"),

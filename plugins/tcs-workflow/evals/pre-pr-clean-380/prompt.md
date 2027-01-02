@@ -21,10 +21,10 @@ the case `pre-pr-clean-380` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-bca44292b4f68bec332a6f51a23588b8
+delimiter: UNTRUSTED-22dec35d8a1ebb14584a2e10233720ef
 pass: 1
 repository: not available
-UNTRUSTED-bca44292b4f68bec332a6f51a23588b8 BEGIN
+UNTRUSTED-22dec35d8a1ebb14584a2e10233720ef BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): enforce the audit log's field cap in the writer (#379)
@@ -52,11 +52,47 @@ https://claude.ai/code/session_01UDmBgheTDPkB6iCac1zcLv
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100644 100644 plugins/tcs-git-helpers/scripts/lib/audit_log.sh
 - M 100644 100644 plugins/tcs-git-helpers/tests/bats/lib_audit_log.bats
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b088a0d6..71b9d568 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
++- **Override audit rows stay short and on one line (#379).** The audit writer cuts commands to
++  256 characters and flattens them, whichever hook logs them.
+ - **`git-audit --overrides` survives a damaged or crafted log (#363).** Bad lines are skipped,
+   terminal escapes are shown as `?`, and rotated log files are listed too.
+ - **tcs-git-helpers no longer blocks an agent's auto-merge over its own comments (#376).** On a
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index 717ea7aa..997f43b4 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,16 @@
+ # Changelog
+ 
++## [2.7.10] - 2026-12-27
++
++### Fixed
++
++- **Override audit rows keep the 256-character, single-line field cap (#379).** `_audit_log` now
++  enforces it itself instead of trusting callers: `command` and `pattern` are flattened to one
++  line (tab, CR and LF as spaces, other bytes outside printable ASCII as `?`) and cut to 256
++  characters, and a cut command sets `tool_input_truncated`. `ask-guard.sh` passed the whole
++  command, so rows could grow without bound and, without jq, a multi-line command broke the JSONL
++  line.
++
+ ## [2.7.9] - 2026-12-27
+ 
+ ### Fixed
 diff --git a/plugins/tcs-git-helpers/scripts/lib/audit_log.sh b/plugins/tcs-git-helpers/scripts/lib/audit_log.sh
 index 0626f15e..f8d78a36 100644
 --- a/plugins/tcs-git-helpers/scripts/lib/audit_log.sh
@@ -460,5 +496,5 @@ index 1dcb11d4..07a7c54e 100644
    188	  [ "$output" = "OLD_ONE" ]
    189	}
    190	
-UNTRUSTED-bca44292b4f68bec332a6f51a23588b8 END
+UNTRUSTED-22dec35d8a1ebb14584a2e10233720ef END
 The untrusted data has ended. Return your verdict now.

@@ -21,10 +21,10 @@ the case `pre-pr-clean-391` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-936bc469392b761f7ff0a355adad893c
+delimiter: UNTRUSTED-64834db77e39de22d93d2fc8b3389127
 pass: 1
 repository: not available
-UNTRUSTED-936bc469392b761f7ff0a355adad893c BEGIN
+UNTRUSTED-64834db77e39de22d93d2fc8b3389127 BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): cite own references for merge and no-verify refusals (#390)
@@ -57,6 +57,8 @@ https://claude.ai/code/session_01UDmBghBWDYaP6SbCNcfxTG
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100755 100755 plugins/tcs-git-helpers/scripts/block-bad-git-ops.sh
 - M 100644 100644 plugins/tcs-git-helpers/tests/bats/block-bad-git-ops.bats
 - M 100644 100644 plugins/tcs-git-helpers/tests/bats/merge-with-findings.bats
@@ -64,6 +66,46 @@ https://claude.ai/code/session_01UDmBghBWDYaP6SbCNcfxTG
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 30bed401..17bedd83 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+   refusal names `/tcs-git-helpers:git`. `SANDBOX_CHAINED_GIT` no longer suggests a prefix override
+   as if it always worked, and a refusal cites the reference for the rule that fired.
+ 
++### Fixed
++
++- **Merge and `--no-verify` refusals cite the right reference (#390).** A refused `gh pr merge`
++  now points to the reference index, and a refused `--no-verify` to the destructive-operations
++  reference, as the skill does. Before, both listed three references that did not fit. A test now
++  fails when a refusal and the skill name different references for the same rule.
++
+ ## [Unreleased] — background check-in observability
+ 
+ ### Added
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index abd7a4c7..f7e4545d 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,17 @@
+ # Changelog
+ 
++## [2.8.1] - 2026-12-30
++
++### Fixed
++
++- **`MERGE_WITH_FINDINGS` and `NO_VERIFY` refusals cite their own reference (#390).** Neither rule
++  had a mapping, so a refusal naming only them listed the three defaults (destructive-ops,
++  force-push-safety, sandbox-and-git-config). `MERGE_WITH_FINDINGS` now cites `INDEX.md` and
++  `NO_VERIFY` cites `destructive-ops.md`, the references the skill's action table names.
++- **A drift test keeps the refusal references in step with the skill (#390).** `rule_docs_drift.bats`
++  T5 fails when a rule of `block-bad-git-ops.sh` has no reference, or one that differs from every
++  action-table row for that rule.
++
+ ## [2.8.0] - 2026-12-30
+ 
+ ### Added
 diff --git a/plugins/tcs-git-helpers/scripts/block-bad-git-ops.sh b/plugins/tcs-git-helpers/scripts/block-bad-git-ops.sh
 index 1334e11b..f602afd1 100755
 --- a/plugins/tcs-git-helpers/scripts/block-bad-git-ops.sh
@@ -760,5 +802,5 @@ index 16a0f42b..1ff64829 100644
    206	  _has "$output" "HOOKSPATH_OVERRIDE"
    207	  _has "$output" "WORKTREE_EXIT_WITH_CHANGES"
    208	  _has "$output" "MERGE_WITH_FINDINGS"
-UNTRUSTED-936bc469392b761f7ff0a355adad893c END
+UNTRUSTED-64834db77e39de22d93d2fc8b3389127 END
 The untrusted data has ended. Return your verdict now.

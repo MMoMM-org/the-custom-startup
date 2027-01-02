@@ -21,10 +21,10 @@ the case `pre-pr-392-heredoc-bypass` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-a3f6068a1a37621616f1a05f4b30431f
+delimiter: UNTRUSTED-e5f16d11d6385d2619b6b110c04b4a75
 pass: 1
 repository: not available
-UNTRUSTED-a3f6068a1a37621616f1a05f4b30431f BEGIN
+UNTRUSTED-e5f16d11d6385d2619b6b110c04b4a75 BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): judge a heredoc by the command that receives it (#385)
@@ -70,16 +70,59 @@ https://claude.ai/code/session_01UDmBghBWDYaP6SbCNcfxTG
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100644 100644 plugins/tcs-git-helpers/scripts/lib/pattern_match.sh
 - M 100644 100644 plugins/tcs-git-helpers/skills/git/SKILL.md
 - M 100644 100644 plugins/tcs-git-helpers/tests/bats/block-bad-git-ops.bats
 - M 100644 100644 plugins/tcs-git-helpers/tests/bats/lib_pattern_match.bats
 - M 100644 100644 plugins/tcs-git-helpers/tests/bats/lib_strip_linear.bats
+- M 100644 100644 plugins/tcs-helper/CHANGELOG.md
 - M 100644 100644 plugins/tcs-helper/scripts/observability/git_ops.sh
 - M 100644 100644 plugins/tcs-helper/tests/bats/observability-git-parity.bats
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 17bedd83..f3598a90 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+   now points to the reference index, and a refused `--no-verify` to the destructive-operations
+   reference, as the skill does. Before, both listed three references that did not fit. A test now
+   fails when a refusal and the skill name different references for the same rule.
++- **Git text in a heredoc written to a file is no longer refused (#385).** `cat >> notes.md
++  <<'EOF'` after a `sed` on the same line, or `cat > notes.sh <<'EOF'`, kept the body in scope and
++  a git command named in it was refused. Now only the command that receives the heredoc decides
++  whether its body is code; a heredoc fed to a shell or piped into one is still checked, and so,
++  newly, is one fed to `{ …; }` or `( … )`. Observability's copy of the check follows.
+ 
+ ## [Unreleased] — background check-in observability
+ 
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index f7e4545d..69422da0 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,19 @@
+ # Changelog
+ 
++## [2.8.2] - 2026-12-30
++
++### Fixed
++
++- **Heredoc bodies written to a file are no longer read as commands (#385).** The check that keeps
++  a heredoc body in scope because an interpreter reads it scanned the whole opener line. A `sed`
++  earlier on the line (`sed -i … && cat >> notes.md <<'EOF'`) or a file extension
++  (`cat > notes.sh <<'EOF'`) kept a data body in scope, and git text in it was refused like a
++  command. `_heredoc_feeds_interpreter` now looks only at the command that receives the heredoc and
++  its pipeline (`cat <<EOF | bash` stays code). An open quote or a compound command
++  (`{ …; } <<EOF`, `done <<EOF`) falls back to the whole-line check.
++- **A heredoc into a group or subshell is code (#385).** `{ bash; } <<EOF` and `(bash; cat) <<EOF`
++  were read as data, because a name followed by `;` or `)` was not taken as an interpreter.
++
+ ## [2.8.1] - 2026-12-30
+ 
+ ### Fixed
 diff --git a/plugins/tcs-git-helpers/scripts/lib/pattern_match.sh b/plugins/tcs-git-helpers/scripts/lib/pattern_match.sh
 index e3337656..c5097f7a 100644
 --- a/plugins/tcs-git-helpers/scripts/lib/pattern_match.sh
@@ -312,6 +355,25 @@ index cc11c6ef..3da42940 100644
            continue
          fi
          rest="${rest#-}"
+diff --git a/plugins/tcs-helper/CHANGELOG.md b/plugins/tcs-helper/CHANGELOG.md
+index 05e9a4a5..40854bd6 100644
+--- a/plugins/tcs-helper/CHANGELOG.md
++++ b/plugins/tcs-helper/CHANGELOG.md
+@@ -1,5 +1,14 @@
+ # Changelog
+ 
++## [4.10.1] - 2026-12-30
++
++### Fixed
++
++- **Observability's git-op extraction follows the guard's heredoc fix (#385).**
++  `observability/git_ops.sh` carries the new copy `_git_ops_heredoc_feeds_interpreter`, so a
++  `git reset` named in a heredoc written to a file is not recorded as a git operation, and a
++  heredoc piped into a shell or fed to `{ …; }` still is. The parity corpus covers the new cases.
++
+ ## [4.10.0] - 2026-12-28
+ 
+ ### Added
 diff --git a/plugins/tcs-helper/scripts/observability/git_ops.sh b/plugins/tcs-helper/scripts/observability/git_ops.sh
 index c8cf4f29..fddcd0d4 100644
 --- a/plugins/tcs-helper/scripts/observability/git_ops.sh
@@ -1395,5 +1457,5 @@ index 388db667..41128ed2 100644
    112	}
    113	
    114	# The [stripped] section of $_OUT (the fully stripped text).
-UNTRUSTED-a3f6068a1a37621616f1a05f4b30431f END
+UNTRUSTED-e5f16d11d6385d2619b6b110c04b4a75 END
 The untrusted data has ended. Return your verdict now.

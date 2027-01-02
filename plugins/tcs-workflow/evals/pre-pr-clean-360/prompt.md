@@ -21,10 +21,10 @@ the case `pre-pr-clean-360` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-d92a8667b067b6c9037081ab893aeeef
+delimiter: UNTRUSTED-5dd444bd0e9a8dafa393b7bd5c4c6a22
 pass: 1
 repository: not available
-UNTRUSTED-d92a8667b067b6c9037081ab893aeeef BEGIN
+UNTRUSTED-5dd444bd0e9a8dafa393b7bd5c4c6a22 BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): cap config lines before trimming (#346)
@@ -62,6 +62,8 @@ Padding and comments now count towards the 320 characters. A line that was > 320
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100644 100644 plugins/tcs-git-helpers/scripts/lib/config_parser.sh
 - M 100644 100644 plugins/tcs-git-helpers/templates/githooks/lib-config-parser.sh
 - M 100644 100644 plugins/tcs-git-helpers/templates/githooks/lib-harness.sh
@@ -70,6 +72,43 @@ Padding and comments now count towards the 320 characters. A line that was > 320
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4f556bc9..e07855a6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+   (#358).** A review in state `APPROVED` with a body ("Approved `<sha>` — no findings") counted as a
+   new comment and denied `gh pr merge --auto`. Approving reviews no longer count; commenting reviews
+   with a body still do. Update the plugin; no `git-setup --update` needed.
++- **tcs-git-helpers config parser no longer stalls on a long blank-padded `.githooks/.config` line
++  (#346).** The 320-character cap now applies before whitespace trimming, whose cost grew with the
++  square of the line length. Run `/tcs-git-helpers:git-setup --update` (bundle `h16`).
+ 
+ ## [Unreleased] — prompt-author
+ 
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index 92b1b844..ec985d06 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,18 @@
+ # Changelog
+ 
++## [2.7.3] - 2026-12-21
++
++### Fixed
++
++- **A long blank-padded line in `.githooks/.config` no longer stalls `pre-commit` and `commit-msg`
++  (#346).** The config parser stripped whitespace one character per loop iteration before its
++  320-character line cap, which is quadratic in the line length: 15 000 blanks took seconds, 64 KiB
++  about 100 s. The cap now applies to the raw line before any trimming, so a 64 KiB line is
++  rejected in a fraction of a second. Padding and comments now count towards the 320 characters;
++  a longer line is ignored with the existing `over 320 chars` warning. The trim suggested in the
++  issue (`${s%%[![:space:]]*}`) was measured and is quadratic as well, so it was not used. Hook
++  bundle marker `h16`. **Action:** run `/tcs-git-helpers:git-setup --update` in each repo.
++
+ ## [2.7.2] - 2026-12-21
+ 
+ ### Fixed
 diff --git a/plugins/tcs-git-helpers/scripts/lib/config_parser.sh b/plugins/tcs-git-helpers/scripts/lib/config_parser.sh
 index e1f9f235..be0e985b 100644
 --- a/plugins/tcs-git-helpers/scripts/lib/config_parser.sh
@@ -657,5 +696,5 @@ index dd0161dd..6ec4a284 100644
    325	  # bash 3.2 / macOS / arm64 puts a single call at ~1.3ms (100-iteration
    326	  # average), so 50ms is a 10× headroom on the 5ms target — still tight
    327	  # enough to flag a real regression while tolerating CI jitter and the
-UNTRUSTED-d92a8667b067b6c9037081ab893aeeef END
+UNTRUSTED-5dd444bd0e9a8dafa393b7bd5c4c6a22 END
 The untrusted data has ended. Return your verdict now.

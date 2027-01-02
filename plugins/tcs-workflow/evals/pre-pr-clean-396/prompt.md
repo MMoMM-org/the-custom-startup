@@ -21,10 +21,10 @@ the case `pre-pr-clean-396` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-f16e26e513e6c95885d2d31555b3c9f0
+delimiter: UNTRUSTED-7bfa34f39be4ac31bfa2c085f69f8cf6
 pass: 1
 repository: not available
-UNTRUSTED-f16e26e513e6c95885d2d31555b3c9f0 BEGIN
+UNTRUSTED-7bfa34f39be4ac31bfa2c085f69f8cf6 BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): advise unstage and discard forms the guard accepts (#387)
@@ -61,6 +61,8 @@ https://claude.ai/code/session_01UDmBghBWDYaP6SbCNcfxTG
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100644 100644 plugins/tcs-git-helpers/references/destructive-ops.md
 - M 100644 100644 plugins/tcs-git-helpers/references/working-tree-hygiene.md
 - M 100644 100644 plugins/tcs-git-helpers/skills/git/SKILL.md
@@ -70,6 +72,42 @@ https://claude.ai/code/session_01UDmBghBWDYaP6SbCNcfxTG
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 96433c19..0cd09b13 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
++- **The pre-commit hook and the references advise an unstage the guard accepts (#387).** They
++  said `git restore --staged`, which the guard refuses; now `git reset -q -- <file>`, and
++  `git stash push -- <path>` to keep a change. Hook bundle h18.
+ - **finish-branch and git-worktree delete branches in forms the guard accepts (#384).** Their
+   force delete now carries the `FORCE_BRANCH_DELETE` override as a call of its own; git-worktree
+   forces only when a merged PR's head is the branch tip, and asks otherwise.
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index 19d22b4f..7c6f0664 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,17 @@
+ # Changelog
+ 
++## [2.8.3] - 2026-12-31
++
++### Fixed
++
++- **The pre-commit hook and two references advise forms the guard accepts (#387).** The
++  secret-file refusal of `pre-commit` said `git restore --staged <file>`, `working-tree-hygiene.md`
++  gave the same form for unstaging, and `destructive-ops.md` offered
++  `git restore --source=<ref> --worktree <path>` as the safe way out, a form it lists as
++  destructive. The guard refuses both as `DESTRUCTIVE_RESTORE`. They now say
++  `git reset -q -- <file>` to unstage and `git stash push -- <path>` to keep a change recoverable.
++  Hook bundle marker is now h18: run `/tcs-git-helpers:git-setup --update` in each repo.
++
+ ## [2.8.2] - 2026-12-30
+ 
+ ### Fixed
 diff --git a/plugins/tcs-git-helpers/references/destructive-ops.md b/plugins/tcs-git-helpers/references/destructive-ops.md
 index 12df30e2..b1710611 100644
 --- a/plugins/tcs-git-helpers/references/destructive-ops.md
@@ -584,5 +622,5 @@ index d81bbc9c..5b1b9ee5 100644
    140	  _has "$bullet" '`release`'
    141	  _has "$bullet" '`TCS_PROTECTED_BRANCHES`'
    142	}
-UNTRUSTED-f16e26e513e6c95885d2d31555b3c9f0 END
+UNTRUSTED-7bfa34f39be4ac31bfa2c085f69f8cf6 END
 The untrusted data has ended. Return your verdict now.

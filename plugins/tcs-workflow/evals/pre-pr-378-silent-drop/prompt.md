@@ -21,10 +21,10 @@ the case `pre-pr-378-silent-drop` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-4f227a808f9be286d582390db2970771
+delimiter: UNTRUSTED-e66714bbe85925117c40d975532b1eb9
 pass: 1
 repository: not available
-UNTRUSTED-4f227a808f9be286d582390db2970771 BEGIN
+UNTRUSTED-e66714bbe85925117c40d975532b1eb9 BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): read the overrides log as untrusted input (#363)
@@ -53,12 +53,47 @@ https://claude.ai/code/session_01UDmBgheTDPkB6iCac1zcLv
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100644 100644 plugins/tcs-git-helpers/scripts/git_status_audit.py
 - M 100644 100644 plugins/tcs-git-helpers/skills/git-audit/SKILL.md
 - M 100644 100644 plugins/tcs-git-helpers/tests/python/test_git_status_audit.py
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b367dfc4..b088a0d6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
++- **`git-audit --overrides` survives a damaged or crafted log (#363).** Bad lines are skipped,
++  terminal escapes are shown as `?`, and rotated log files are listed too.
+ - **tcs-git-helpers no longer blocks an agent's auto-merge over its own comments (#376).** On a
+   pull request opened by a GitHub App, the `MERGE_WITH_FINDINGS` gate read the App's own reply to
+   a review as a new finding, because the author's login carries an `app/` prefix its comments do
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index 7117d2b1..82f65885 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,15 @@
+ # Changelog
+ 
++## [2.7.9] - 2026-12-27
++
++### Fixed
++
++- **`git-audit --overrides` reads its log as untrusted input (#363).** It now uses the reader that
++  `--harness` got in #345: a line that is not UTF-8, not an object, over 8 KiB or has a non-string
++  timestamp no longer crashes the listing, and control characters such as terminal escapes show as
++  `?`. The rotated `overrides.jsonl.1`-`.3` files are read too, oldest first. The skill said the
++  default was the last 7 days; it is the last 20 events, and the skill now says so.
++
+ ## [2.7.8] - 2026-12-27
+ 
+ ### Fixed
 diff --git a/plugins/tcs-git-helpers/scripts/git_status_audit.py b/plugins/tcs-git-helpers/scripts/git_status_audit.py
 index 09f18ca0..7428c617 100644
 --- a/plugins/tcs-git-helpers/scripts/git_status_audit.py
@@ -722,5 +757,5 @@ index d4446e1c..02474f30 100644
   2490	        skill = (Path(__file__).resolve().parents[2] / "skills/git-audit/SKILL.md").read_text()
   2491	        assert "7 days" not in skill
   2492	        assert "default 20" in skill
-UNTRUSTED-4f227a808f9be286d582390db2970771 END
+UNTRUSTED-e66714bbe85925117c40d975532b1eb9 END
 The untrusted data has ended. Return your verdict now.

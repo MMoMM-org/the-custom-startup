@@ -21,10 +21,10 @@ the case `pre-pr-clean-362` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-cdb090c5fc5de45a9a6f15c1a72094da
+delimiter: UNTRUSTED-aee3fe7cea3a734b9f3468e9761e3254
 pass: 1
 repository: not available
-UNTRUSTED-cdb090c5fc5de45a9a6f15c1a72094da BEGIN
+UNTRUSTED-aee3fe7cea3a734b9f3468e9761e3254 BEGIN
 ## Change
 
 Title: feat(tcs-git-helpers): git-setup on own branch, accurate cleanup hints
@@ -81,6 +81,8 @@ A noop, an abort or a declined conflict creates no branch. Untracked files (the 
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-git-helpers/CHANGELOG.md
 - M 100644 100644 plugins/tcs-git-helpers/README.md
 - M 100644 100644 plugins/tcs-git-helpers/scripts/git_status_audit.py
 - A 000000 100644 plugins/tcs-git-helpers/scripts/lib/cleanup_hint.sh
@@ -94,6 +96,60 @@ A noop, an abort or a declined conflict creates no branch. Untracked files (the 
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e07855a6..b4b315ff 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - **tcs-git-helpers config parser no longer stalls on a long blank-padded `.githooks/.config` line
+   (#346).** The 320-character cap now applies before whitespace trimming, whose cost grew with the
+   square of the line length. Run `/tcs-git-helpers:git-setup --update` (bundle `h16`).
++- **tcs-git-helpers cleanup hints name the hook or plugin update `git-audit --cleanup` needs first
++  (#341).** The SessionStart brief, the nudge after `gh pr merge` and the refusal itself now say
++  what to update, then to run the cleanup.
++
++### Changed
++
++- **tcs-git-helpers `/git-setup` installs on its own branch (#340).** On the default or a protected
++  branch it creates `chore/git-hooks-<plugin version>` before writing, so the hooks land in their own
++  pull request.
+ 
+ ## [Unreleased] — prompt-author
+ 
+diff --git a/plugins/tcs-git-helpers/CHANGELOG.md b/plugins/tcs-git-helpers/CHANGELOG.md
+index ec985d06..01d62c5f 100644
+--- a/plugins/tcs-git-helpers/CHANGELOG.md
++++ b/plugins/tcs-git-helpers/CHANGELOG.md
+@@ -1,5 +1,29 @@
+ # Changelog
+ 
++## [2.7.5] - 2026-12-22
++
++### Changed
++
++- **`/tcs-git-helpers:git-setup` puts the install on its own branch (#340).** On the default or a
++  protected branch it now runs `git switch -c chore/git-hooks-<plugin version>` before writing any
++  file, so the setup output is ready for its own pull request instead of sitting on `main`. With
++  tracked changes in the working tree it stops and asks; on any other branch it asks whether to
++  install there. A noop, an abort or a declined conflict creates no branch. The summary names the
++  branch and the next steps. Step 6 (`--with-branch-protection`) is condensed to stay within the
++  skill size budget; its behaviour is unchanged.
++
++### Fixed
++
++- **The stale-branch cleanup hint no longer sends you into a refusal when the hooks are out of date
++  (#341).** `git-audit --cleanup` refuses while the repo's hook bundle differs from the plugin's,
++  but the SessionStart brief and the nudge after `gh pr merge` still said only "run
++  /tcs-git-helpers:git-audit --cleanup". Both now name the step that has to come first, using the
++  same marker comparison as the refusal: `git-setup --update` for older hooks, a plugin update for
++  newer ones, `git-setup` when none are installed. The refusal itself now names that step too and
++  ends with "then run this command again"; for hooks newer than the plugin it points to a plugin
++  update instead of `git-setup`, which would refuse to downgrade them. New shared
++  `scripts/lib/cleanup_hint.sh`. Plugin-side only, no `git-setup --update` needed.
++
+ ## [2.7.3] - 2026-12-21
+ 
+ ### Fixed
 diff --git a/plugins/tcs-git-helpers/README.md b/plugins/tcs-git-helpers/README.md
 index 523117b2..c12d7270 100644
 --- a/plugins/tcs-git-helpers/README.md
@@ -1656,5 +1712,5 @@ index cda9af49..6dc8f9e1 100644
   2064	        assert "hooks not installed" in err
   2065	        assert "/tcs-git-helpers:git-setup" in err
   2066	        assert "then run this command again" in err
-UNTRUSTED-cdb090c5fc5de45a9a6f15c1a72094da END
+UNTRUSTED-aee3fe7cea3a734b9f3468e9761e3254 END
 The untrusted data has ended. Return your verdict now.

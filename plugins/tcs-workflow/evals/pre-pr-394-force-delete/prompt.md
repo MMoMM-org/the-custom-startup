@@ -21,10 +21,10 @@ the case `pre-pr-394-force-delete` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-d1c4cbac303b65a92c3bd6f2c88a8f02
+delimiter: UNTRUSTED-3e92e7fc6856d1ef97777edc644cc36a
 pass: 1
 repository: not available
-UNTRUSTED-d1c4cbac303b65a92c3bd6f2c88a8f02 BEGIN
+UNTRUSTED-3e92e7fc6856d1ef97777edc644cc36a BEGIN
 ## Change
 
 Title: fix(tcs-helper): delete branches in forms the guard accepts (#384)
@@ -58,11 +58,48 @@ https://claude.ai/code/session_01UDmBghBWDYaP6SbCNcfxTG
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-helper/CHANGELOG.md
 - M 100644 100644 plugins/tcs-helper/skills/finish-branch/SKILL.md
 - M 100644 100644 plugins/tcs-helper/skills/git-worktree/SKILL.md
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index f691f171..3a671226 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
++- **finish-branch and git-worktree delete branches in forms the guard accepts (#384).** Their
++  force delete now carries the `FORCE_BRANCH_DELETE` override as a call of its own; git-worktree
++  checks for a merged PR first and asks before forcing an unmerged branch.
+ - **Merge and `--no-verify` refusals cite the right reference (#390).** A refused `gh pr merge`
+   now points to the reference index, and a refused `--no-verify` to the destructive-operations
+   reference, as the skill does. Before, both listed three references that did not fit. A test now
+diff --git a/plugins/tcs-helper/CHANGELOG.md b/plugins/tcs-helper/CHANGELOG.md
+index 9a707d64..880364c1 100644
+--- a/plugins/tcs-helper/CHANGELOG.md
++++ b/plugins/tcs-helper/CHANGELOG.md
+@@ -1,5 +1,16 @@
+ # Changelog
+ 
++## [4.10.2] - 2026-12-31
++
++### Fixed
++
++- **finish-branch and git-worktree no longer run a branch delete the guard refuses (#384).**
++  Both escalated to a bare `git branch -D`, which tcs-git-helpers refuses as
++  `FORCE_BRANCH_DELETE`. The finish-branch discard path now runs
++  `CLAUDE_ALLOW_FORCE_BRANCH_DELETE=1 git branch -D` as its own call after the typed `discard`.
++  git-worktree checks for a merged PR first when `-d` fails, and asks before forcing an unmerged
++  branch.
++
+ ## [4.10.1] - 2026-12-30
+ 
+ ### Fixed
 diff --git a/plugins/tcs-helper/skills/finish-branch/SKILL.md b/plugins/tcs-helper/skills/finish-branch/SKILL.md
 index a96ea403..a8428c83 100644
 --- a/plugins/tcs-helper/skills/finish-branch/SKILL.md
@@ -250,5 +287,5 @@ index 2ae013d6..eba059ae 100644
    193	  "create"  => steps 3, 4, 5, 7
    194	}
    195	```
-UNTRUSTED-d1c4cbac303b65a92c3bd6f2c88a8f02 END
+UNTRUSTED-3e92e7fc6856d1ef97777edc644cc36a END
 The untrusted data has ended. Return your verdict now.

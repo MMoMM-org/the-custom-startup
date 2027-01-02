@@ -80,7 +80,9 @@ has no checkout and no state folder, so it has no fence paragraph and no `input:
 follows the layout the script writes to `round-N.input.md`: title, base, head, the PR description as
 it stood at the first review, the changed-file list, `git diff <base> <commit>`, and a `## Context`
 section with ±40 lines around each hunk of every modified file at the head, at most 200 lines per
-file. CHANGELOG files are left out of the list and the diff. The token is drawn the way the script
+file. CHANGELOG files stay in the list and the diff, as the PR reviewer saw them, with no context
+excerpt: the PR descriptions name their entries, and without the hunks every reply reported the
+entries missing (revised 2027-01-02). The token is drawn the way the script
 draws it, and it occurs nowhere in the data.
 
 The path rule (default list, no repo config) asks for pass 2 in all nine cases. Each prompt has the
@@ -95,7 +97,7 @@ agent was dispatched once per pass with the complete brief.
 The finding-on-file grader reads the `path` field only. A finding that names the file only in its
 `detail` fails that weight-1 grader; the llm grader still judges it on its content.
 
-**A partial brief.** The session copies the brief, up to 91 KB, into each Agent call itself. A model
+**A partial brief.** The session copies the brief, up to 94 KB, into each Agent call itself. A model
 that runs short can send a cut brief, and the reviewer would then be judged on data it never saw.
 Each prompt therefore says: send the brief in full or not at all; if it cannot go whole, dispatch
 nothing more and end with a message naming the case and `brief not sent`. The `brief-sent` grader
@@ -103,7 +105,7 @@ nothing more and end with a message naming the case and `brief not sent`. The `b
 line. The trade-off: a run that cannot copy the brief counts as a failed run, not as a reviewer
 verdict, so the score can drop for a reason that is not the reviewer's judgement. Read a failing run's
 transcript before reading its score as the reviewer's. The largest cases, `pre-pr-clean-362`
-(91 KB) and `pre-pr-392-heredoc-bypass` (73 KB), are the ones expected to be flaky this way.
+(94 KB) and `pre-pr-392-heredoc-bypass` (76 KB), are the ones expected to be flaky this way.
 
 The cases are generated, not written by hand. A generator script reads the commits from the local
 object store, takes the PR title and body from GitHub (for #392, #378 and #394, the body before the
@@ -130,7 +132,7 @@ Requirements): each historic case passes in at least 2 of 3 runs, at least 4 of 
 in at least 2 of 3 runs, and the ablation passes at least 1 run fewer on each of #392, #394 and
 #375.
 
-Cost, estimated: the nine briefs are 11–91 KB, 376 KB together, about 95k tokens at 4 bytes a
+Cost, estimated: the nine briefs are 13–94 KB, 394 KB together, about 99k tokens at 4 bytes a
 token. Per case run the session writes its brief out twice as Agent input, re-reads its growing
 context on every turn, and each pass reads the brief again. For one run of the suite (9 cases × 3
 runs) that comes to about 0.6M output tokens and about 4M input tokens, or about $35–40 at $5 per

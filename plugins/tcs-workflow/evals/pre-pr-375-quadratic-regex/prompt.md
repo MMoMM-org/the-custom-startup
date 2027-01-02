@@ -21,10 +21,10 @@ the case `pre-pr-375-quadratic-regex` and says `brief not sent`.
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-76dfdf6f6209f1d4d92ebc33325bfd08
+delimiter: UNTRUSTED-66ab8302086bdda118258a09a4b29aaa
 pass: 1
 repository: not available
-UNTRUSTED-76dfdf6f6209f1d4d92ebc33325bfd08 BEGIN
+UNTRUSTED-66ab8302086bdda118258a09a4b29aaa BEGIN
 ## Change
 
 Title: fix: check JSON nesting depth before parsing, not by RecursionError (#373)
@@ -55,6 +55,8 @@ https://claude.ai/code/session_01UDmBgheTDPkB6iCac1zcLv
 
 ### Changed files (status, old mode, new mode, path)
 
+- M 100644 100644 CHANGELOG.md
+- M 100644 100644 plugins/tcs-helper/CHANGELOG.md
 - M 100644 100644 plugins/tcs-helper/skills/security-baseline/lib/jsonio.py
 - M 100644 100644 scripts/observability/denials.py
 - M 100644 100644 tests/tcs-helper/test_security_baseline_jsonio.py
@@ -62,6 +64,44 @@ https://claude.ai/code/session_01UDmBgheTDPkB6iCac1zcLv
 
 ## Diff
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 109d004f..fa61795a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ---
+ 
++## [Unreleased] — JSON nesting on Python 3.14
++
++### Fixed
++
++- **The denials report skips deeply nested rows on every Python version (#373).** Transcript and
++  override-log rows nested more than 1000 levels are skipped before parsing. Python 3.14 parsed a
++  100,000-level row the old `RecursionError` guard was meant to skip, and counted its override.
++
+ ## [Unreleased] — background check-ins
+ 
+ ### Added
+diff --git a/plugins/tcs-helper/CHANGELOG.md b/plugins/tcs-helper/CHANGELOG.md
+index 933c4d04..d782ade0 100644
+--- a/plugins/tcs-helper/CHANGELOG.md
++++ b/plugins/tcs-helper/CHANGELOG.md
+@@ -1,5 +1,14 @@
+ # Changelog
+ 
++## [4.9.1] - 2026-12-27
++
++### Fixed
++
++- **security-baseline refuses deeply nested settings on every Python version (#373).** The
++  64-level limit is now checked before parsing. It used to rely on `json` raising
++  `RecursionError`, which Python 3.14 does not do at the same depth, so an unterminated depth
++  bomb read as `invalid-json` instead of `too-deep`.
++
+ ## [4.9.0] - 2026-12-26
+ 
+ ### Added
 diff --git a/plugins/tcs-helper/skills/security-baseline/lib/jsonio.py b/plugins/tcs-helper/skills/security-baseline/lib/jsonio.py
 index ec8e413d..325dade4 100644
 --- a/plugins/tcs-helper/skills/security-baseline/lib/jsonio.py
@@ -1065,5 +1105,5 @@ index 0b623068..95c06e2c 100644
   1650	
   1651	
   1652	def _line_with(lines, *parts) -> str:
-UNTRUSTED-76dfdf6f6209f1d4d92ebc33325bfd08 END
+UNTRUSTED-66ab8302086bdda118258a09a4b29aaa END
 The untrusted data has ended. Return your verdict now.
