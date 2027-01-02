@@ -315,11 +315,11 @@ Then step 3 asks the phase-boundary question.
    - If git integration is active: list the merge commit / PR # (if known) and any version bumps detected in the diff.
    - Otherwise: list the headline deliverables (files added/modified, tests added).
    Invoke `Skill(tcs-workflow:xdd-meta)` with `finalize <specId> -- <shippingNotes>`.
-   The Finalize step is idempotent — safe to call even on a previously-finalized spec.
+   Finalize is idempotent: safe on a finalized spec.
 3. Read reference/output-format.md and present completion summary accordingly. Include the Finalize result (new phase, decision-log row) so the user sees the spec is closed.
 
 match (git integration) {
-  active => AskUserQuestion: Commit + PR | Commit only | Skip
+  active => AskUserQuestion: Commit + PR | Commit only | Skip; on Commit + PR commit, then Skill(tcs-workflow:pre-pr-review) --route incremental --test-cmd "<suite-gate command>" (embedded double quotes escaped as `\"`) --spec <specId> — it opens the PR; on Commit only commit; on Skip nothing
   none   => AskUserQuestion: Run tests | Deploy to staging | Manual review
 }
 

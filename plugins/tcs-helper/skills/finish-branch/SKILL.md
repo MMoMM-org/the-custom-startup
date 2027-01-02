@@ -3,7 +3,7 @@ name: finish-branch
 description: "Use when a feature branch is ready to merge, push as a PR, or keep for later. Also handles worktree cleanup when running inside a git worktree."
 user-invocable: true
 argument-hint: "[--option 1|2|3] (skip interactive if known)"
-allowed-tools: Bash, AskUserQuestion
+allowed-tools: Bash, AskUserQuestion, Skill
 ---
 
 ## Persona
@@ -178,27 +178,61 @@ Report: "Branch `{branch}` merged into `{base}` and deleted."
 
 #### Option 2 — Push + PR
 
+The menu and the YOLO jump both start here. First, the pre-PR review: it reviews the
+whole change, fixes what is real, pushes and opens the PR itself. Invoke
+`Skill(tcs-workflow:pre-pr-review)` with `--route finish-branch --test-cmd "<TEST_CMD>"`,
+the `TEST_CMD` from Step 2 written out (a variable from an earlier call is empty here),
+with embedded double quotes escaped as `\"`.
+
+Its last line is `PRE_PR_REVIEW=<outcome> pr=<url|none> rounds=<n>`. Keep the worktree
+either way — the user iterates on PR feedback there.
+
+- `pr=<url>`: report "PR created: {url}" with the outcome.
+- `pr=none`: no PR exists, so never report "PR created" — report what the skill reported
+  (for an empty diff: there is nothing to open a PR for).
+
+When the Skill call fails because the skill is not installed, say "pre-PR review skipped: the pre-PR review skill is not available" and continue with the push and PR below.
+
+Any other Skill failure, or a run that ends without a `PRE_PR_REVIEW=` line: the skill may
+already have pushed and opened a PR, so never push and open one blindly. Run
+`gh pr list --head "<branch>" --json url --jq '.[0].url'` (`<branch>` written out):
+
+- A URL: report "PR created: {url}" with "pre-PR review did not report", and keep the worktree.
+- None (empty output, or no `gh`): say the pre-PR review did not finish and AskUserQuestion:
+  Open without review | Stop. Open without review runs the push and PR below with the
+  sentence "pre-PR review did not finish" in place of the skipped one; Stop ends Option 2.
+  YOLO: stop and report.
+
+Either way Option 2 ends there: the push and PR below are only for a missing skill or
+an Open without review.
+
 ```bash
 git push -u origin HEAD
 ```
 
-Then open the pull request with the forge's own tooling — `gh pr create --fill` where
-the GitHub CLI is available, otherwise the creation URL most forges print in the
+Then open the pull request with the forge's own tooling — `gh pr create` where the
+GitHub CLI is available, otherwise the creation URL most forges print in the
 `git push` output. Follow the repo's PR template and conventions if present.
+`--fill` still sets the title; the explicit `--body-file` wins over its body, so the body
+is the commit list with the path's sentence appended (`<base>` from Step 1, written out).
+`<sentence>` is that sentence, written out in the same call: "pre-PR review skipped: the pre-PR review skill is not available" for a missing skill, "pre-PR review did not finish" for Open without review.
 
 ```bash
 if command -v gh >/dev/null 2>&1; then
-  gh pr create --fill
+  NOTE="<sentence>"
+  BODY_FILE=$(mktemp)
+  git log --reverse --format='- %s' "origin/<base>..HEAD" > "$BODY_FILE"
+  printf '\n%s\n' "$NOTE" >> "$BODY_FILE"
+  gh pr create --fill --body-file "$BODY_FILE"
+  rm -f "$BODY_FILE"
 else
   echo "No gh CLI — open the PR via the URL printed by the push above."
 fi
 ```
 
-Capture and report the PR URL.
+Without `gh`, tell the user to add that sentence to the PR body.
 
-Keep the worktree — the user iterates on PR feedback there.
-
-Report: "PR created: {url}"
+Capture the PR URL and report: "PR created: {url}"
 
 #### Option 3 — Keep as-is
 

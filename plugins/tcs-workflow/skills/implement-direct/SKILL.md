@@ -58,7 +58,7 @@ State {
 **Never:**
 - Write `plan/`, `manifest.md`, or `units/`. Those artifacts are how the dispatcher recognises another tier; creating one here would send the next run to a different loop.
 - Treat delivery units as phases. This tier is deliberately phase-less — there are no phase boundaries, no phase files, and no phase status to update.
-- Dispatch the per-task review chain. Spec-compliance and code-quality review belong to the incremental tier; running them here would remove the reason this tier exists.
+- Dispatch the per-task review chain. Spec-compliance and code-quality review belong to the incremental tier; running them here would remove the reason this tier exists. The single whole-diff pre-PR review in Step 5 is not that chain.
 - Pass session history to an implementer. Curated context only.
 - Skip the drift check because the change looked small. Small is why it is here.
 
@@ -171,6 +171,6 @@ An L1 or L2 constitution violation blocks. Do not present completion until it is
 2. Read `reference/output-format.md` and present the completion summary, including the finalize result so the user can see the spec is closed.
 
 match (git integration) {
-  active => AskUserQuestion: Commit + PR | Commit only | Skip
+  active => AskUserQuestion: Commit + PR | Commit only | Skip; on Commit + PR commit, then Skill(tcs-workflow:pre-pr-review) --route direct --test-cmd "<suite-gate command>" (embedded double quotes escaped as `\"`) --spec <specId> — it opens the PR; on Commit only commit; on Skip nothing
   none   => AskUserQuestion: Run tests | Manual review | Done
 }

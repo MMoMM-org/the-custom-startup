@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — pre-PR review
+
+### Added
+
+- **A review of the whole change before the pull request opens (#397).** tcs-workflow 4.5.0 ships
+  the internal skill `pre-pr-review` and the read-only agent `pre-pr-reviewer`. On "Commit + PR" in
+  `/implement` and "Push + PR" in `/finish-branch` (tcs-helper 4.10.3), the branch's diff is reviewed,
+  with a second adversarial pass only when an executable path changes; findings are fixed or rejected
+  with a reason for up to 3 rounds, and open findings are listed in the PR body. It is never called an
+  approval: the PR reviewer still decides. `[tcs] pre_pr_review_paths_add` / `pre_pr_review_paths_remove`
+  in `.claude/startup.toml` adjust which paths count as executable, read at the base commit.
+
 ## [Unreleased] — git skill and rule-specific refusals
 
 ### Added

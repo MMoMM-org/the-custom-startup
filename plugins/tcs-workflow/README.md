@@ -12,6 +12,7 @@ The `start` plugin provides eleven user-invocable workflow skills, five autonomo
 
 - [User-Invocable Skills](#user-invocable-skills) — pickup, specify, implement, validate, test, review, document, analyze, refactor, debug, constitution
 - [Model Tiers](#model-tiers) — routine, hard, frontier; escalation and consent
+- [Pre-PR Review](#pre-pr-review) — a review of the whole change before the pull request opens
 - [Autonomous Skills](#autonomous-skills) — 5 context-activated skills
 - [Documentation Structure](#documentation-structure) — specs, domain, patterns, interfaces
 - [Output Styles](#output-styles) — The Startup, The ScaleUp
@@ -114,6 +115,7 @@ Execute implementation plans phase-by-phase with parallel specialist agents and 
 - **Pattern Recognition** - Documents implementation patterns discovered
 - **Real-time Updates** - TodoWrite tracking shows live progress
 - **Custom Plans** - Can implement any plan directory or legacy implementation-plan.md, not just specs
+- **Pre-PR Review** - On "Commit + PR", the whole change is reviewed before the pull request opens (see [Pre-PR Review](#pre-pr-review))
 
 <details>
 <summary><strong>View Details</strong></summary>
@@ -605,6 +607,42 @@ curl -fsSL https://raw.githubusercontent.com/rsmdt/the-startup/main/install.sh |
 - **Unverified consent paths.** The paths that depend on Claude Code's own usage-credit consent prompt could not be tested; they are tracked in [#242](https://github.com/MMoMM-org/the-custom-startup/issues/242).
 
 The rules (rungs, starting rung per tier, escalation, consent, the cost sentence) are defined once, in [`skills/xdd/reference/model-ladder.md`](skills/xdd/reference/model-ladder.md).
+
+---
+
+## Pre-PR Review
+
+When you choose the PR option — "Commit + PR" at the end of `/implement` (both `implement-incremental` and `implement-direct`), or "Push + PR" in tcs-helper's `/finish-branch` — the whole change is reviewed before the pull request opens. You do not invoke it yourself.
+
+| Part | Type | What it does |
+|------|------|--------------|
+| `pre-pr-review` | Skill (internal) | Runs the review rounds over the branch's whole diff against its base, fixes what is real, rejects what is not with a reason, then pushes and opens the PR |
+| `pre-pr-reviewer` | Agent (read-only) | Reviews one pass of one round from the input file the skill hands it, and returns a verdict with findings |
+
+- **Two passes.** Pass 1 reviews every change. Pass 2, an adversarial second reviewer run in parallel, runs only when an executable path changes, or a new file with an executable mode arrives whatever its name. The script decides this by rule, not the model. By default these paths are executable (the two config keys below change the list):
+  - shell and Python files: `*.sh`, `*.bash`, `*.zsh`, `*.py`;
+  - build and agent files by name, at any depth: `Makefile`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`;
+  - anything under a directory named `auth/`, `scripts/`, `bin/`, `hooks/`, `githooks/` or `.claude/`, at any depth;
+  - anything under `.githooks/` and `.github/workflows/` at the repository root;
+  - Markdown under `skills/`, `agents/` or `commands/` (`**/skills/**/*.md`, `**/agents/**/*.md`, `**/commands/**/*.md`).
+- **Fix and repeat, up to 3 rounds.** Each finding is fixed (with the test suite compared against its baseline) or rejected with a reason, and the next round reviews the result. After round 3 you choose: fix further, reject with reasons, or open with the findings listed. Under YOLO nobody is asked and the PR opens with them listed.
+- **Open findings go in the PR body**, under `## Pre-PR review`, with the rejections and their reasons.
+- **Not an approval.** A clean review means no open finding in the last round. The PR reviewer still decides; arming auto-merge follows the route's usual rules.
+- **Size limits.** A change cannot be reviewed in full when it has more than 1500 diff lines (additions plus deletions) or more than 50 changed files, when a file is over 200 000 bytes after the change, when a file is binary, or when an added line holds a NUL byte; that is an open finding, and you can split the change, reject it with a reason or open with it listed.
+- **When it cannot run.** When the worktree is dirty or no base is found, you are asked whether to open the PR without review. When the script is not in the plugin cache (a project copy is never run), the PR opens with a body line saying the review did not run. Without a new enough tcs-workflow, `/finish-branch` opens the PR as before and says the review was skipped.
+
+**Which paths are executable.** The default list is built in. Change it per repository in `.claude/startup.toml`, or for every repository in `~/.claude/startup.toml`:
+
+```toml
+[tcs]
+pre_pr_review_paths_add = ["tools/**", "*.mk"]     # also treat these as executable
+pre_pr_review_paths_remove = ["*.py"]             # drop entries of the default list
+```
+
+- Both keys are optional TOML arrays of glob strings. `_add` appends patterns; `_remove` drops default entries by their exact text (anything else is ignored).
+- Per key, the repository file's array replaces the global one; the two are not merged. A key absent from the repository file falls back to the global file.
+- Any failure in either file (unreadable, TOML error, wrong shape, invalid glob) ignores the whole config, the default list applies, and you are told in one line.
+- The repository file is read as it is at the base commit, never from the branch under review: a change must not weaken its own review, so a config change on a branch takes effect after it merges.
 
 ---
 

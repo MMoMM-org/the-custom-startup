@@ -8,6 +8,32 @@ Add one when a change is worth a reader's attention. The top entry must never
 name a version `plugin.json` does not carry — `scripts/ci/check-changelog-version-sync.sh`
 enforces that on every merge.
 
+## [4.5.0] - 2027-01-02
+
+### Added
+
+- **Pre-PR review of the whole change before the pull request opens (#397).** The new internal
+  skill `pre-pr-review` runs when you choose the PR option: "Commit + PR" in `implement-incremental`
+  and `implement-direct`, and "Push + PR" in tcs-helper's `finish-branch`. The new read-only agent
+  `pre-pr-reviewer` reviews the branch's diff against its base; a second, adversarial pass runs only
+  when an executable path changes, decided by rule in `pre_pr_review.py`. Each finding is fixed
+  (tests compared against a baseline) or rejected with a reason, up to 3 rounds, then you choose:
+  fix further, reject with reasons, or open with the findings listed. The open and rejected findings
+  are listed under `## Pre-PR review` in the PR body. A clean review is never called an approval:
+  the PR reviewer still decides. See [Pre-PR Review](README.md#pre-pr-review).
+- **`[tcs] pre_pr_review_paths_add` / `pre_pr_review_paths_remove` (#397).** Optional TOML arrays in
+  `.claude/startup.toml` or `~/.claude/startup.toml` that add to, or drop entries from, the default
+  list of executable paths. Per key the repository file replaces the global one; any failure in
+  either file ignores the whole config. The repository file is read at the base commit, so a config
+  change on a branch takes effect after it merges.
+- **Eval cases for the pre-PR reviewer (#397).** `evals/pre-pr-*/` replay past pull requests.
+
+### Changed
+
+- **`xdd-sdd` and `xdd-plan` check a weakened guard at design time (#397).** A solution design that
+  replaces a guard, parser or permission check must list the inputs the new check stops catching,
+  and the plan must turn each into a recorded decision or a test case.
+
 ## [4.4.29] - 2026-12-26
 
 ### Changed
