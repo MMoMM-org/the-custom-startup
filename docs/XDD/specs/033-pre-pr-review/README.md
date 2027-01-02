@@ -77,6 +77,9 @@
 | 2027-01-02 | T3.1 ablation run (pass-2 questions and the doubt paragraph removed from a scratch copy, $39.74 notional) | Weakened agent: #375 3/3, #392 3/3, #394 3/3, #378 score 0.87. The proving-signal threshold (at least 1 run fewer on #392, #394, #375) is NOT met: on these cases the six questions add no measurable signal; likely causes: the pass-2 frame line stays in the weakened copy, and pass 1's Security area already covers these problems. Recorded as a finding for the owner (F6 AC4 open) |
 | 2027-01-02 | Clean-case setup defect | Owner chose: keep the CHANGELOG hunks in every case (what the PR reviewer saw), change the phase-3 Key Decision, rerun only the 5 clean cases |
 | 2027-01-02 | T3.1 clean rerun after keeping the CHANGELOG hunks ($23.31 notional, 1137 s) | All five clean cases 3/3, no finding above info: the clean threshold (F6 AC2) is met; the setup defect was the whole cause. T3.1 complete: historic and clean thresholds met; the ablation threshold (F6 AC4) is not met and stays a finding for the owner |
+| 2027-01-02 | Final drift (T3.4, 3 perspectives: 0 FAIL, ~25 WARN, no ADR contradicted; PRD 33/36 ACs covered, F1 AC7 and F3 AC2 partial: checked in text only, F6 AC4 open) | Owner chose "As proposed": code fixes A–E (finish-branch per-path body sentence; `record` refuses re-recording a valid pass; yolo-log quotes the detail; VERDICT title as in the spec; dead SKILL clause, third LIMIT option in loop.md, one code comment), then the spec follows the build |
+| 2027-01-02 | F6 AC4 (ablation) not met | Owner chose: record it and open a follow-up issue to strengthen the proving signal (weaken the pass-2 frame line too; add a case pass 1 cannot catch); the SDD criterion takes the PRD wording and stays open |
+| 2027-01-02 | Historic eval scores predate the CHANGELOG-hunk regeneration | Owner chose: rerun the 4 historic cases on the current prompts (`--max-cost-usd 30`) |
 
 ## Context
 
