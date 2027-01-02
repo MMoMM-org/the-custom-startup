@@ -69,6 +69,8 @@
 | 2027-01-02 | Spec follows the Phase 2 build | solution.md: ADR-2 revised (agent reads the input file), C1 fallback table, C2 brief and Decision: Brief, C3 `record` refusals, C4 arms as built, C5 xdd-plan line, Runtime View, Gotchas; plan/phase-2.md and phase-3.md line references replaced by section names; phase-3 states the eval brief layout |
 | 2027-01-02 | Phase 2 suite gate: 2 bats failures, both perf tests (non-git fast path median, cache hit under 30 ms) | Perf tests never gate; not regressions of Phase 2 |
 | 2027-01-02 | Model escalation: T3.1 opus → opus@max | Trigger: second review FAIL (code quality: the README general Run command keeps `--max-cost-usd 10` while it now includes the pre-PR cases) |
+| 2027-01-02 | T3.3 e2e: a `reject` after `verdict` resets the round's cached `verdict` in state.json; when a fix commit follows (loop.md), that round keeps `verdict: null` in the history | No fix: the field is a cache (`record`, `reject`, `carry` reset it; `summary` and the limit recompute from passes and rejections, `is_complete` reads the passes). The e2e test pins it; state.json is not a per-round verdict log |
+| 2027-01-02 | T3.3 e2e test: four scenarios (two rounds with fix, reject, carry to a clean end; the limit under YOLO with `summary --yolo` and `yolo-log`; docs-only one pass; linked worktree) | No script fix needed; live run in a new session still pending the owner's go |
 
 ## Context
 
