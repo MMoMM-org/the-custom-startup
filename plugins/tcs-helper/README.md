@@ -33,7 +33,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history. Hooks load natively from `
 | Skill | Description |
 |-------|-------------|
 | `/git-worktree` | Manage git worktrees for parallel branch work |
-| `/finish-branch` | Branch completion — merge, PR, keep, or discard |
+| `/finish-branch` | Branch completion — merge, PR, keep, or discard. With tcs-workflow 4.5.0 or later, the PR option runs the pre-PR review of the whole change first, which opens the PR; without it the PR opens as before and the body says the review was skipped ([Pre-PR Review](../tcs-workflow/README.md#pre-pr-review)) |
 
 ### Documentation
 

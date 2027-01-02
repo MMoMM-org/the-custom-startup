@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.10.3] - 2027-01-02
+
+### Changed
+
+- **finish-branch's PR option runs the pre-PR review first (#397).** With tcs-workflow 4.5.0 or
+  later, "Push + PR" calls `tcs-workflow:pre-pr-review`, which reviews the whole change, fixes what
+  is real and opens the PR itself; finish-branch reports its outcome and keeps the worktree. Without
+  the skill, the PR opens as before and the body says "pre-PR review skipped: the pre-PR review skill
+  is not available".
+
 ## [4.10.2] - 2026-12-31
 
 ### Fixed

@@ -80,7 +80,7 @@ Optional. Provides skill authoring tools, the **[Memory Bank](../about/concepts.
 | Skill | What it does |
 |-------|-------------|
 | `/git-worktree` | Manage git worktrees for isolated parallel branch work |
-| `/finish-branch` | Branch completion workflow — merge, PR, keep, or discard |
+| `/finish-branch` | Branch completion workflow — merge, PR, keep, or discard. The PR option runs tcs-workflow's pre-PR review first when it is installed ([Pre-PR Review](../../plugins/tcs-workflow/README.md#pre-pr-review)) |
 | `/docs` | Fetch and cache current Claude Code documentation on demand |
 
 **Session context:**
