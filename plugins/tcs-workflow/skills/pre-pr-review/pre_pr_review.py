@@ -7,10 +7,15 @@ Commands: init, round, record, reject, carry, verdict, summary, yolo-log,
 skipped-note, clear. Every command prints `key=value` lines, one per fact
 (summary and skipped-note print a Markdown block), and exits 0 on success,
 2 on a refusal the skill must act on (with `reason=`), 3 when a round is not
-reviewed, 64 on a usage error or missing state. Paths and model text in the
-output are escaped (`\\xNN` for control and non-UTF-8 bytes); on a line with
-several fields (`finding=`, `candidate=`) a free-text value also has `=` as
-`\\x3d`, so every `=` on such a line is a separator.
+reviewed, 64 on a usage error or missing state. The refusals (`reason=`):
+init `dirty`, `no_base`, `empty_diff`, `state_path`; round `dirty`, `limit`,
+`empty_diff`, `no_title` (and exit 3 `delimiter`); record `head_moved`,
+`recorded` (every dispatched pass of the round already holds a valid reply);
+reject `empty_reason`; carry `no_reason`; verdict `head_moved`; yolo-log
+`state_path`, `yolo_log`; clear `state_path`; any command `git`. Paths and
+model text in the output are escaped (`\\xNN` for control and non-UTF-8
+bytes); on a line with several fields (`finding=`, `candidate=`) a free-text
+value also has `=` as `\\x3d`, so every `=` on such a line is a separator.
 
 Run from the installed plugin, never from the checkout under review (ADR-4).
 Standard library only; Python 3.11+.
@@ -29,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 from pre_pr_review_lib import paths, state  # noqa: E402
 from pre_pr_review_lib.paths import GitError, escape_field, escape_path  # noqa: E402
-from pre_pr_review_lib.verdict import PassResult, Rejection, parse_reply  # noqa: E402
+from pre_pr_review_lib.verdict import PassResult, Rejection, is_brief_incomplete, parse_reply  # noqa: E402
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -273,6 +278,11 @@ def cmd_record(args) -> int:
         raise Usage(f"round {rnd.n} does not dispatch pass {key}")
     if head_of(root) != rnd.head:
         raise Refused("head_moved")
+    if rnd.is_complete():
+        # A finished round keeps its replies: recording over one would renumber
+        # findings the session may already have rejected. Only an invalid or
+        # missing pass is recorded again.
+        raise Refused("recorded", round=str(rnd.n))
     try:
         raw = Path(args.file).read_bytes()
     except OSError:
@@ -281,6 +291,9 @@ def cmd_record(args) -> int:
         result = parse_reply(raw.decode("utf-8"))
     except UnicodeDecodeError:
         result = PassResult(valid=False, error="output: not UTF-8")
+    if result.valid and is_brief_incomplete(result):
+        # The reviewer reviewed nothing: the brief is rebuilt and the pass re-dispatched.
+        result = PassResult(valid=False, error="reply: the brief is incomplete")
     state.assign_ids(result, rnd.n, key)
     rnd.passes[key] = result
     rnd.verdict = None

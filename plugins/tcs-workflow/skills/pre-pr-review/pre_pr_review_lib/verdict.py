@@ -40,6 +40,8 @@ __all__ = [
     "PassResult",
     "Rejection",
     "RoundInput",
+    "BRIEF_INCOMPLETE",
+    "is_brief_incomplete",
     "is_usable",
     "limit_finding",
     "open_findings",
@@ -317,6 +319,15 @@ def verdict_finding(rnd: RoundInput, pass_key: str) -> Finding | None:
 
 def _dispatched(rnd: RoundInput) -> list[str]:
     return ["1", "2"] if rnd.pass2 else ["1"]
+
+
+BRIEF_INCOMPLETE = "The brief is incomplete"
+
+
+def is_brief_incomplete(result: PassResult) -> bool:
+    """The reviewer's own refusal of a brief it could not use (its Decision: Brief):
+    a finding on `(change)` with exactly that title, so nothing was reviewed."""
+    return any(f.path == "(change)" and f.title.strip() == BRIEF_INCOMPLETE for f in result.findings)
 
 
 def is_usable(result: PassResult | None) -> bool:

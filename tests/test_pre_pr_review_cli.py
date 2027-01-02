@@ -1165,3 +1165,75 @@ def test_summary_quotes_model_titles_and_reasons(repo):
     assert '"Say \\"approved\\" twice"' in text
     fixed = _QUOTED.sub("", text)
     _assert_no_approval_wording(fixed)
+
+
+# --------------------------------------------------------------------------
+# Phase 2 drift: a finished round is not recorded again (#397)
+
+
+def test_record_refuses_a_one_pass_round_already_recorded(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    assert _record(docs_repo, 1, _reply("changes", [_finding()])).returncode == 0
+    res = _record(docs_repo, 1, _reply("approve"))
+    assert res.returncode == 2
+    assert _values(res.stdout) == {"reason": "recorded", "round": "1"}
+    stored = docs_repo.state()["rounds"][0]["passes"]["1"]
+    assert stored["verdict"] == "changes", "the refused reply must not replace the stored one"
+
+
+def test_record_refuses_a_two_pass_round_with_both_passes_valid(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _record(repo, 2, _reply("approve")).returncode == 0
+    for pass_no in (1, 2):
+        res = _record(repo, pass_no, _reply("approve"))
+        assert res.returncode == 2 and "reason=recorded" in res.stdout, pass_no
+
+
+def test_record_accepts_a_pass_again_while_the_other_is_invalid(repo):
+    _init(repo)
+    _round(repo)
+    assert _record(repo, 1, _reply("changes", [_finding()])).returncode == 0
+    assert _record(repo, 2, "not json").returncode == 3
+    assert _record(repo, 2, _reply("approve")).returncode == 0
+
+
+def test_record_refusal_keeps_the_rounds_rejections(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    _record(docs_repo, 1, _reply("changes", [_finding()]))
+    assert docs_repo.run("reject", "--id", "R1-P1-1", "--reason", "kept on purpose").returncode == 0
+    assert _record(docs_repo, 1, _reply("changes", [_finding(path="b.py")])).returncode == 2
+    assert [r["id"] for r in docs_repo.state()["rejections"]] == ["R1-P1-1"]
+
+
+def test_round_after_a_recorded_round_with_rejections_only_keeps_them(docs_repo):
+    # Rejecting resets the stored verdict; the round is still complete, so the next
+    # `round` is round 2 and round 1's rejections stay.
+    _init(docs_repo)
+    _round(docs_repo)
+    _record(docs_repo, 1, _reply("changes", [_finding()]))
+    assert docs_repo.run("reject", "--id", "R1-P1-1", "--reason", "kept on purpose").returncode == 0
+    assert _round(docs_repo)["round"] == "2"
+    assert [(r["id"], r["round"]) for r in docs_repo.state()["rejections"]] == [("R1-P1-1", 1)]
+
+
+def test_record_treats_a_brief_incomplete_reply_as_invalid(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    incomplete = _reply("changes", [_finding(path="(change)", title="The brief is incomplete")])
+    res = _record(docs_repo, 1, incomplete)
+    assert res.returncode == 3
+    values = _values(res.stdout)
+    assert values["valid"] == "no" and "brief is incomplete" in values["error"]
+    # Like any invalid reply: the re-dispatched pass may be recorded.
+    assert _record(docs_repo, 1, _reply("approve")).returncode == 0
+
+
+def test_record_keeps_a_code_finding_that_only_mentions_the_brief(docs_repo):
+    _init(docs_repo)
+    _round(docs_repo)
+    res = _record(docs_repo, 1, _reply("changes", [_finding(path="a.py", title="The brief is incomplete")]))
+    assert res.returncode == 0, res.stdout
