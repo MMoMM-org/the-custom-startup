@@ -181,7 +181,8 @@ Report: "Branch `{branch}` merged into `{base}` and deleted."
 The menu and the YOLO jump both start here. First, the pre-PR review: it reviews the
 whole change, fixes what is real, pushes and opens the PR itself. Invoke
 `Skill(tcs-workflow:pre-pr-review)` with `--route finish-branch --test-cmd "<TEST_CMD>"`,
-the `TEST_CMD` from Step 2 written out (a variable from an earlier call is empty here).
+the `TEST_CMD` from Step 2 written out (a variable from an earlier call is empty here),
+with embedded double quotes escaped as `\"`.
 
 Its last line is `PRE_PR_REVIEW=<outcome> pr=<url|none> rounds=<n>`. Keep the worktree
 either way — the user iterates on PR feedback there.
@@ -190,9 +191,20 @@ either way — the user iterates on PR feedback there.
 - `pr=none`: no PR exists, so never report "PR created" — report what the skill reported
   (for an empty diff: there is nothing to open a PR for).
 
-Either way Option 2 ends there: the push and PR below are only for a missing skill.
-
 When the Skill call fails because the skill is not installed, say "pre-PR review skipped: the pre-PR review skill is not available" and continue with the push and PR below.
+
+Any other Skill failure, or a run that ends without a `PRE_PR_REVIEW=` line: the skill may
+already have pushed and opened a PR, so never push and open one blindly. Run
+`gh pr list --head "<branch>" --json url --jq '.[0].url'` (`<branch>` written out):
+
+- A URL: report "PR created: {url}" with "pre-PR review did not report", and keep the worktree.
+- None (or no `gh`): say the pre-PR review did not finish and AskUserQuestion:
+  Open without review | Stop. Open without review runs the push and PR below with the
+  sentence "pre-PR review did not finish" in place of the skipped one; Stop ends Option 2.
+  YOLO: stop and report.
+
+Either way Option 2 ends there: the push and PR below are only for a missing skill or
+an Open without review.
 
 ```bash
 git push -u origin HEAD

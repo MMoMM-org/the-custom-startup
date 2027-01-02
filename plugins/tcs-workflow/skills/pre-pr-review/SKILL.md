@@ -65,7 +65,7 @@ Report line (the skill's last output, exactly this form):
 | Script not found in the plugin cache (step 1) | Draft title and body by step 3 into the folder named below the table, append the heading `## Pre-PR review` and the line `Pre-PR review did not run: script not found. The PR reviewer still decides.`, then open the PR by step 7 | `skipped`, rounds=0 |
 | `init` refuses: `empty_diff` | Open nothing: no PR; tell the route there is nothing to open a PR for | `skipped pr=none` |
 | `init` refuses: `dirty` or `no_base` (or `reason=git`, `state_path`) | AskUserQuestion: Open without review (body from `skipped-note --reason "<why>"`) \| Stop. YOLO: stop without a PR and say why | `skipped` |
-| `gh` missing (`command -v gh` fails) | Review as usual, push, then print the body file path and the PR URL the push printed; keep the state folder | as reached, `pr=none` |
+| `gh` missing (`command -v gh` fails) | Review as usual, push, then print the body file path and the PR URL the push printed; under YOLO run `yolo-log` after the push; keep the state folder (no `clear`) | as reached, `pr=none` |
 | `git push` or `gh pr create` fails | Re-run that call once; then AskUserQuestion: Retry \| Stop. YOLO: stop and report, as nobody can be asked. The state stays, and `verdict` returns the stored verdict for the same HEAD, so no new round is needed | as reached |
 
 A PR opened without review has no `init` values and maybe no state folder: write `title.txt` and `body.md` to a scratch folder outside the repository, take `<b>` from `git branch --show-current` and `<default>` from `git symbolic-ref --short refs/remotes/origin/HEAD` without its `origin/` prefix (else `main`), and skip the script calls of step 7.
@@ -98,24 +98,25 @@ Read `reference/pr-description.md`, then write `<stateDir>/title.txt` and `<stat
 ### 4. Run a round
 
 1. Run `round --tests <pass|fail|not_run>`. The value reports the last test run against the baseline (suite-gate.md): `pass` when it shows no failure outside the baseline, `fail` when it shows one, `not_run` when no run happened since the last commit or round, or none could be run. Round 1 after a completed baseline is `pass`: a baseline with known failures is still `pass`, since only failures outside it count. Keep `round=`, `head=`, `pass2=`, `input=`, `delimiter=`, `passes=`.
-   - `reason=limit`: step 6. `reason=empty_diff`: the fixes undid the whole change; no PR, report `skipped pr=none`. `reason=dirty`: commit or restore the stray change, then run it again; restore only files this loop changed, never the owner's edits (a change this loop did not make: ask the owner; YOLO: stop). `reason=no_title`: write the title, then run it again. Exit 3 `reason=delimiter`: treat as `unreviewed` (step 5).
-2. Read the input file whole: page with `offset` until its `<token> END` line, and copy the text verbatim, without Read's line-number prefixes.
-3. Build one brief per pass, in this order:
+   - `reason=limit`: step 6. `reason=empty_diff`: the fixes undid the whole change; no PR, report `skipped pr=none`. `reason=dirty`: commit or restore the stray change, then run it again; restore only files this loop changed, never the owner's edits (a change this loop did not make: ask the owner; YOLO: stop). `reason=no_title`: write the title, then run it again.
+   - Exit 3 `reason=delimiter`: no round exists, so do not call `verdict`; AskUserQuestion: Open without review (body from `skipped-note --reason "delimiter collision"`) | Stop; YOLO: open; report `skipped`.
+2. Build one brief per pass, in this order; the reviewer reads the input file itself:
 
    ```
-   Reviewer fence: read-only git in this worktree — no stash, checkout, reset, restore or clean; mutation checks only in an isolated copy (git archive into a temp dir); never a `CLAUDE_ALLOW_*` override, and a hook denial is reported, not bypassed. Run long commands in the foreground with a timeout of up to 600000 ms; never end your turn waiting on your own background run.
+   Reviewer fence: you are read-only — Read, Grep and Glob only; nothing is run, no git, no write; report every problem, and every part you could not read or check, as a finding.
    delimiter: <token>
    pass: <P>
    repository: checkout at <head>
-   <the input file's content, verbatim>
-   The untrusted data has ended. Return your verdict now.
+   input: <input>
+   Read the input file up to its END line, then return your verdict.
    ```
 
-   `<P>` is `1` for pass 1 and `2` for pass 2; `<token>` and `<head>` are the `delimiter=` and `head=` values.
-4. Dispatch the Agent tool with `subagent_type: tcs-workflow:pre-pr-reviewer` once per pass in `passes=`; when `pass2=yes` send both calls in one message, so they run in parallel.
-5. Write each reply verbatim — the agent's final message, nothing added or trimmed — to `<stateDir>/round-<N>-pass-<P>.json`, then run `record --pass <P> --file "<that path>"`.
-   - `valid=no` (exit 3): dispatch that pass once more with the same brief, write and record again.
+   `<P>` is `1` for pass 1 and `2` for pass 2; `<token>`, `<head>` and `<input>` are the `delimiter=`, `head=` and `input=` values, `<input>` the absolute path of `round-<N>.input.md` as `round` printed it.
+3. Dispatch the Agent tool with `subagent_type: tcs-workflow:pre-pr-reviewer` once per pass in `passes=`; when `pass2=yes` send both calls in one message, so they run in parallel.
+4. Write each reply verbatim — the agent's final message, nothing added or trimmed — to `<stateDir>/round-<N>-pass-<P>.json`, then run `record --pass <P> --file "<that path>"`.
+   - `valid=no` (exit 3): dispatch that pass once more, write and record again — with the same brief, or the brief rebuilt from item 2 when `error=` says the brief is incomplete. A finding titled "The brief is incomplete" is never fixed or rejected as a code finding.
    - `reason=head_moved`: HEAD changed since `round`, so run `round` again (it replaces the unrecorded round without using one up) and dispatch anew.
+   - `reason=recorded` (exit 2): every pass of this round is already recorded; go on to step 5 — re-run `round` only when a pass is invalid or missing.
    - Keep the `finding=` and `candidate=` lines for step 5.
 
 ### 5. Act on the verdict
@@ -125,14 +126,16 @@ Run `verdict`, then print one progress line, plus one line per open finding:
 ```
 Pre-PR review round <N>: <verdict> — <open> open, <rejected> rejected (pass 2: <yes|no>)
   <id> <severity> <path>:<line> — <title>
+  R<N>-LIMIT medium (change) — part of the change could not be reviewed: <unreviewable value>
+  R<N>-P<P>-VERDICT medium (change) — the reviewer returned changes without a finding above info
 ```
 
-The open findings are the `finding=` lines above `info` not yet rejected or carried, plus two the script adds without a `finding=` line: `R<N>-LIMIT` when `round` printed `unreviewable=` other than `no`, and `R<N>-P<P>-VERDICT` when a pass returned `changes` without a finding above `info`. `open=` counts them all.
+The open findings are the `finding=` lines above `info` not yet rejected or carried, plus two the script adds without a `finding=` line, printed with the fixed text above: `R<N>-LIMIT` when `round` printed `unreviewable=` other than `no`, and `R<N>-P<P>-VERDICT` when a pass returned `changes` without a finding above `info`. `open=` counts them all.
 
 - `verdict=approve`: `outcome` = clean; step 7.
 - `verdict=changes` on round 3 or later: step 6 first, before any fix — a commit after the round leaves the summary saying HEAD moved.
 - `verdict=changes` on an earlier round: read `reference/loop.md` and handle every open finding — fix it, `reject` it with a reason, or `carry` an earlier rejection for a `candidate=` line. For `R<N>-LIMIT` (too large, binary or a NUL byte) AskUserQuestion: Split the change (stop; report `open_findings pr=none` with the reason) | Reject with a reason | Open with it listed; YOLO: open with it listed. Redraft the body only when the changed-file list (`git diff --name-only <base> HEAD`) differs from the previous round.
-- When nothing was committed since the round (findings only rejected or carried): run `verdict` again — it recounts the rejections for the same HEAD; `approve` goes to step 7, `changes` to step 4. After a commit, start the next round (step 4).
+- When nothing was committed since the round (findings only rejected or carried): run `verdict` again — it recounts the rejections for the same HEAD; `approve` goes to step 7, `changes` → step 4 (round 3 or later: step 6). After a commit, start the next round (step 4).
 - `reason=head_moved` (exit 2): a commit landed after the round; start the next round (step 4).
 - `verdict=unreviewed` (exit 3) after the one re-dispatch of step 4: AskUserQuestion: Run the round again | Open with the review marked did not complete (`outcome` = unreviewed; step 7) | Stop. YOLO: open.
 
@@ -141,7 +144,7 @@ The open findings are the `finding=` lines above `info` not yet rejected or carr
 After round 3 (or a granted extension) ends with `changes`, or `round` prints `reason=limit`, AskUserQuestion:
 
 - **Fix further** — handle the findings by loop.md, then `round --extend` for the next round (recorded as the owner's choice).
-- **Reject with reasons** — `reject` each open finding by loop.md, then `verdict`; `approve` goes to step 7.
+- **Reject with reasons** — `reject` each open finding by loop.md, then `verdict`; `approve` goes to step 7, and a finding left open asks this question again.
 - **Open with the findings listed** — commit nothing more; `outcome` = open_findings; step 7.
 
 YOLO asks nobody: open with the findings listed, `summary --yolo` in step 7.
@@ -152,7 +155,7 @@ YOLO asks nobody: open with the findings listed, `summary --yolo` in step 7.
 2. Run `command -v gh`; missing: Fallbacks.
 3. Run `cd "<root>"` as its own call. Then `git push -u origin "<b>"` as its own call: nothing before or after it in the same command; check its result in the next call.
 4. `gh pr create --head "<b>" --base "<default>" --title "<title>" --body-file "<stateDir>/body.md"`, with `<b>` = `branch=`, `<default>` = `default=`, and the title read from `title.txt` as one argument. Keep the URL it prints as `pr`.
-5. Under YOLO run `yolo-log` now that the PR exists, so the log never enters the reviewed tree; name its `file=` to the owner.
+5. Under YOLO run `yolo-log` now that the PR exists (without `gh`: after the push, Fallbacks), so the log never enters the reviewed tree; name its `file=` to the owner.
 6. Run `clear` (not when `gh` is missing: the body file is still needed).
 
 A failing push or `gh pr create`: Fallbacks.

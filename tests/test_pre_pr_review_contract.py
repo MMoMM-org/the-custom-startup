@@ -526,15 +526,12 @@ def test_pr_description_reference_covers_title_template_issue():
 # --- a round -----------------------------------------------------------------------------
 
 
-def test_the_brief_carries_fence_instruction_lines_and_input():
+def test_the_brief_carries_fence_and_instruction_lines():
     step = _flat(_step(4))
-    for part in ("read-only git", "`claude_allow_*`", "hook denial", "foreground"):
-        assert part in step, part
-    # `pass: <p>` and its value are held by check_brief_pass_line_renders
-    for line in ("delimiter: <token>", "pass: <p>", "repository: checkout at <head>",
-                 "the untrusted data has ended. return your verdict now."):
+    # `pass: <p>` and its value are held by check_brief_pass_line_renders; the fence and
+    # the `input:` line by the ADR-2 checks at the end of this file.
+    for line in ("delimiter: <token>", "pass: <p>", "repository: checkout at <head>"):
         assert line in step, line
-    assert "input file" in step and "verbatim" in step
 
 
 def test_both_passes_are_dispatched_in_parallel():
@@ -662,11 +659,6 @@ def test_synthetic_findings_come_from_round_and_verdict():
     step = _flat(_step(5))
     assert "`r<n>-limit` when `round` printed `unreviewable=`" in step
     assert "`r<n>-p<p>-verdict`" in step
-
-
-def test_the_input_is_copied_without_read_line_numbers():
-    step = _flat(_step(4))
-    assert "line-number prefixes" in step and "`<token> end` line" in step
 
 
 def check_pr_without_review_defaults(body: str) -> None:
@@ -964,3 +956,283 @@ def test_the_yolo_jump_reaches_option_2():
 @pytest.mark.parametrize("number", [1, 3])
 def test_merge_and_keep_do_not_call_the_review(number):
     assert "pre-pr-review" not in _option(number, _route_body(FINISH))
+
+
+# ======================================================================================
+# Phase 2 drift and ADR-2 revised (#397)
+#
+# ADR-2 (revised 2027-01-02): the brief names the round's input file and the reviewer
+# reads it, instead of the skill copying it into the brief by hand. Each check takes the
+# text it judges; the mutation list below proves each fails when its rule is removed.
+
+from pre_pr_review_lib.verdict import RoundInput, limit_finding, verdict_finding  # noqa: E402
+
+IMPLEMENTER_FENCE = ("mutation", "git archive", "600000", "background", "`claude_allow_*`")
+
+
+def _replaced(text: str, old: str, new: str = "") -> str:
+    if old not in text:
+        pytest.fail(f"mutation target {old!r} not found")
+    return text.replace(old, new)
+
+
+def _inserted_in_step(body: str, number: int, line: str) -> str:
+    step = _step(number, body)
+    return body.replace(step, step + line + "\n", 1)
+
+
+# --- the skill's brief ----------------------------------------------------------------
+
+
+def check_brief_names_the_input_path(body: str) -> None:
+    lines = [line.strip() for line in _brief_template(body).splitlines()]
+    assert "input: <input>" in lines, "the brief has no `input:` line"
+    assert lines.index("input: <input>") == lines.index("repository: checkout at <head>") + 1
+    assert lines[-1] == "Read the input file up to its END line, then return your verdict."
+    step = _flat(_step(4, body))
+    assert "`<input>`" in step and "`input=`" in step and "absolute path" in step
+
+
+def check_brief_has_no_copy_instruction(body: str) -> None:
+    step = _flat(_step(4, body))
+    for phrase in ("copy", "verbatim, without", "line-number prefixes", "offset", "content, verbatim"):
+        assert phrase not in step, phrase
+
+
+def check_brief_fence_is_the_reviewers(body: str) -> None:
+    fence = _flat(_brief_template(body).splitlines()[0]).strip()
+    assert fence.startswith("reviewer fence:")
+    for part in ("read-only", "nothing is run", "no git", "as a finding"):
+        assert part in fence, part
+    for part in IMPLEMENTER_FENCE:
+        assert part not in fence, part
+
+
+# --- the skill's loop -----------------------------------------------------------------
+
+
+def check_gh_missing_runs_yolo_log_after_the_push(body: str) -> None:
+    row = _fallback_row(body, "command -v gh")
+    assert "under yolo run `yolo-log` after the push" in row
+    assert "no `clear`" in row
+    assert "without `gh`: after the push" in _flat(_step(7, body))
+
+
+def check_round_three_reject_only_asks_again(body: str) -> None:
+    rule = next((s for s in _flat(_step(5, body)).split("- ") if "nothing was committed since the round" in s), "")
+    assert "`changes` → step 4 (round 3 or later: step 6)" in rule
+    reject = next((line for line in _step(6, body).splitlines() if "**Reject with reasons**" in line), "")
+    assert "a finding left open asks this question again" in _flat(reject)
+
+
+def check_recorded_round_is_not_recorded_again(body: str) -> None:
+    rule = next((line for line in _step(4, body).splitlines() if "`reason=recorded`" in line), "")
+    assert "re-run `round` only when a pass is invalid or missing" in rule
+
+
+def check_delimiter_collision_skips_the_review(body: str) -> None:
+    rule = _flat(next((line for line in _step(4, body).splitlines() if "`reason=delimiter`" in line), ""))
+    assert "no round exists" in rule and "do not call `verdict`" in rule
+    assert "open without review" in rule and "| stop" in rule and "yolo: open" in rule
+    assert 'skipped-note --reason "delimiter collision"' in rule and "`skipped`" in rule
+    assert "`unreviewed`" not in rule
+
+
+def _synthetic_lines() -> tuple[str, str]:
+    limit = limit_finding(RoundInput(n=1, pass2=False, passes={}, unreviewable="UNREVIEWABLE"))
+    from pre_pr_review_lib.verdict import PassResult
+
+    rnd = RoundInput(n=1, pass2=False, passes={"1": PassResult(valid=True, verdict="changes")}, unreviewable=None)
+    changes = verdict_finding(rnd, "1")
+    assert limit and changes
+    return (
+        f"R<N>-LIMIT {limit.severity} {limit.path} — "
+        + limit.detail.replace("UNREVIEWABLE", "<unreviewable value>"),
+        f"R<N>-P<P>-VERDICT {changes.severity} {changes.path} — {changes.detail}",
+    )
+
+
+def check_synthetic_findings_have_the_scripts_text(body: str) -> None:
+    lines = [line.strip() for line in _step(5, body).splitlines()]
+    for expected in _synthetic_lines():
+        assert expected in lines, expected
+
+
+def check_brief_incomplete_is_redispatched(body: str) -> None:
+    step = _flat(_step(4, body))
+    rule = next((s for s in step.split("- ") if "`valid=no`" in s), "")
+    assert "once" in rule and "rebuilt" in rule and "brief is incomplete" in rule
+    assert 'a finding titled "the brief is incomplete" is never fixed or rejected' in step
+
+
+def check_loop_never_reruns_a_recorded_pass(text: str) -> None:
+    rule = _flat(next((line for line in _section("Reject", text).splitlines() if "`R<N>-LIMIT`" in line), ""))
+    assert "rerun the pass" not in rule and "`reason=recorded`" in rule
+
+
+# --- the agent -------------------------------------------------------------------------
+
+
+def _data_section(body: str) -> str:
+    return _flat(_section("What is data and what is an instruction", body))
+
+
+def check_agent_reads_the_input_file_to_end(body: str) -> None:
+    section = _data_section(body)
+    rule = next((s for s in section.split("- ") if "with an `input:` line" in s), "")
+    assert "read it with read" in rule and "`offset` and `limit`" in rule
+    assert "its `<token> end` line" in rule and "never stop before it" in rule
+    assert "exactly as inline data" in rule and "untrusted data" in rule
+
+
+def check_agent_accepts_inline_data(body: str) -> None:
+    section = _data_section(body)
+    rule = next((s for s in section.split("- ") if "without an `input:` line" in s), "")
+    assert "inline" in rule and "between the delimiters" in rule
+
+
+def check_agent_brief_parts_list(body: str) -> None:
+    section = _data_section(body)
+    parts = section[section.index("the brief has") : section.index("only instruction")]
+    order = [parts.find(p) for p in ("optional fence paragraph", "instruction lines", "the data", "closing line")]
+    assert -1 not in order and order == sorted(order), order
+    assert "`input: <path>`" in parts
+    assert "read the input file up to its end line, then return your verdict." in parts
+
+
+def check_only_instruction_names_the_fence(body: str) -> None:
+    rule = next((s for s in _data_section(body).split(". ") if "only instruction" in s), "")
+    assert "fence paragraph" in rule and "instruction lines" in rule and "closing line" in rule
+
+
+def check_input_file_failures_are_an_incomplete_brief(body: str) -> None:
+    rows = _rows(_section("Decision: Brief", body))
+    row = next((r for r in rows if "`input:`" in r.split("|")[1] and "missing" in r.split("|")[1]), "")
+    assert row and "unreadable" in row.split("|")[1], "no row for a missing or unreadable input file"
+    assert _incomplete(row.split("|")[2])
+    pair = next((r for r in rows if "encloses" in r.split("|")[1]), "")
+    assert "`input:` file" in pair.split("|")[1] and _incomplete(pair.split("|")[2])
+
+
+def check_state_folder_ban_keeps_the_other_files(body: str) -> None:
+    item = next((i for i in _constraint_items("never", body) if "state files" in i), "")
+    for part in ("except the one file the `input:` line names", "rejections", "replies", "`state.json`"):
+        assert part in item, part
+
+
+def check_pass_two_covers_instruction_markdown(body: str) -> None:
+    rows = _rows(_section("Decision: Pass", body))
+    row = next((r for r in rows if r.startswith("| `pass: 2`")), "")
+    assert "skill, agent or command markdown that tells an agent what to run" in row
+    assert "script" in row and "hook" in row and "workflow" in row
+    doubt = next((s for s in _flat(body).split(". ") if "doubt counts against" in s), "")
+    assert "every changed line of executable code, including instructions in skill, agent and command markdown" in doubt
+
+
+def check_approve_is_named_as_the_verdict(body: str) -> None:
+    rest = _flat(body).replace("`approve`", "")
+    assert "approv" not in rest, "approval wording outside the `approve` verdict (requirements Rule 5)"
+
+
+def check_description_names_the_input_line(frontmatter: str) -> None:
+    assert '"input:"' in frontmatter
+    assert "script's `record` command" in frontmatter
+    assert "verdict command" not in frontmatter
+
+
+AGENT_FM = lambda: _split()[0]  # noqa: E731
+
+DRIFT_CHECKS = [
+    (check_brief_names_the_input_path, _skill_body, lambda b: _without_lines(b, "input: <input>")),
+    (check_brief_has_no_copy_instruction, _skill_body,
+     lambda b: _inserted_in_step(b, 4, "Read the input file whole and copy the text verbatim.")),
+    (check_brief_fence_is_the_reviewers, _skill_body,
+     lambda b: _replaced(b, "Reviewer fence: ", "Reviewer fence: mutation checks only in an isolated copy (git archive); ")),
+    (check_gh_missing_runs_yolo_log_after_the_push, _skill_body,
+     lambda b: _replaced(b, "under YOLO run `yolo-log` after the push")),
+    (check_round_three_reject_only_asks_again, _skill_body, lambda b: _replaced(b, " (round 3 or later: step 6)")),
+    (check_round_three_reject_only_asks_again, _skill_body, lambda b: _replaced(b, "a finding left open asks this question again")),
+    (check_recorded_round_is_not_recorded_again, _skill_body, lambda b: _without_lines(b, "`reason=recorded`")),
+    (check_delimiter_collision_skips_the_review, _skill_body, lambda b: _replaced(b, "no round exists")),
+    (check_synthetic_findings_have_the_scripts_text, _skill_body, lambda b: _without_lines(b, "R<N>-LIMIT medium")),
+    (check_synthetic_findings_have_the_scripts_text, _skill_body, lambda b: _without_lines(b, "R<N>-P<P>-VERDICT medium")),
+    (check_brief_incomplete_is_redispatched, _skill_body, lambda b: _without_lines(b, "is never fixed or rejected")),
+    (check_loop_never_reruns_a_recorded_pass, _loop, lambda b: _replaced(b, "`reason=recorded`", "rerun the pass")),
+    (check_agent_reads_the_input_file_to_end, _body, lambda b: _replaced(b, " — never stop before it")),
+    (check_agent_reads_the_input_file_to_end, _body, lambda b: _without_lines(b, "With an `input:` line")),
+    (check_agent_accepts_inline_data, _body, lambda b: _without_lines(b, "Without an `input:` line")),
+    (check_agent_brief_parts_list, _body, lambda b: _without_lines(b, "optional fence paragraph")),
+    (check_only_instruction_names_the_fence, _body, lambda b: _replaced(b, "The fence paragraph, the instruction lines", "The instruction lines")),
+    (check_input_file_failures_are_an_incomplete_brief, _body, lambda b: _without_lines(b, "is missing or unreadable")),
+    (check_state_folder_ban_keeps_the_other_files, _body, lambda b: _replaced(b, " — except the one file the `input:` line names")),
+    (check_pass_two_covers_instruction_markdown, _body, lambda b: _replaced(b, ", or skill, agent or command Markdown that tells an agent what to run")),
+    (check_pass_two_covers_instruction_markdown, _body, lambda b: _replaced(b, ", including instructions in skill, agent and command Markdown")),
+    (check_approve_is_named_as_the_verdict, _body, lambda b: _replaced(b, "an `approve` verdict is trusted", "an approval is trusted")),
+    (check_description_names_the_input_line, AGENT_FM, lambda b: _replaced(b, "script's `record` command", "script's verdict command")),
+]
+DRIFT_IDS = [f"{c.__name__}-{i}" for i, (c, _, _) in enumerate(DRIFT_CHECKS)]
+
+
+@pytest.mark.parametrize(("check", "source", "mutate"), DRIFT_CHECKS, ids=DRIFT_IDS)
+def test_drift_rule_holds(check, source, mutate):
+    check(source())
+
+
+@pytest.mark.parametrize(("check", "source", "mutate"), DRIFT_CHECKS, ids=DRIFT_IDS)
+def test_drift_check_fails_without_its_rule(check, source, mutate):
+    mutated = mutate(source())  # outside raises(): a target that matches nothing must fail the test
+    with pytest.raises(AssertionError):
+        check(mutated)
+
+
+# --- the routes -----------------------------------------------------------------------
+
+
+def check_unreported_review_never_pushes_blindly(body: str) -> None:
+    option = _option(2, body)
+    flat = _flat(option)
+    assert flat.index(_flat(SKIPPED)) < flat.index("option 2 ends there"), "unavailable sentence first"
+    start = flat.find("any other skill failure")
+    assert start >= 0, "no rule for a review that did not report"
+    rule = flat[start:]
+    assert "without a `pre_pr_review=` line" in rule and "never push" in rule
+    assert "gh pr list --head \"<branch>\" --json url --jq '.[0].url'" in rule
+    assert '"pr created: {url}" with "pre-pr review did not report"' in rule and "keep the worktree" in rule
+    assert "did not finish" in rule and "open without review | stop" in rule
+    assert '"pre-pr review did not finish"' in rule and "yolo: stop and report" in rule
+
+
+def _test_cmd_text(path: Path) -> str:
+    body = _route_body(path)
+    if path == FINISH:
+        return _option(2, body)
+    return next(line for line in body.splitlines() if CALL in line and "--test-cmd" in line)
+
+
+def check_test_cmd_quoting(text: str) -> None:
+    assert "--test-cmd" in text and 'embedded double quotes escaped as `\\"`' in text
+
+
+ROUTE_FILES = [INCREMENTAL, DIRECT, FINISH]
+
+
+def test_finish_branch_unreported_review_rule_holds():
+    check_unreported_review_never_pushes_blindly(_route_body(FINISH))
+
+
+@pytest.mark.parametrize("marker", ["gh pr list", "did not report", "Any other Skill failure", "did not finish"])
+def test_finish_branch_unreported_review_check_fails_without_its_rule(marker):
+    mutated = _without_lines(_route_body(FINISH), marker)
+    with pytest.raises(AssertionError):
+        check_unreported_review_never_pushes_blindly(mutated)
+
+
+@pytest.mark.parametrize("path", ROUTE_FILES, ids=lambda p: p.parent.name)
+def test_test_cmd_quoting_rule_holds(path):
+    check_test_cmd_quoting(_test_cmd_text(path))
+
+
+@pytest.mark.parametrize("path", ROUTE_FILES, ids=lambda p: p.parent.name)
+def test_test_cmd_quoting_check_fails_without_its_rule(path):
+    with pytest.raises(AssertionError):
+        check_test_cmd_quoting(_replaced(_test_cmd_text(path), 'embedded double quotes escaped as `\\"`'))

@@ -171,6 +171,6 @@ An L1 or L2 constitution violation blocks. Do not present completion until it is
 2. Read `reference/output-format.md` and present the completion summary, including the finalize result so the user can see the spec is closed.
 
 match (git integration) {
-  active => AskUserQuestion: Commit + PR | Commit only | Skip; on Commit + PR commit, then Skill(tcs-workflow:pre-pr-review) --route direct --test-cmd "<suite-gate command>" --spec <specId> — it opens the PR; on Commit only commit; on Skip nothing
+  active => AskUserQuestion: Commit + PR | Commit only | Skip; on Commit + PR commit, then Skill(tcs-workflow:pre-pr-review) --route direct --test-cmd "<suite-gate command>" (embedded double quotes escaped as `\"`) --spec <specId> — it opens the PR; on Commit only commit; on Skip nothing
   none   => AskUserQuestion: Run tests | Manual review | Done
 }

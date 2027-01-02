@@ -38,10 +38,15 @@ def test_validation_checklist_weakened_guard_item():
 
 
 def test_validate_step_names_weakened_check():
+    """The design validation step asks for the inputs a replaced check stops
+    catching, as a coverage question of its own (#397, PRD F7 AC1)."""
     text = (SDD_SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     step = text[text.index("### 5. Validate Design") :]
     coverage = step[step.index("Coverage analysis:") : step.index("Boundary validation:")]
-    assert "Weakened check" in coverage
+    assert (
+        "- Weakened check — a replaced guard, parser or permission check without its list of inputs it stops catching?"
+        in coverage.splitlines()
+    )
 
 
 def test_plan_traceability_checks_weakened_guard():
