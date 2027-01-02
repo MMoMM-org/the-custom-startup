@@ -52,7 +52,7 @@ Delivers the eval cases, the shipped documentation, and a check of the whole flo
   4. Validate: `check-docs-sync.sh`, `check-changelog-version-sync.sh --allow-ahead 1`, `tests/test_agents_md_tree.py` pass.
   5. Success: every surface that describes the skill, the agent, the config keys or finish-branch's PR option is current `[ref: SDD/Directory Map]`
 
-- [ ] **T3.3 End-to-end check of the flow** `[activity: testing]`
+- [x] **T3.3 End-to-end check of the flow** `[activity: testing]`
 
   1. Prime: SDD Primary Flow, fallback table and Complex Logic; the Phase 1 CLI; the skill's steps.
   2. Test: `tests/test_pre_pr_review_e2e.py`: in a temp repo with an `origin` remote and a feature branch, run the full command sequence the skill prescribes (`init`, `round`, `record` with a recorded `changes` reply for both passes, a fix commit, `round`, `record` with `approve`, `reject` and `carry` on the way, `verdict`, `summary`, `clear`) and assert the state, the input files, the verdicts, the final summary block and a clean `git status`; a second scenario reaches the limit and runs `summary --yolo` and `yolo-log`; a third with a docs-only change runs one pass; a fourth in a linked worktree (`git worktree add`) keeps its state in that worktree's root. Then copy the skill, agent and script into the plugin cache and marketplace (CLAUDE.md procedure), and in a new session run the skill once on a throwaway branch of this repo up to the PR step without opening a PR (owner's go needed; report what it did, and whether any write prompted).
