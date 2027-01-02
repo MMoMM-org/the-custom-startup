@@ -11,8 +11,10 @@ Runtime View and the fallback table: the cache-only script lookup, the brief, th
 round order and the PR step.
 """
 
+import fnmatch
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -1579,3 +1581,67 @@ def test_evals_readme_lists_the_cases_the_command_and_the_exception():
     assert "--case 'pre-pr-*'" in text and "--ablation none" in text and "--max-cost-usd 50" in text
     assert BRIEF_NOT_SENT in flat and "clean-362" in flat, "the brief-not-sent trade-off is not explained"
     assert "adr-11" in flat and "pre-pr-review" in flat and "no eval of its own" in flat
+
+
+# Each documented command's cost ceiling must fit the cases it selects: a command that reaches
+# its ceiling aborts, and its runs in flight lose their paid graders (docs/ai/memory/tools.md).
+# The nine pre-PR cases, estimated at $35-40 for one run of the suite, run only under
+# `--case 'pre-pr-*'` with a ceiling of 50; every other command leaves them out, and together the
+# commands select every case. Only the last `--case` flag counts and brace globs are not
+# supported (plugins/tcs-helper/evals/README.md), so a command carries exactly one. The README's
+# globs use `*` only, which fnmatch reads as the CLI does.
+
+EVAL_COMMAND = re.compile(r"claude plugin eval (?!init\b)[^`\n]+")
+
+
+def _eval_commands(text: str) -> list[list[str]]:
+    """The argv of each `claude plugin eval` command: a fenced one continues over lines ending
+    in a backslash, an inline one ends at its closing backtick on the same line. The bare tool
+    name and the `init` subcommand run nothing."""
+    return [shlex.split(command) for command in EVAL_COMMAND.findall(text.replace("\\\n", " "))]
+
+
+def _flag_values(argv: list[str], flag: str) -> list[str]:
+    return [value for arg, value in zip(argv, argv[1:]) if arg == flag]
+
+
+def check_eval_commands(text: str) -> None:
+    cases = {p.parent.name for p in EVALS.glob("*/prompt.md")}
+    commands = _eval_commands(text)
+    assert commands, "the README shows no claude plugin eval command"
+    covered = set()
+    for argv in commands:
+        shown = shlex.join(argv)
+        globs = _flag_values(argv, "--case")
+        assert len(globs) == 1, f"a command needs exactly one --case filter, this has {len(globs)}: {shown}"
+        selected = {case for case in cases if fnmatch.fnmatchcase(case, globs[0])}
+        assert selected, f"--case {globs[0]} selects no case: {shown}"
+        if selected & set(EVAL_CASES):
+            assert globs[0] == "pre-pr-*" and _flag_values(argv, "--max-cost-usd") == ["50"], \
+                f"pre-PR cases run only under --case 'pre-pr-*' with --max-cost-usd 50: {shown}"
+        covered |= selected
+    assert covered == cases, f"no command selects {sorted(cases - covered)}"
+
+
+def test_evals_readme_commands_fit_their_cost_ceiling():
+    check_eval_commands(EVALS_README.read_text(encoding="utf-8"))
+
+
+EVAL_COMMAND_MUTATIONS = {
+    "no case filter": (lambda t: _replaced(t, "--case 'xdd-tdd-*' ", ""), "exactly one --case"),
+    "two case filters": (lambda t: _replaced(t, "--case 'review-*'", "--case 'xdd-tdd-*' --case 'review-*'"),
+                         "exactly one --case"),
+    "every case under the older ceiling": (lambda t: _replaced(t, "--case 'xdd-tdd-*'", "--case '*'"),
+                                           "pre-PR cases run only"),
+    "every case under the pre-PR ceiling": (lambda t: _replaced(t, "--case 'pre-pr-*'", "--case '*'"),
+                                            "pre-PR cases run only"),
+    "lower pre-PR ceiling": (lambda t: _replaced(t, "--max-cost-usd 50", "--max-cost-usd 10"), "pre-PR cases run only"),
+    "glob selects nothing": (lambda t: _replaced(t, "--case 'review-*'", "--case 'reviews-*'"), "selects no case"),
+    "family left out": (lambda t: _replaced(t, "--case 'review-*'", "--case 'xdd-tdd-*'"), "no command selects"),
+}
+
+
+@pytest.mark.parametrize(("mutate", "message"), EVAL_COMMAND_MUTATIONS.values(), ids=list(EVAL_COMMAND_MUTATIONS))
+def test_eval_command_check_fails_without_its_rule(mutate, message):
+    with pytest.raises(AssertionError, match=message):
+        check_eval_commands(mutate(EVALS_README.read_text(encoding="utf-8")))

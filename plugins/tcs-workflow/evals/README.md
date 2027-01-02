@@ -6,14 +6,18 @@ model on your own credential. How to write a case: `tcs-helper:skill-author`,
 
 ## Run
 
-From the repository root:
+From the repository root, one command per case family:
 
 ```bash
-claude plugin eval plugins/tcs-workflow --runs 3 -j 4 --allow-tools Write Edit \
-  --trust-plugin --no-publish --output-dir <scratch-dir> --max-cost-usd 10
+claude plugin eval plugins/tcs-workflow --case 'xdd-tdd-*' --runs 3 -j 4 --allow-tools Write Edit \
+  --trust-plugin --no-publish --output-dir <scratch-dir>/xdd-tdd --max-cost-usd 10
+claude plugin eval plugins/tcs-workflow --case 'review-*' --runs 3 -j 4 --allow-tools Write Edit \
+  --trust-plugin --no-publish --output-dir <scratch-dir>/review --max-cost-usd 10
 ```
 
-One case: add `--case <name>`. Against a deliberately weakened skill: add `--ablation none` to skip
+Only the last `--case` flag counts and brace globs are not supported, so each family needs its own
+command. The pre-PR cases have their own command and ceiling (below). One case: give its name to
+`--case` in place of the glob. Against a deliberately weakened skill: add `--ablation none` to skip
 the no-plugin arm. Results go to the directory given by `--output-dir`; point it at a scratch directory
 outside the repository, so the report stays private and nothing is committed.
 
@@ -48,8 +52,8 @@ Scores from 3 runs per arm on Claude Code 2.1.309 with Opus 5.5, judge Haiku.
 | review cases | about $0.65 (reviewer subagents) | about $0.08 |
 
 Without the pre-PR cases the suite at 3 runs per arm costs about $5 and takes 2–3 minutes with
-`-j 4`: select those cases with `--case 'xdd-tdd-*'` and `--case 'review-*'`. The command under Run
-now includes the pre-PR cases too; they need their own ceiling (below).
+`-j 4`. The two commands under Run select exactly those cases; the pre-PR cases have their own
+command and ceiling (below).
 
 ## Pre-PR reviewer cases
 
