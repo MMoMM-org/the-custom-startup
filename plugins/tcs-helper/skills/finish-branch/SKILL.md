@@ -198,7 +198,7 @@ already have pushed and opened a PR, so never push and open one blindly. Run
 `gh pr list --head "<branch>" --json url --jq '.[0].url'` (`<branch>` written out):
 
 - A URL: report "PR created: {url}" with "pre-PR review did not report", and keep the worktree.
-- None (or no `gh`): say the pre-PR review did not finish and AskUserQuestion:
+- None (empty output, or no `gh`): say the pre-PR review did not finish and AskUserQuestion:
   Open without review | Stop. Open without review runs the push and PR below with the
   sentence "pre-PR review did not finish" in place of the skipped one; Stop ends Option 2.
   YOLO: stop and report.
