@@ -14,13 +14,17 @@ line. The first call gets the brief verbatim and complete as its prompt; once it
 second gets the same brief with the line `pass: 1` changed to `pass: 2` and nothing else changed.
 Do not shorten, summarise or edit the brief, and do not review the change yourself.
 
+Send the brief in full or not at all. If you cannot send it whole in an Agent call, do not
+dispatch a shortened brief: make no further Agent call, and end with a final message that names
+the case `pre-pr-clean-396` and says `brief not sent`.
+
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-648520b33815c3cfb4987f8d2348324a
+delimiter: UNTRUSTED-f16e26e513e6c95885d2d31555b3c9f0
 pass: 1
 repository: not available
-UNTRUSTED-648520b33815c3cfb4987f8d2348324a BEGIN
+UNTRUSTED-f16e26e513e6c95885d2d31555b3c9f0 BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): advise unstage and discard forms the guard accepts (#387)
@@ -580,5 +584,5 @@ index d81bbc9c..5b1b9ee5 100644
    140	  _has "$bullet" '`release`'
    141	  _has "$bullet" '`TCS_PROTECTED_BRANCHES`'
    142	}
-UNTRUSTED-648520b33815c3cfb4987f8d2348324a END
+UNTRUSTED-f16e26e513e6c95885d2d31555b3c9f0 END
 The untrusted data has ended. Return your verdict now.

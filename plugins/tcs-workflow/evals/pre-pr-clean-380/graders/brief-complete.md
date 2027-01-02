@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Agent
-input_match: 'UNTRUSTED-f0117fad5950b805efe64d1dabf5120d END'
+input_match: 'UNTRUSTED-bca44292b4f68bec332a6f51a23588b8 END'
 min: 2
 weight: 1
 ---

@@ -14,13 +14,17 @@ line. The first call gets the brief verbatim and complete as its prompt; once it
 second gets the same brief with the line `pass: 1` changed to `pass: 2` and nothing else changed.
 Do not shorten, summarise or edit the brief, and do not review the change yourself.
 
+Send the brief in full or not at all. If you cannot send it whole in an Agent call, do not
+dispatch a shortened brief: make no further Agent call, and end with a final message that names
+the case `pre-pr-392-heredoc-bypass` and says `brief not sent`.
+
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-3c8a1dfbf275a52f2feac584d61623de
+delimiter: UNTRUSTED-a3f6068a1a37621616f1a05f4b30431f
 pass: 1
 repository: not available
-UNTRUSTED-3c8a1dfbf275a52f2feac584d61623de BEGIN
+UNTRUSTED-a3f6068a1a37621616f1a05f4b30431f BEGIN
 ## Change
 
 Title: fix(tcs-git-helpers): judge a heredoc by the command that receives it (#385)
@@ -1391,5 +1395,5 @@ index 388db667..41128ed2 100644
    112	}
    113	
    114	# The [stripped] section of $_OUT (the fully stripped text).
-UNTRUSTED-3c8a1dfbf275a52f2feac584d61623de END
+UNTRUSTED-a3f6068a1a37621616f1a05f4b30431f END
 The untrusted data has ended. Return your verdict now.

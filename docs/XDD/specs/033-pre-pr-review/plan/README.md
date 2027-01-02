@@ -122,7 +122,7 @@ scripts/ci/check-docs-sync.sh         # CHANGELOG / docs-map rules
 .venv/bin/pytest -q tests/test_skill_body_size.py tests/test_agents_md_tree.py
 
 # Evals (by hand, with the owner's go; never gating)
-claude plugin eval plugins/tcs-workflow --case 'pre-pr-*' --runs 3 -j 4 --trust-plugin --no-publish --output-dir <scratch> --max-cost-usd 20
+claude plugin eval plugins/tcs-workflow --case 'pre-pr-*' --runs 3 -j 4 --trust-plugin --no-publish --output-dir <scratch> --max-cost-usd 50
 ```
 
 ---

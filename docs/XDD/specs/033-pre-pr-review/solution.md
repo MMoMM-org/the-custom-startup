@@ -259,7 +259,7 @@ Test (all):   ./scripts/dev/test.sh            # pytest + bats
 Test (py):    ./scripts/dev/test.sh pytest
 Single test:  .venv/bin/pytest -q tests/test_pre_pr_review_cli.py
 Lint (shell): shellcheck (CI, githooks templates only)
-Evals:        claude plugin eval plugins/tcs-workflow --case 'pre-pr-*' --runs 3 -j 4 --trust-plugin --no-publish --output-dir <scratch> --max-cost-usd 20
+Evals:        claude plugin eval plugins/tcs-workflow --case 'pre-pr-*' --runs 3 -j 4 --trust-plugin --no-publish --output-dir <scratch> --max-cost-usd 50
 Docs sync:    scripts/ci/check-docs-sync.sh
 ```
 
@@ -988,7 +988,7 @@ stateDiagram-v2
 - **Review quality (evals, by hand, opus):** each of the 4 historic cases returns `changes` with a non-info finding on the reviewer's file and an llm-graded match of the main problem in at least 2 of 3 runs; at least 4 of 5 clean cases return `approve` with no finding above `info` in at least 2 of 3 runs; the ablation (adversarial questions removed) passes at least 1 run fewer of 3 on each of #392, #394 and #375. The loop skill has no eval of its own (recorded exception, ADR-11).
 - **Budget:** each changed `SKILL.md` body ≤ 17,000 bytes; `implement-incremental` stays under it after the one-line change.
 - **Security:** the agent's tools are exactly `Read, Grep, Glob`; no `memory:`; the skill never runs a project copy of the script (contract test on the lookup text); the script's own summary wording never contains "approved" (a model-supplied title or reason appears only as quoted text).
-- **Cost:** a round costs one opus dispatch, two when pass 2 applies; the eval suite runs under `--max-cost-usd 20`.
+- **Cost:** a round costs one opus dispatch, two when pass 2 applies; the eval suite runs under `--max-cost-usd 50` per run, above its estimate of about $35–40 (notional on a Max plan; `plugins/tcs-workflow/evals/README.md`); the ablation is a second run with its own ceiling of 50.
 
 ## Acceptance Criteria
 

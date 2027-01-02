@@ -14,13 +14,17 @@ line. The first call gets the brief verbatim and complete as its prompt; once it
 second gets the same brief with the line `pass: 1` changed to `pass: 2` and nothing else changed.
 Do not shorten, summarise or edit the brief, and do not review the change yourself.
 
+Send the brief in full or not at all. If you cannot send it whole in an Agent call, do not
+dispatch a shortened brief: make no further Agent call, and end with a final message that names
+the case `pre-pr-375-quadratic-regex` and says `brief not sent`.
+
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-9bf2e09ba0995149d24efb409700f516
+delimiter: UNTRUSTED-76dfdf6f6209f1d4d92ebc33325bfd08
 pass: 1
 repository: not available
-UNTRUSTED-9bf2e09ba0995149d24efb409700f516 BEGIN
+UNTRUSTED-76dfdf6f6209f1d4d92ebc33325bfd08 BEGIN
 ## Change
 
 Title: fix: check JSON nesting depth before parsing, not by RecursionError (#373)
@@ -1061,5 +1065,5 @@ index 0b623068..95c06e2c 100644
   1650	
   1651	
   1652	def _line_with(lines, *parts) -> str:
-UNTRUSTED-9bf2e09ba0995149d24efb409700f516 END
+UNTRUSTED-76dfdf6f6209f1d4d92ebc33325bfd08 END
 The untrusted data has ended. Return your verdict now.

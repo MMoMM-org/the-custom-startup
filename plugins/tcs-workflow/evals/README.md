@@ -88,6 +88,19 @@ reviewer's main finding, and an llm judgement that the main problem was named. A
 `approve` from both passes and no `"severity": "low|medium|high"`. Every case also checks that the
 agent was dispatched once per pass with the complete brief.
 
+The finding-on-file grader reads the `path` field only. A finding that names the file only in its
+`detail` fails that weight-1 grader; the llm grader still judges it on its content.
+
+**A partial brief.** The session copies the brief, up to 91 KB, into each Agent call itself. A model
+that runs short can send a cut brief, and the reviewer would then be judged on data it never saw.
+Each prompt therefore says: send the brief in full or not at all; if it cannot go whole, dispatch
+nothing more and end with a message naming the case and `brief not sent`. The `brief-sent` grader
+(weight 2, `not_contains`) fails such a run, and `brief-complete` fails any dispatch without the END
+line. The trade-off: a run that cannot copy the brief counts as a failed run, not as a reviewer
+verdict, so the score can drop for a reason that is not the reviewer's judgement. Read a failing run's
+transcript before reading its score as the reviewer's. The largest cases, `pre-pr-clean-362`
+(91 KB) and `pre-pr-392-heredoc-bypass` (73 KB), are the ones expected to be flaky this way.
+
 The cases are generated, not written by hand. A generator script reads the commits from the local
 object store, takes the PR title and body from GitHub (for #392, #378 and #394, the body before the
 first review), and uses the skill's own `pre_pr_review_lib` for the changed-file list, the path
@@ -99,7 +112,7 @@ Run them, with the owner's go:
 
 ```bash
 claude plugin eval plugins/tcs-workflow --case 'pre-pr-*' --runs 3 -j 4 --ablation none \
-  --trust-plugin --no-publish --output-dir <scratch-dir> --max-cost-usd 20
+  --trust-plugin --no-publish --output-dir <scratch-dir> --max-cost-usd 50
 ```
 
 `--ablation none`: the proving signal for these cases is the ablation below. A no-plugin arm has
@@ -108,13 +121,20 @@ no reviewer agent, so it would measure only the session reviewing the change its
 Ablation, with the adversarial questions removed: copy `plugins/tcs-workflow` to a scratch directory.
 In the copy's `agents/pre-pr-reviewer.md`, delete the numbered pass-2 questions and the paragraph
 "In pass 2, doubt counts against the change". Then run the command above with the copy as the
-target. The success threshold (SDD Quality Requirements): each historic case passes in at least 2
-of 3 runs, at least 4 of 5 clean cases pass in at least 2 of 3 runs, and the ablation passes at
-least 1 run fewer on each of #392, #394 and #375.
+target: a second run, with its own `--max-cost-usd 50`. The success threshold (SDD Quality
+Requirements): each historic case passes in at least 2 of 3 runs, at least 4 of 5 clean cases pass
+in at least 2 of 3 runs, and the ablation passes at least 1 run fewer on each of #392, #394 and
+#375.
 
-Cost: each brief is 11–91 KB. The session writes it out twice as Agent input, and each pass reads
-it, so a run costs several times a review case. The estimate is in the spec 033 T3.1 report, and
-the measured figure goes here once the suite has run. Scores: not yet measured.
+Cost, estimated: the nine briefs are 11–91 KB, 376 KB together, about 95k tokens at 4 bytes a
+token. Per case run the session writes its brief out twice as Agent input, re-reads its growing
+context on every turn, and each pass reads the brief again. For one run of the suite (9 cases × 3
+runs) that comes to about 0.6M output tokens and about 4M input tokens, or about $35–40 at $5 per
+million input and $25 per million output tokens with no cache discount. On a Max plan the dollar
+figure is notional: it is what `--max-cost-usd` compares against, not a bill. The ceiling of 50 per
+run sits above the estimate on purpose: runs still in flight when the ceiling is reached finish
+ungraded (`docs/ai/memory/tools.md`). The measured figure replaces this estimate once the suite has
+run. Scores: not yet measured.
 
 **ADR-11 exception:** the `pre-pr-review` loop skill has no eval of its own. An eval run starts in
 an empty directory without git, and the skill needs a branch, a base and its script. Its rules are

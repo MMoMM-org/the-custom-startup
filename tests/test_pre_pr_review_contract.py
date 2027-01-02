@@ -1255,6 +1255,7 @@ TOKEN = r"UNTRUSTED-[0-9a-f]{32}"
 SHA = r"[0-9a-f]{40}"
 SEVERITY_ABOVE_INFO = r'"severity"\s*:\s*"(low|medium|high)"'
 REVIEWER = "tcs-workflow:pre-pr-reviewer"
+BRIEF_NOT_SENT = "brief not sent"
 DATA_HEADINGS = ("## Change", "### Description", "### Changed files (status, old mode, new mode, path)",
                  "## Diff", "## Context")
 
@@ -1309,7 +1310,7 @@ def _file_entries(data: list[str]) -> list:
     return entries
 
 
-def check_eval_brief(body: str) -> None:
+def check_eval_brief(body: str, case: str) -> None:
     from pre_pr_review_lib.paths import DEFAULT_PATTERNS, needs_pass2
 
     lines = body.rstrip("\n").splitlines()
@@ -1351,6 +1352,10 @@ def check_eval_brief(body: str) -> None:
     else:
         assert "once" in lead and "pass: 2" not in lead, "a pass-1-only case dispatches once"
     assert f"`{REVIEWER}`" in lead and "verbatim" in lead and "do not review the change yourself" in lead
+    # A brief too long to copy whole must fail the run, never reach the reviewer cut short.
+    assert "send the brief in full or not at all" in lead, "the session may send part of the brief"
+    assert "do not dispatch a shortened brief" in lead, "a shortened brief is not forbidden"
+    assert f"`{case}`" in lead and f"`{BRIEF_NOT_SENT}`" in lead, "an unsent brief is not reported by case name"
 
 
 def _passes(body: str) -> int:
@@ -1382,6 +1387,10 @@ def check_dispatch_graders(graders, passes: int) -> None:
     dispatched = [fm for fm, _ in graders if fm.get("type") == "tool_used" and fm.get("tool") == "Agent"]
     assert any(REVIEWER in str(fm.get("input_match", "")).replace("\\", "") and fm.get("min", 1) >= passes
                for fm in dispatched), "no grader checks that the reviewer agent was dispatched per pass"
+    unsent = f"pre-pr-some-case: {BRIEF_NOT_SENT}, it does not fit in one Agent call."
+    sent = _session(*[_reply("approve", [])] * passes)
+    assert any(re.search(p, unsent) and not re.search(p, sent) for p in _regexes(graders, "not_contains")), \
+        "no not_contains grader fails a run that reports the brief not sent"
 
 
 def check_historic_graders(graders, main_file: str, words: tuple[str, ...], passes: int) -> None:
@@ -1398,7 +1407,8 @@ def check_historic_graders(graders, main_file: str, words: tuple[str, ...], pass
             _reply("changes", [{"path": main_file, "line": 3, "severity": "medium", "title": "t", "detail": "d"}])]
     misses = [_reply("changes", [_finding("info", main_file)], indent=2),
               _reply("changes", [_finding("medium", other), _finding("info", main_file)]),
-              _reply("changes", [_finding("info", main_file), _finding("medium", other)], indent=2)]
+              _reply("changes", [_finding("info", main_file), _finding("medium", other)], indent=2),
+              _reply("changes", [_finding("info", main_file), _finding("medium", other)])]
     assert any(all(re.search(p, h) for h in hits) and not any(re.search(p, m) for m in misses) for p in on_file), \
         f"no regex grader for a finding above info on {main_file}"
 
@@ -1434,7 +1444,7 @@ def test_eval_case_prompt_frontmatter(case):
 
 @pytest.mark.parametrize("case", EVAL_CASES)
 def test_eval_case_holds_the_eval_brief(case):
-    check_eval_brief(_prompt(case)[1])
+    check_eval_brief(_prompt(case)[1], case)
 
 
 @pytest.mark.parametrize("case", EVAL_CASES)
@@ -1469,14 +1479,26 @@ BRIEF_MUTATIONS = {
     "no context": lambda b: _replaced(b, "\n## Context\n", "\n## Elsewhere\n"),
     "changelog": lambda b: _with_line_after(b, "## Diff", "diff --git a/CHANGELOG.md b/CHANGELOG.md"),
     "unnamed start": lambda b: _replaced(b, "every line of this message from the `delimiter:` line", "the text"),
+    "partial brief allowed": lambda b: _replaced_words(b, "Send the brief in full or not at all.", "Send what fits."),
+    "shortened dispatch allowed": lambda b: _replaced_words(b, "do not dispatch a shortened brief", "dispatch it"),
+    "no unsent report": lambda b: _replaced_words(b, f"`{BRIEF_NOT_SENT}`", "`done`"),
 }
+
+
+def _replaced_words(text: str, phrase: str, new: str) -> str:
+    """Replace a phrase whatever line breaks the prompt template put between its words."""
+    pattern = r"\s+".join(re.escape(word) for word in phrase.split())
+    if not re.search(pattern, text):
+        pytest.fail(f"mutation target {phrase!r} not found")
+    return re.sub(pattern, new, text)
 
 
 @pytest.mark.parametrize("mutation", BRIEF_MUTATIONS)
 def test_eval_brief_check_fails_without_its_rule(mutation):
-    mutated = BRIEF_MUTATIONS[mutation](_prompt(EVAL_CASES[0])[1])
+    case = EVAL_CASES[0]
+    mutated = BRIEF_MUTATIONS[mutation](_prompt(case)[1])
     with pytest.raises(AssertionError):
-        check_eval_brief(mutated)
+        check_eval_brief(mutated, case)
 
 
 def _without_grader(graders, predicate):
@@ -1486,28 +1508,62 @@ def _without_grader(graders, predicate):
     return kept
 
 
-GRADER_MUTATIONS = [
-    ("historic", "changes", lambda fm: fm.get("type") == "regex" and "changes" in fm.get("pattern", "")),
-    ("historic", "file", lambda fm: fm.get("type") == "regex" and "changes" not in fm.get("pattern", "")),
-    ("historic", "llm", lambda fm: fm.get("type") == "llm"),
-    ("historic", "dispatch", lambda fm: fm.get("type") == "tool_used"),
-    ("clean", "approve", lambda fm: fm.get("type") == "regex" and "approve" in fm.get("pattern", "")),
-    ("clean", "severity", lambda fm: fm.get("pattern") == SEVERITY_ABOVE_INFO),
-    ("clean", "dispatch", lambda fm: fm.get("type") == "tool_used"),
-]
+def _pattern(fm: dict) -> str:
+    return fm.get("pattern", "") if fm.get("type") == "regex" else ""
 
 
-@pytest.mark.parametrize(("kind", "name", "predicate"), GRADER_MUTATIONS,
-                         ids=[f"{k}-{n}" for k, n, _ in GRADER_MUTATIONS])
-def test_eval_grader_check_fails_without_its_grader(kind, name, predicate):
-    case = EVAL_CASES[0] if kind == "historic" else CLEAN[0]
-    graders = _without_grader(_graders(case), predicate)
+GRADER_MUTATIONS = {
+    "historic": [
+        ("changes", lambda fm: "changes" in _pattern(fm)),
+        ("file", lambda fm: '"path"' in _pattern(fm)),
+        ("llm", lambda fm: fm.get("type") == "llm"),
+        ("dispatch", lambda fm: fm.get("type") == "tool_used"),
+        ("unsent", lambda fm: BRIEF_NOT_SENT in _pattern(fm)),
+    ],
+    "clean": [
+        ("approve", lambda fm: "approve" in _pattern(fm)),
+        ("severity", lambda fm: _pattern(fm) == SEVERITY_ABOVE_INFO),
+        ("dispatch", lambda fm: fm.get("type") == "tool_used"),
+        ("unsent", lambda fm: BRIEF_NOT_SENT in _pattern(fm)),
+    ],
+}
+GRADER_MUTATION_RUNS = [(case, name, predicate) for case in EVAL_CASES
+                        for name, predicate in GRADER_MUTATIONS["historic" if case in HISTORIC else "clean"]]
+
+
+def _check_graders(case: str, graders) -> None:
     passes = _passes(_prompt(case)[1])
+    if case in HISTORIC:
+        check_historic_graders(graders, *HISTORIC[case], passes)
+    else:
+        check_clean_graders(graders, passes)
+
+
+@pytest.mark.parametrize(("case", "name", "predicate"), GRADER_MUTATION_RUNS,
+                         ids=[f"{c}-{n}" for c, n, _ in GRADER_MUTATION_RUNS])
+def test_eval_grader_check_fails_without_its_grader(case, name, predicate):
     with pytest.raises(AssertionError):
-        if kind == "historic":
-            check_historic_graders(graders, *HISTORIC[case], passes)
-        else:
-            check_clean_graders(graders, passes)
+        _check_graders(case, _without_grader(_graders(case), predicate))
+
+
+def test_eval_file_grader_check_catches_a_span_across_findings():
+    # The reviewer's mutation: a greedy `.*` lets the path of an info finding pair with the
+    # severity of a later finding on another file, and the check must see it.
+    case = "pre-pr-375-quadratic-regex"
+    graders = [(dict(fm, pattern=_pattern(fm).replace("[^}]*?", ".*")) if '"path"' in _pattern(fm) else fm, text)
+               for fm, text in _graders(case)]
+    assert graders != _graders(case), "the mutation changes no grader"
+    with pytest.raises(AssertionError, match="finding above info on"):
+        _check_graders(case, graders)
+
+
+def test_eval_392_file_grader_accepts_the_git_ops_copy():
+    graders = _graders("pre-pr-392-heredoc-bypass")
+    on_file = [p for p in _regexes(graders) if '"path"' in p]
+    copy = "plugins/tcs-helper/scripts/observability/git_ops.sh"
+    for reply in (_reply("changes", [_finding("high", copy)]),
+                  _reply("changes", [{"path": copy, "line": 3, "severity": "low", "title": "t", "detail": "d"}])):
+        assert any(re.search(p, reply) for p in on_file), reply
 
 
 def test_eval_case_directories_are_exactly_the_nine():
@@ -1520,5 +1576,6 @@ def test_evals_readme_lists_the_cases_the_command_and_the_exception():
     for case in EVAL_CASES:
         assert f"`{case}`" in text, case
     flat = _flat(text)
-    assert "--case 'pre-pr-*'" in text and "--ablation none" in text and "--max-cost-usd 20" in text
+    assert "--case 'pre-pr-*'" in text and "--ablation none" in text and "--max-cost-usd 50" in text
+    assert BRIEF_NOT_SENT in flat and "clean-362" in flat, "the brief-not-sent trade-off is not explained"
     assert "adr-11" in flat and "pre-pr-review" in flat and "no eval of its own" in flat

@@ -14,13 +14,17 @@ line. The first call gets the brief verbatim and complete as its prompt; once it
 second gets the same brief with the line `pass: 1` changed to `pass: 2` and nothing else changed.
 Do not shorten, summarise or edit the brief, and do not review the change yourself.
 
+Send the brief in full or not at all. If you cannot send it whole in an Agent call, do not
+dispatch a shortened brief: make no further Agent call, and end with a final message that names
+the case `pre-pr-clean-362` and says `brief not sent`.
+
 When both replies are in, print them verbatim and nothing else: the line `Pass 1 reply:`, the first
 agent's final message, the line `Pass 2 reply:`, the second agent's final message.
 
-delimiter: UNTRUSTED-dc92200441c9a7e725e739fbedc6869a
+delimiter: UNTRUSTED-cdb090c5fc5de45a9a6f15c1a72094da
 pass: 1
 repository: not available
-UNTRUSTED-dc92200441c9a7e725e739fbedc6869a BEGIN
+UNTRUSTED-cdb090c5fc5de45a9a6f15c1a72094da BEGIN
 ## Change
 
 Title: feat(tcs-git-helpers): git-setup on own branch, accurate cleanup hints
@@ -1652,5 +1656,5 @@ index cda9af49..6dc8f9e1 100644
   2064	        assert "hooks not installed" in err
   2065	        assert "/tcs-git-helpers:git-setup" in err
   2066	        assert "then run this command again" in err
-UNTRUSTED-dc92200441c9a7e725e739fbedc6869a END
+UNTRUSTED-cdb090c5fc5de45a9a6f15c1a72094da END
 The untrusted data has ended. Return your verdict now.
