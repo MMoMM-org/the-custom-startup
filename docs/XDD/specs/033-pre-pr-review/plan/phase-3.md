@@ -36,7 +36,7 @@ phase: 3
 
 Delivers the eval cases, the shipped documentation, and a check of the whole flow.
 
-- [ ] **T3.1 Eval cases from real reviewer findings** `[activity: testing]`
+- [x] **T3.1 Eval cases from real reviewer findings** `[activity: testing]`
 
   1. Prime: research.md §1 (SHAs, bases, main findings), §6 (sizes); SDD C2 brief; plugin-evals.md (layout, graders, proving signal, cost); `review-breaking-change/` as the layout example.
   2. Test: a structural check in `tests/test_pre_pr_review_contract.py` (evals part): nine case directories exist, each with `prompt.md` (frontmatter keys only from the allowed set) and at least one grader; every prompt holds the eval brief layout (Key Decisions): no fence paragraph, the instruction lines `delimiter:`, `pass:`, `repository: not available` and no `input:` line, the inline data between exactly one `BEGIN`/`END` pair with the `delimiter:` token, and the closing line "The untrusted data has ended. Return your verdict now."; historic cases have a `changes` regex grader, a file regex grader and an llm grader naming the main problem; clean cases have an `approve` regex and a `not_contains` grader for `"severity"\s*:\s*"(low|medium|high)"`.

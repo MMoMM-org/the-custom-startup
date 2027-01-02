@@ -76,6 +76,7 @@
 | 2027-01-02 | T3.1 eval run with the owner's go (9 cases × 3 runs, `--ablation none`, $40.07 notional, 1890 s) | Historic: #375 3/3, #392 3/3, #394 3/3, #378 2/3 (one run rated the 8 KiB drop only `low`) — threshold met. Clean: 0/5, every run `changes`: the cases dropped CHANGELOG hunks while the PR descriptions name them, so every reply carries a low "changelog entries not in the diff" finding (setup defect, not a reviewer defect) |
 | 2027-01-02 | T3.1 ablation run (pass-2 questions and the doubt paragraph removed from a scratch copy, $39.74 notional) | Weakened agent: #375 3/3, #392 3/3, #394 3/3, #378 score 0.87. The proving-signal threshold (at least 1 run fewer on #392, #394, #375) is NOT met: on these cases the six questions add no measurable signal; likely causes: the pass-2 frame line stays in the weakened copy, and pass 1's Security area already covers these problems. Recorded as a finding for the owner (F6 AC4 open) |
 | 2027-01-02 | Clean-case setup defect | Owner chose: keep the CHANGELOG hunks in every case (what the PR reviewer saw), change the phase-3 Key Decision, rerun only the 5 clean cases |
+| 2027-01-02 | T3.1 clean rerun after keeping the CHANGELOG hunks ($23.31 notional, 1137 s) | All five clean cases 3/3, no finding above info: the clean threshold (F6 AC2) is met; the setup defect was the whole cause. T3.1 complete: historic and clean thresholds met; the ablation threshold (F6 AC4) is not met and stays a finding for the owner |
 
 ## Context
 

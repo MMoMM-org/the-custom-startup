@@ -139,8 +139,21 @@ runs) that comes to about 0.6M output tokens and about 4M input tokens, or about
 million input and $25 per million output tokens with no cache discount. On a Max plan the dollar
 figure is notional: it is what `--max-cost-usd` compares against, not a bill. The ceiling of 50 per
 run sits above the estimate on purpose: runs still in flight when the ceiling is reached finish
-ungraded (`docs/ai/memory/tools.md`). The measured figure replaces this estimate once the suite has
-run. Scores: not yet measured.
+ungraded (`docs/ai/memory/tools.md`).
+
+Measured on 2027-01-02 (Claude Code 2.1.358, Opus 5.5, 3 runs per case):
+
+| Run | Cost (notional) | Result |
+|---|---|---|
+| Suite | $40.07, 1890 s | #375 3/3, #392 3/3, #394 3/3, #378 2/3 |
+| Clean cases, after keeping the CHANGELOG hunks | $23.31, 1137 s | all five 3/3, no finding above `info` |
+| Ablation (pass-2 questions removed) | $39.74, 1891 s | #375 3/3, #392 3/3, #394 3/3, #378 score 0.87 |
+
+The historic and clean thresholds are met. The ablation threshold is not: without the six pass-2
+questions the agent still catches #375, #392 and #394 in every run, so these cases do not show
+that the questions add signal. The pass-2 frame line stays in the weakened copy, and pass 1's
+Security area covers these problems too. The first clean run failed 0/5 because the cases then
+dropped the CHANGELOG hunks that the PR descriptions name.
 
 **ADR-11 exception:** the `pre-pr-review` loop skill has no eval of its own. An eval run starts in
 an empty directory without git, and the skill needs a branch, a base and its script. Its rules are
