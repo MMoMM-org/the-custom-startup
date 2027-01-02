@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — live tests with obsidian-e2e
+
+### Changed
+
+- **The `obsidian-plugin` pattern's live-testing guide starts from `obsidian-e2e` (#399).**
+  tcs-patterns 2.0.8, pattern version 4. A new plugin no longer writes its own harness for a real
+  Obsidian: the guide builds on the npm package `obsidian-e2e` at an exact version, a thin launcher
+  (build first, exit 3 when no Obsidian was found, English on every machine, clean-up in a
+  container) and one shared test setup, with MMoMM-org/obsidian-orbital as the worked example. Live
+  runs are described for a Linux container as well as a Mac, and six new gotchas are listed.
+
 ## [Unreleased] — pre-PR review
 
 ### Added
