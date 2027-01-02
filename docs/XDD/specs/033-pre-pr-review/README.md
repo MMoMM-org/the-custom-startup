@@ -8,7 +8,7 @@
 | **Current Phase** | Ready |
 | **Decomposition tier** | Incremental |
 | **Model tier** | hard |
-| **Last Updated** | 2027-01-01 |
+| **Last Updated** | 2027-01-02 |
 
 ## Documents
 
@@ -62,6 +62,9 @@
 | 2027-01-01 | T2.2 walkthrough: with `gh` missing, `clear` deletes the body file the owner needs | `clear` is skipped when `gh` is missing |
 | 2027-01-01 | T2.2 walkthrough: title and reject reason reach the shell as quoted arguments | pr-description.md and loop.md forbid double quote, backtick, dollar sign and backslash in them |
 | 2027-01-01 | T2.2 walkthrough: the Reviewer fence ends with "report BLOCKED", but the reviewer may reply with the verdict object only | The brief carries the fence without that clause |
+| 2027-01-02 | Phase 2 drift (3 perspectives: 1 FAIL, ~20 WARN, no ADR contradicted) | Owner chose "As proposed": one fix task for 9 code items (finish-branch unreported skill, pass-2 scope names skill Markdown, YOLO yolo-log without gh, round-3 reject dead end, `record` refuses a finished round, delimiter collision, synthetic finding text, agent wording and reviewer fence, test-cmd quoting and T2.4 test), then spec and Phase 3 plan follow the build |
+| 2027-01-02 | ADR-2 revised: the agent reads the input file | Owner chose "Agent reads the file": the brief carries the instruction lines and the path of round-N.input.md; the agent reads it with Read up to the END line. Reason: the hand copy into the brief was unchecked and cost tokens. Evals keep the data inline (no checkout) |
+| 2027-01-02 | Phase 2 suite gate: 2 bats failures, both perf tests (non-git fast path median, cache hit under 30 ms) | Perf tests never gate; not regressions of Phase 2 |
 
 ## Context
 
