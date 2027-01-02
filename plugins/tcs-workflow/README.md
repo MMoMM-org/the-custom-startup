@@ -619,11 +619,16 @@ When you choose the PR option — "Commit + PR" at the end of `/implement` (both
 | `pre-pr-review` | Skill (internal) | Runs the review rounds over the branch's whole diff against its base, fixes what is real, rejects what is not with a reason, then pushes and opens the PR |
 | `pre-pr-reviewer` | Agent (read-only) | Reviews one pass of one round from the input file the skill hands it, and returns a verdict with findings |
 
-- **Two passes.** Pass 1 reviews every change. Pass 2, an adversarial second reviewer run in parallel, runs only when an executable path changes: shell and Python files, `scripts/`, `bin/`, hooks, `.github/workflows/`, `.claude/`, skill, agent and command Markdown, `CLAUDE.md`, `AGENTS.md`, or any new file with an executable mode. The script decides this by rule, not the model.
+- **Two passes.** Pass 1 reviews every change. Pass 2, an adversarial second reviewer run in parallel, runs only when an executable path changes, or a new file with an executable mode arrives whatever its name. The script decides this by rule, not the model. By default these paths are executable (the two config keys below change the list):
+  - shell and Python files: `*.sh`, `*.bash`, `*.zsh`, `*.py`;
+  - build and agent files by name, at any depth: `Makefile`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`;
+  - anything under a directory named `auth/`, `scripts/`, `bin/`, `hooks/`, `githooks/` or `.claude/`, at any depth;
+  - anything under `.githooks/` and `.github/workflows/` at the repository root;
+  - Markdown under `skills/`, `agents/` or `commands/` (`**/skills/**/*.md`, `**/agents/**/*.md`, `**/commands/**/*.md`).
 - **Fix and repeat, up to 3 rounds.** Each finding is fixed (with the test suite compared against its baseline) or rejected with a reason, and the next round reviews the result. After round 3 you choose: fix further, reject with reasons, or open with the findings listed. Under YOLO nobody is asked and the PR opens with them listed.
 - **Open findings go in the PR body**, under `## Pre-PR review`, with the rejections and their reasons.
 - **Not an approval.** A clean review means no open finding in the last round. The PR reviewer still decides; arming auto-merge follows the route's usual rules.
-- **Size limits.** A change over 1500 diff lines or 50 files, a file over 200 KB, or a binary file cannot be reviewed in full; that is an open finding, and you can split the change, reject it with a reason or open with it listed.
+- **Size limits.** A change cannot be reviewed in full when it has more than 1500 diff lines (additions plus deletions) or more than 50 changed files, when a file is over 200 000 bytes after the change, when a file is binary, or when an added line holds a NUL byte; that is an open finding, and you can split the change, reject it with a reason or open with it listed.
 - **When it cannot run.** When the worktree is dirty or no base is found, you are asked whether to open the PR without review. When the script is not in the plugin cache (a project copy is never run), the PR opens with a body line saying the review did not run. Without a new enough tcs-workflow, `/finish-branch` opens the PR as before and says the review was skipped.
 
 **Which paths are executable.** The default list is built in. Change it per repository in `.claude/startup.toml`, or for every repository in `~/.claude/startup.toml`:
