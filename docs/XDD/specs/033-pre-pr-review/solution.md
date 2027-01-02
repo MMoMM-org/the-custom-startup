@@ -73,7 +73,7 @@ version: "1.0"
 
 ## Constraints
 
-- CON-1 **Runtime.** Python 3.11+ standard library only (CI pins 3.11; `tomllib` is available). No dependency on tcs-helper code from tcs-workflow. Skill text stays within 17,000 bytes of body per `SKILL.md` (`tests/test_skill_body_size.py`); `implement-incremental` has 342 bytes left, so its change replaces text within one line.
+- CON-1 **Runtime.** Python 3.11+ standard library only (CI pins 3.11; `tomllib` is available). No dependency on tcs-helper code from tcs-workflow. Skill text stays within 17,000 bytes of body per `SKILL.md` (`tests/test_skill_body_size.py`); `implement-incremental` had 342 bytes left before this spec and has 144 after it (16,856-byte body, measured 2027-01-02 as `tests/test_skill_body_size.py` does), so its change replaced text within one line.
 - CON-2 **The reviewed change must not control its own review.** The script that applies the path rule and the verdict runs from the installed plugin, never from the checkout (this repo ships that script on the branch under review). The reviewer agent has no tool that writes or runs anything.
 - CON-3 **Worktree safety.** Nothing in the review changes tracked files in the tree it reads; state lives in a self-ignoring folder at the worktree root, never in the diff or in `git status` (ADR-5). "Dirty" means tracked changes only: `git status --porcelain --untracked-files=no` is non-empty. No `CLAUDE_ALLOW_*` override, no `--no-verify`, no hook bypass. Prompt-injection text in the diff is reported, never obeyed.
 - CON-4 **Plugin boundaries.** tcs-helper (`finish-branch`) keeps working without tcs-workflow. Releases only through merge and auto-bump; plugin CHANGELOG headings request the version.
@@ -268,7 +268,7 @@ Docs sync:    scripts/ci/check-docs-sync.sh
 - **Architecture Pattern:** a three-layer split by who may decide what. The **skill** (runs in the session) owns the loop and every action with side effects: drafting the PR text, fixing, rejecting, asking, opening the PR. The **agent** (fresh context, read-only) owns the judgement of one pass. The **script** (deterministic, from the plugin cache) owns every rule the model must not decide: base, changed paths, the pass-2 trigger, size limits, the input file and delimiter, verdict validation and combination, the round limit, rejection bookkeeping, and the PR-description block.
 - **Integration Approach:** each route adds one call at the point it would open a PR; the skill opens the PR, so "Commit + PR" in the implement loops becomes an actual step instead of a label.
 - **Justification:** mirrors the PR reviewer (two passes, rule-decided pass 2, verdict normalised in code), so a finding means the same in both places; the session can still fix, which the PR reviewer cannot.
-- **Key Decisions:** ADR-1 to ADR-10.
+- **Key Decisions:** ADR-1 to ADR-11.
 
 ## Building Block View
 
@@ -329,7 +329,7 @@ plugins/tcs-workflow/
 │   ├── xdd-sdd/validation.md                   # MODIFY: Cross-Cutting Concerns item
 │   └── xdd-plan/validation.md                  # MODIFY: Specification Traceability item
 ├── evals/
-│   ├── pre-pr-392-heredoc-bypass/              # NEW: prompt.md + graders/
+│   ├── pre-pr-392-heredoc-bypass/              # NEW: prompt.md (eval brief, CHANGELOG hunks kept) + graders/
 │   ├── pre-pr-375-quadratic-regex/             # NEW
 │   ├── pre-pr-378-silent-drop/                 # NEW
 │   ├── pre-pr-394-force-delete/                # NEW
@@ -354,7 +354,8 @@ tests/
 ├── test_pre_pr_review_paths.py                 # NEW (temp git repos)
 ├── test_pre_pr_review_verdict.py               # NEW
 ├── test_pre_pr_review_cli.py                   # NEW: rounds, limit, rejections, summary, exit codes
-├── test_pre_pr_review_contract.py              # NEW: skill/agent/route text
+├── test_pre_pr_review_contract.py              # NEW: skill/agent/route text, eval prompt layout and graders
+├── test_pre_pr_review_e2e.py                   # NEW: the skill's command sequence end to end (temp repos)
 └── test_xdd_sdd_validation.py                  # MODIFY: lockstep item
 AGENTS.md                                       # MODIFY: agent + skill names, skill count
 docs/reference/skills.md, docs/reference/plugins.md   # MODIFY: 23 → 24 skills, dispatch targets
@@ -413,7 +414,7 @@ round:
   options: [--title-file F, --body-file F, --tests pass|fail|not_run (default not_run), --extend]
   does: require clean worktree; take HEAD; read the title and body from --title-file/--body-file, else from
         title.txt/body.md in the state folder; refuse a missing or empty title (reason=no_title);
-        if the last round has no verdict yet (not every dispatched pass recorded valid) it is replaced
+        if the last round is incomplete (a dispatched pass not recorded valid) it is replaced
         (same N; its reply files round-N-pass-P.json and its rejections are deleted, and an --extend it used is given back),
         otherwise N = rounds+1; refuse N > 3 unless --extend (recorded as owner-requested);
         compute changed paths and pass-2 trigger (a path `normalise_path` refuses — `..`, a control character — forces pass 2); check the pre-gates of the PR reviewer (job/pregates.js:46,
@@ -427,9 +428,9 @@ round:
 
 record:
   options: [--round N (default: the last round), --pass 1|2 (required), --file F (required)]
-  does: refuse if HEAD moved since `round`; refuse a round whose dispatched passes all hold a valid reply
-        (reason=recorded, also printing round=<N>: recording over a finished round would renumber findings the
-        session may already have rejected; only an invalid or missing pass is recorded again); parse and validate
+  does: refuse if HEAD moved since `round`; refuse a pass that already holds a valid reply
+        (reason=recorded, also printing round=<N> and pass=<P>: recording over it would renumber findings the
+        session may already have rejected; an invalid or missing pass can be recorded again); parse and validate
         F (verdict.js rules); a valid reply with a finding on path `(change)` titled "The brief is incomplete"
         (`verdict.is_brief_incomplete`, title compared after stripping whitespace) is stored as invalid with
         error "reply: the brief is incomplete", since the reviewer reviewed nothing; store result or
@@ -459,7 +460,7 @@ verdict:
   prints: [verdict=approve|changes|unreviewed, round=<N>, head=<sha40>, open=<n>, rejected=<n>, pass2=yes|no]
   rules: unreviewed if any dispatched pass is missing or invalid, or pass 2 required and not recorded;
          a valid pass whose verdict is `changes` but which has no finding above info adds the synthetic
-         finding R<N>-P<P>-VERDICT (medium, "the reviewer returned changes without a finding above info"),
+         finding R<N>-P<P>-VERDICT (medium, title "The reviewer returned changes without a finding above info"),
          so a reviewer's `changes` is never ignored (as decide.js: any changes pass means changes);
          a pass marked valid without a known verdict counts as invalid;
          changes if any finding above info is neither rejected nor carried; an unreviewable round adds the
@@ -485,7 +486,7 @@ summary:
   exit: 0 | 64 (no state)
 yolo-log:
   does: append one entry per open finding to docs/ai/memory/yolo-review.md (memory-add format: `**Target:**` names a
-        memory file, `docs/ai/memory/troubleshooting.md` (memory-add's route for open issues), with model text in quotes; the text carries path:line, id, severity, branch, title and detail);
+        memory file, `docs/ai/memory/troubleshooting.md` (memory-add's route for open issues), with model text in quotes; the text carries path:line, id, severity, branch, title and detail, the detail quoted like the title);
         run after the PR exists, so the reviewed tree never contains it. The log and its parents must be real
         directories and a regular file below the repo root (no symlink, opened with O_NOFOLLOW).
   prints: [logged=<n>, file=<path>]
@@ -563,8 +564,16 @@ body sections:
     ignored, the verdict only.
   - Context rules: with "repository: checkout at <head>" the whole checkout is readable; with
     "repository: not available" the diff and its metadata are all the context, and context outside the diff
-    is not "unread" (only the diff itself must be read in full); a path with mode 120000 is a symlink;
+    is not "unread" (only the diff itself must be read in full); a path with mode 120000 is a symlink,
+    judged by its target in the diff and never followed (nor any path outside the checkout);
     any part of the diff not read or not judgeable is a finding above info and forces changes; nothing is run
+  - Stop rule (Constraints): stop reading and return the verdict when the diff is read and its context checked,
+    or when running out of turns (maxTurns 30) — whatever is unread by then is a finding above info
+  - Eval form only: the inline data ends with a `## Context` section (±40 lines around each hunk of every
+    modified file at the head, at most 200 lines per file; CHANGELOG files get no excerpt). It lies between the
+    delimiters, so it is untrusted data like the rest, and it is the only context outside the diff the eval form
+    has. The script's `build_input` does not write it: production reads context from the checkout. The agent
+    body has no rule of its own for this section; the general data rules cover it (evals README)
   - The verdict (review.md L35-43) plus the JSON shape and one example
 ```
 
@@ -602,6 +611,10 @@ finish-branch:
   Skill not installed: say "pre-PR review skipped: the pre-PR review skill is not available" and continue
     with push -u + gh pr create --fill --body-file <commit list + that sentence> (the explicit body wins over
     --fill's; without gh, tell the user to add the sentence).
+  PR block (shared by both paths without the skill's PR): the `gh pr create` call sets NOTE="<sentence>",
+    written out in that same call, per path — "pre-PR review skipped: the pre-PR review skill is not
+    available" for a missing skill, "pre-PR review did not finish" for Open without review — and appends it
+    to the commit list in the body file.
   Any other Skill failure, or a run without a PRE_PR_REVIEW= line: the skill may already have pushed and
     opened a PR, so never push blindly. Run gh pr list --head "<branch>" --json url --jq '.[0].url':
     a URL → report "PR created: {url}" with "pre-PR review did not report"; none (empty output, or no gh) →
@@ -631,7 +644,7 @@ ENTITY: ReviewState (NEW)  -- state.json
     route: "incremental"|"direct"|"finish-branch"
     branch: string; default: string; base: sha40
     config: {status: "ok"|"absent"|"ignored", reason?: string, add: [glob], remove: [glob]}
-    rounds: [Round]   -- a round without a verdict is replaced by `round`
+    rounds: [Round]   -- an incomplete round (a dispatched pass not recorded valid) is replaced by `round`
     rejections: [Rejection]
     extended: int               -- rounds granted beyond 3 by the owner
 
@@ -642,7 +655,9 @@ ENTITY: Round (NEW)
     extended: bool              -- this round was granted beyond 3 by the owner
     tests: "pass"|"fail"|"not_run"   -- result of the last test run against the baseline, from round --tests
     passes: {"1": PassResult, "2"?: PassResult}
-    verdict: "approve"|"changes"|"unreviewed"|null
+    verdict: "approve"|"changes"|"unreviewed"|null   -- a cache written by `verdict`, reset to null by
+                                  record/reject/carry; summary and the limit recompute from passes and
+                                  rejections, so a round in the history may keep null (not a verdict log)
 
 ENTITY: PassResult (NEW)
   FIELDS: valid: bool; error?: string; verdict: "approve"|"changes"; downgraded: bool; summary: string; findings: [Finding]
@@ -781,11 +796,11 @@ def test_approve_with_low_finding_is_downgraded(repo):
 1. The route finishes its own steps (implement: validate, Finalize, summary; finish-branch: tests) and the user chooses the PR option (or YOLO reaches it).
 2. C1 locates C3 in the plugin cache (ADR-4) and runs `init`; refusals and a missing script follow the fallback table (C1 block). C1 runs `--test-cmd` once and keeps its failing set as the baseline (the suite-gate rule: a fix may not add failures); a run that does not complete follows the fallback table.
 3. C1 drafts the title (Conventional Commits) and body (`reference/pr-description.md`, PR template, spec and issue) into the state folder. The body describes the change only: no findings, fixes or rejections until the `summary` block is appended in step 7.
-4. `round` prepares the input. C1 builds one brief per pass — the reviewer fence, `delimiter:`, `pass:`, `repository: checkout at <head>`, `input: <path of round-N.input.md>` and the closing line "Read the input file up to its END line, then return your verdict." — and dispatches the agent once per pass (parallel when pass2=yes); the agent reads the input file itself. C1 writes each reply verbatim to `round-N-pass-P.json` in the state folder and runs `record` (an invalid reply, including "The brief is incomplete", is re-dispatched once; `reason=head_moved` → `round` again; `reason=recorded` → on to step 5).
+4. `round` prepares the input. C1 builds one brief per pass — the reviewer fence, `delimiter:`, `pass:`, `repository: checkout at <head>`, `input: <path of round-N.input.md>` and the closing line "Read the input file up to its END line, then return your verdict." — and dispatches the agent once per pass (parallel when pass2=yes); the agent reads the input file itself. C1 writes each reply to `round-N-pass-P.json` in the state folder — only the agent's JSON object (optionally inside one ```json fence), with any harness frame or indentation around it removed and nothing inside it changed — and runs `record`, which validates it (an invalid reply, including "The brief is incomplete", is re-dispatched once; `reason=head_moved` → `round` again; `reason=recorded` → that pass is already recorded: dispatch only a missing or invalid pass, else on to step 5).
 5. `verdict`:
    - `approve` → step 7.
    - `changes` on round 3 or later → step 6, before any fix.
-   - `changes` on an earlier round → for each open finding C1 applies `reference/loop.md`: reproduce with a failing test, fix the class, run `--test-cmd`; commit only when it shows no failure outside the baseline; or `reject --reason`; for a `candidate` line decide `carry` or a new reason. With nothing committed (findings only rejected or carried), `verdict` again for the same HEAD: `approve` → step 7, `changes` → step 4 (round 3 or later: step 6). After a commit, back to step 4 with `round --tests <result>` (redraft the body only when the changed-file list differs from the previous round).
+   - `changes` on an earlier round → for each open finding C1 applies `reference/loop.md`: reproduce with a failing test, fix the class, run `--test-cmd`; commit only when it shows no failure outside the baseline; or `reject --reason`; for a `candidate` line decide `carry` or a new reason. With nothing committed (findings only rejected or carried), `verdict` again for the same HEAD: `approve` → step 7, `changes` → step 4 (round 3 or later: step 6). After a commit, back to step 4 with `round --tests <result>` (redraft the body only when the changed-file list differs from the previous round). The test run that made the fix committable counts for the next round: `pass` when it showed no failure outside the baseline and nothing changed between that run and the commit; `not_run` only when no test run covers the current HEAD (a change after the run: run again, or `not_run`). Round 1 after a completed baseline is `pass`, even when the baseline has known failures, since only failures outside it count. A finding both passes report in the same round (same path, same problem) is handled once: one fix covers both ids, and a rejection gives each id the same reason (`reject` per id).
    - `unreviewed` → after the one re-dispatch of step 4, ask the owner: run the round again, open with the review marked did not complete, or stop (YOLO: open, step 7 with "did not complete").
 6. After round 3 (or a granted extension) with `changes`, before any fix (a commit after the round would make `summary` say HEAD moved): ask the owner — fix further (`round --extend`), reject with reasons (then `verdict`; a finding left open asks again), or open with findings listed (commit nothing more). Under YOLO: open with the findings listed, `summary --yolo` in step 7.
 7. Append `summary` to the body; `command -v gh` (missing: push, print the body path and the push's URL, under YOLO `yolo-log` after the push, and skip `clear`); `git push -u origin <b>` as its own call; `gh pr create --head <b> --base <default> --title <title> --body-file <state>/body.md` (title read from `title.txt` by the skill, passed as one argument); under YOLO `yolo-log` now that the PR exists, so the log never enters the reviewed tree; `clear`; report the `PRE_PR_REVIEW=` line. Arming auto-merge and waiting stay with the existing rules (`pr_wait.py`).
@@ -829,7 +844,7 @@ sequenceDiagram
 - **Script not found in the plugin cache** (or only a project copy), **dirty worktree, base unresolvable, empty diff, baseline run incomplete, delimiter collision, `gh` missing**: the fallback table in the C1 block; the skill itself opens the PR where one is opened, so no route is left without one.
 - **Agent reply invalid** (`record` exit 3, including a reply whose `(change)` finding is "The brief is incomplete"): one re-dispatch of that pass, with the brief rebuilt when the brief was incomplete; then the round is `unreviewed` and the owner is asked (YOLO: PR says the review did not complete). Fail closed: an invalid reply ends unreviewed, never clean.
 - **HEAD moved between `round` and `record`** (exit 2): C1 runs `round` again, which replaces the round that has no valid record (it does not use up a round).
-- **`record` on a finished round** (exit 2, `reason=recorded`): every dispatched pass already holds a valid reply; C1 goes on to `verdict` and never records over it (that would renumber findings already rejected).
+- **`record` on a pass that already holds a valid reply** (exit 2, `reason=recorded`, with `round=<N>` and `pass=<P>`): C1 never records over it (that would renumber findings already rejected); it dispatches only a missing or invalid pass, which can be recorded again, else goes on to `verdict`.
 - **Unreviewable** (over 1500 diff lines, 50 files or 200 000 bytes in one file; a binary file; a NUL byte in added lines): `verdict` adds the finding R<N>-LIMIT; the skill asks the owner whether to split the change, reject it with a reason, or open with it listed.
 - **Config unreadable** (TOML error, OSError, Python < 3.11, wrong shape, invalid glob): any failure in either file ignores the whole config: default list, `config=ignored:<reason>`, said in the report. Reasons: `no_home`, `unreadable:repo|global`, `tomllib_missing`, `toml_error:<where>`, `not_table:<where>:tcs`, `not_list:<where>:<key>`, `not_string:<where>:<key>`, `invalid_glob:<where>:<key>` (`<where>` = `repo` or `global`).
 - **Test command shows a failure outside the baseline after a fix**: the fix is not committed; C1 keeps fixing, or rejects the finding with a reason other than the test failure.
@@ -845,15 +860,20 @@ INPUT: route, test_cmd, YOLO
    baseline test_cmd → did not complete? ask open-unreviewed | stop; YOLO stop
 2. draft title/body
 3. REPEAT
-     round (refuse > 3 unless --extend; reason=delimiter → ask open-unreviewed | stop, YOLO open; no verdict)
+     tests = round 1 after a completed baseline: pass (known baseline failures included);
+             later: the run that made the last fix committable — pass if no failure outside the baseline
+             and nothing changed since; not_run only when no run covers HEAD
+     round --tests tests (refuse > 3 unless --extend; reason=delimiter → ask open-unreviewed | stop, YOLO open; no verdict)
      brief = fence + delimiter/pass/repository/input lines + closing line
-     dispatch pass 1 [and pass 2]; record each (re-dispatch once on invalid or "The brief is incomplete";
-       head_moved → round again; recorded → go on)
+     dispatch pass 1 [and pass 2]; write only the JSON object of each reply; record each (re-dispatch once
+       on invalid or "The brief is incomplete"; head_moved → round again; recorded → that pass is kept,
+       dispatch only a missing or invalid pass)
      v = verdict
      IF v = approve: BREAK
      IF v = unreviewed: ask (again | open did-not-complete | stop) / YOLO: open
      IF v = changes AND round >= limit: before any fix, ask (extend | reject | open listed) / YOLO: open listed; BREAK unless extend
-     IF v = changes AND round < limit: handle findings (test → fix class → test_cmd → commit | reject | carry)
+     IF v = changes AND round < limit: handle findings (test → fix class → test_cmd → commit | reject | carry;
+       a finding both passes report is handled once: one fix covers both ids, a rejection gives each id the same reason)
        nothing committed → verdict again (approve → BREAK); committed → next round
 4. summary [--yolo] → body; gh missing? push, print body path, YOLO yolo-log, keep state, report
    push -u; gh pr create; YOLO yolo-log; clear; report
@@ -889,14 +909,14 @@ No runtime deployment. Ships through the marketplace:
 
 ### User Interface & UX
 
-Terminal only. The owner sees: the route's choice question (unchanged labels), one progress line per round (`Pre-PR review round 2: changes — 2 open, 1 rejected`), the limit question, and the final `PRE_PR_REVIEW=` line with the PR URL.
+Terminal only. The owner sees: the route's choice question (unchanged labels), one progress line per round in SKILL.md's form `Pre-PR review round <N>: <verdict> — <open> open, <rejected> rejected (pass 2: <yes|no>)`, followed by one line per open finding, the limit question, and the final `PRE_PR_REVIEW=` line with the PR URL.
 
 #### UI Visualization Guide
 
 ```
-Pre-PR review round 1: changes — 3 open (pass 2: yes)
+Pre-PR review round 1: changes — 3 open, 0 rejected (pass 2: yes)
   R1-P2-1 medium git_status_audit.py:972 — Override events over 8 KiB vanish …
-Pre-PR review round 2: approve — 0 open, 1 rejected
+Pre-PR review round 2: approve — 0 open, 1 rejected (pass 2: yes)
 PRE_PR_REVIEW=clean pr=https://github.com/…/pull/412 rounds=2
 ```
 
@@ -939,7 +959,7 @@ stateDiagram-v2
 
 - [x] ADR-3 The verdict is computed by the script, not the model (verdict.js rules, downgrade, combination, rejections).
   - Rationale: "any finding above info means changes" must be mechanical; testable with pytest.
-  - Trade-offs: the agent's reply reaches the script through the session, which transcribes it.
+  - Trade-offs: the agent's reply reaches the script through the session, which writes only the reply's JSON object to the reply file (harness frame and indentation removed, nothing inside changed); `record` validates what arrives.
   - User confirmed: Yes (2027-01-01)
 
 - [x] ADR-4 The script runs only from the plugin cache: a base directory inside the project is refused, the newest cached copy is used, a project copy is never run.
@@ -986,9 +1006,10 @@ stateDiagram-v2
 
 - **Correctness of rules:** every verdict.js rule, every glob.js rule in the reviewer's header and every CLI refusal has a pytest case; `./scripts/dev/test.sh` passes with 0 new failures.
 - **Review quality (evals, by hand, opus):** each of the 4 historic cases returns `changes` with a non-info finding on the reviewer's file and an llm-graded match of the main problem in at least 2 of 3 runs; at least 4 of 5 clean cases return `approve` with no finding above `info` in at least 2 of 3 runs; the ablation (adversarial questions removed) passes at least 1 run fewer of 3 on each of #392, #394 and #375. The loop skill has no eval of its own (recorded exception, ADR-11).
+- **Eval layout (`plugins/tcs-workflow/evals/README.md`):** each case is the eval form of the brief, data inline; CHANGELOG files stay in the file list and the diff as the PR reviewer saw them (revised 2027-01-02: without the hunks every clean run reported the entries missing), with no context excerpt. The session copies the brief into each Agent call whole or not at all: a brief it cannot send whole ends the run with `brief not sent`, which the `brief-sent` grader (weight 2) fails, and `brief-complete` fails a dispatch without the END line — such a run counts as failed, not as a reviewer verdict.
 - **Budget:** each changed `SKILL.md` body ≤ 17,000 bytes; `implement-incremental` stays under it after the one-line change.
 - **Security:** the agent's tools are exactly `Read, Grep, Glob`; no `memory:`; the skill never runs a project copy of the script (contract test on the lookup text); the script's own summary wording never contains "approved" (a model-supplied title or reason appears only as quoted text).
-- **Cost:** a round costs one opus dispatch, two when pass 2 applies; the eval suite runs under `--max-cost-usd 50` per run, above its estimate of about $35–40 (notional on a Max plan; `plugins/tcs-workflow/evals/README.md`); the ablation is a second run with its own ceiling of 50.
+- **Cost:** a round costs one opus dispatch, two when pass 2 applies; the eval suite runs under `--max-cost-usd 50` per run, above its estimate of about $35–40 (notional on a Max plan; `plugins/tcs-workflow/evals/README.md`); the ablation is a second run with its own ceiling of 50; the reruns on the prompts with the CHANGELOG hunks kept (the five clean cases, then the four historic cases by the owner's choice of 2027-01-02) use a ceiling of 30.
 
 ## Acceptance Criteria
 
@@ -1026,7 +1047,7 @@ stateDiagram-v2
 **F6 Evals and tests**
 - [ ] THE eval cases for #392, #375, #378, #394 SHALL grade `changes`, a non-info finding on the reviewer's file, and the main problem (F6 AC1); the 5 clean cases SHALL grade `approve` (F6 AC2).
 - [ ] THE pytest suite SHALL cover the round limit and a rejected finding reaching the summary block (F6 AC3).
-- [ ] THE evals README SHALL record scores with the agent and with the adversarial questions removed (F6 AC4).
+- [ ] GIVEN a weakened review (the adversarial questions removed), WHEN the evals are re-run, THEN it SHALL pass at least 1 run fewer of 3 on each of #392, #394 and #375, and the evals README SHALL record both scores (F6 AC4). Measured 2027-01-02 and not met: the ablation still passes #375, #392 and #394 in 3 of 3 runs; recorded in the evals README, follow-up issue #400.
 
 **F7 Design time**
 - [ ] WHEN xdd-sdd validates a design that changes a guard, parser or permission check, THE checklist SHALL require the list of inputs it stops catching (F7 AC1); xdd-plan validation SHALL require each to be a decision or a test case (F7 AC2).
@@ -1045,7 +1066,7 @@ stateDiagram-v2
 
 ### Implementation Gotchas
 
-- `implement-incremental` has 342 bytes left; the Step 7 change must replace text, not add a paragraph. Check `tests/test_skill_body_size.py` after editing.
+- `implement-incremental` has 144 bytes left after this spec (see CON-1); the Step 7 change had to replace text, not add a paragraph. Check `tests/test_skill_body_size.py` after editing.
 - tcs-helper tests put `plugins/tcs-helper/scripts` on `sys.path` and import a top-level `lib`; `verdict.py`, `state.py` and `paths.py` also exist elsewhere. Hence the package name `pre_pr_review_lib`.
 - Creating the skill directory and the agent breaks `test_documented_skill_count_matches_reality` and `test_every_skill_and_agent_is_named` until `AGENTS.md` and `docs/reference` name them: update those in the same task that creates the unit.
 - A YOLO run may already have an untracked `docs/ai/memory/yolo-review.md` (tdd-guardian BLOCK log); dirty counts tracked changes only, so it does not block `init`.

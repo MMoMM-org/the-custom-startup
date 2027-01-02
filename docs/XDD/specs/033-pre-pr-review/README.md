@@ -80,6 +80,8 @@
 | 2027-01-02 | Final drift (T3.4, 3 perspectives: 0 FAIL, ~25 WARN, no ADR contradicted; PRD 33/36 ACs covered, F1 AC7 and F3 AC2 partial: checked in text only, F6 AC4 open) | Owner chose "As proposed": code fixes A–E (finish-branch per-path body sentence; `record` refuses re-recording a valid pass; yolo-log quotes the detail; VERDICT title as in the spec; dead SKILL clause, third LIMIT option in loop.md, one code comment), then the spec follows the build |
 | 2027-01-02 | F6 AC4 (ablation) not met | Owner chose: record it and open a follow-up issue to strengthen the proving signal (weaken the pass-2 frame line too; add a case pass 1 cannot catch); the SDD criterion takes the PRD wording and stays open |
 | 2027-01-02 | Historic eval scores predate the CHANGELOG-hunk regeneration | Owner chose: rerun the 4 historic cases on the current prompts (`--max-cost-usd 30`) |
+| 2027-01-02 | T3.3 live-run observations deferred | The Tests line covers only `--test-cmd`; fixed findings leave no trace in the summary; suite-gate.md does not name this skill — not blocking; candidates for a follow-up |
+| 2027-01-02 | Spec follows the final build (T3.4) | solution.md: reply file holds the JSON object only (Primary Flow, ADR-3), incomplete-round wording and `Round.verdict` as a cache, `record` refuses a recorded valid pass (`round=`, `pass=`), yolo-log quotes the detail, VERDICT title, after-fix `--tests` rule and same-round duplicates, C2 stop/symlink rules and the eval-only `## Context` section, finish-branch per-path `NOTE`, progress-line form, ADR-1 to ADR-11, e2e test in the Directory Map, implement-incremental budget (144 bytes left), F6 AC4 in PRD wording (not met, #400), eval layout; plan/phase-2.md superseded notes on ADR-2 |
 
 ## Context
 

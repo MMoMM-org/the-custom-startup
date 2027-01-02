@@ -97,7 +97,7 @@ When implementation requires changes from the specification:
 **Specification**:
 
 - `docs/XDD/specs/033-pre-pr-review/requirements.md` - Product Requirements (F1-F7)
-- `docs/XDD/specs/033-pre-pr-review/solution.md` - Solution Design (C1-C7, ADR-1..10)
+- `docs/XDD/specs/033-pre-pr-review/solution.md` - Solution Design (C1-C7, ADR-1..11)
 - `docs/XDD/specs/033-pre-pr-review/research.md` - Reviewer findings and SHAs (§1), PR reviewer rules (§2), design facts (§6)
 - `~/Kouzou/pr-reviewer/runner/prompts/{review,second}.md`, `job/{verdict,secondpass,glob}.js` (read-only mount) - the rules being mirrored
 

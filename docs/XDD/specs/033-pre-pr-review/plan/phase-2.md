@@ -23,7 +23,7 @@ phase: 2
 - Patterns: `plugins/tcs-helper/skills/security-baseline/SKILL.md` (L99-113), `plugins/tcs-workflow/skills/implement-incremental/SKILL.md` (L112 suite gate, L130, L246-254), `plugins/tcs-workflow/skills/xdd/reference/suite-gate.md`, `plugins/tcs-git-helpers/skills/git/SKILL.md` (fresh-shell forms)
 
 **Key Decisions**:
-- ADR-2: one agent, two parallel dispatches, `pass:` in the brief; the data travels in the brief; tools `Read, Grep, Glob`; no `memory:`.
+- ADR-2: one agent, two parallel dispatches, `pass:` in the brief; the data travels in the brief (superseded: ADR-2 revised 2027-01-02 — the agent reads the input file; the reply file holds the JSON object only); tools `Read, Grep, Glob`; no `memory:`.
 - ADR-4: the skill runs the script only from the plugin cache.
 - ADR-9: the skill opens the PR in every case it is reached, including when the script is missing; routes call it only on the PR choice; finish-branch falls back when the skill is unavailable.
 - ADR-10: YOLO opens the PR with open findings listed; `yolo-log` after the PR exists.
@@ -53,7 +53,7 @@ Delivers the reviewer agent, the loop skill, the three route hooks and the desig
      - the script lookup refuses a base directory inside the project and uses the highest cached version, never a project copy.
      - every script command the SDD lists is named; `init` runs before drafting; the test command runs once for the baseline; a fix is committed only with no failure outside the baseline.
      - the body rule: no findings, fixes or rejections before the `summary` block; redraft only when the changed-file list differs.
-     - the brief carries the Reviewer fence, the instruction lines and the input file's content; the two passes are dispatched in parallel as `subagent_type: tcs-workflow:pre-pr-reviewer` when `pass2=yes`; the reply is written verbatim to the state folder before `record`; an invalid reply is re-dispatched once; `round` is re-run after `reason=head_moved`.
+     - the brief carries the Reviewer fence, the instruction lines and the input file's content; the two passes are dispatched in parallel as `subagent_type: tcs-workflow:pre-pr-reviewer` when `pass2=yes`; the reply is written verbatim to the state folder before `record` (superseded: ADR-2 revised 2027-01-02 — the agent reads the input file; the reply file holds the JSON object only); an invalid reply is re-dispatched once; `round` is re-run after `reason=head_moved`.
      - `reference/loop.md` holds the fix rules (failing test first, fix the class, run the test command, commit) and the reject/carry rules, and never shows rejections to the next reviewer.
      - the limit question has the three options; YOLO runs `summary --yolo`, then `yolo-log` after the PR exists.
      - the fallback table: script not found → PR opened with the did-not-run block, `skipped`; empty diff → no PR; dirty or no base → ask (YOLO: stop); `gh` missing → body path and push URL, `pr=none`; push or gh failure → one retry, then ask.
