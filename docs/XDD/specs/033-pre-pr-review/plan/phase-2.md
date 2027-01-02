@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Agent, skill and routes"
-status: in_progress
+status: completed
 version: "1.0"
 phase: 2
 ---
@@ -81,6 +81,6 @@ Delivers the reviewer agent, the loop skill, the three route hooks and the desig
   4. Validate: tests pass; xdd-sdd body stays under budget.
   5. Success: `[ref: PRD/F7 AC1, AC2]`; `[ref: SDD/Internal API Changes, C5 design-time check]`
 
-- [ ] **T2.5 Phase Validation** `[activity: validate]`
+- [x] **T2.5 Phase Validation** `[activity: validate]`
 
   - Run all Phase 2 tests and the suite gate. Check each hook against the SDD C4 block, the agent against C2, the skill against the Runtime View and the fallback table. Confirm no route calls the skill outside the PR choice.
