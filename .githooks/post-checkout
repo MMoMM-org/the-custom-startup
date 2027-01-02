@@ -1,6 +1,6 @@
 #!/bin/bash
-# tcs-git-helpers: v2.8.0
-# tcs-git-helpers-bundle: h17
+# tcs-git-helpers: v2.9.0
+# tcs-git-helpers-bundle: h18
 # post-checkout — tcs-git-helpers repo-side hook: integrity gate, agent
 # harness check after a checkout
 #
