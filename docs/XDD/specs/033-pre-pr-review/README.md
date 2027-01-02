@@ -68,6 +68,7 @@
 | 2027-01-02 | Phase 2 code quality minor notes left open | The "The brief is incomplete" title match normalises only whitespace; no test pins `head_moved` being checked before `recorded` in `record` |
 | 2027-01-02 | Spec follows the Phase 2 build | solution.md: ADR-2 revised (agent reads the input file), C1 fallback table, C2 brief and Decision: Brief, C3 `record` refusals, C4 arms as built, C5 xdd-plan line, Runtime View, Gotchas; plan/phase-2.md and phase-3.md line references replaced by section names; phase-3 states the eval brief layout |
 | 2027-01-02 | Phase 2 suite gate: 2 bats failures, both perf tests (non-git fast path median, cache hit under 30 ms) | Perf tests never gate; not regressions of Phase 2 |
+| 2027-01-02 | Model escalation: T3.1 opus → opus@max | Trigger: second review FAIL (code quality: the README general Run command keeps `--max-cost-usd 10` while it now includes the pre-PR cases) |
 
 ## Context
 
